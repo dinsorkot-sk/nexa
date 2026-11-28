@@ -106,7 +106,7 @@ export function thPackSuite(pgUrl?: string): void {
       rejected(await post('packs/th_accounting/apply', { params: { company: wrongCurrency } }), /requires currency 'THB'/);
 
       const first = await ok('packs/th_accounting/apply', { params: { company: ids.company } });
-      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 11 } });
+      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 12 } });
       expect((first.created as Json).fields as number).toBeGreaterThan(60);
       expect((first.created as Json).records as number).toBeGreaterThan(50);
 
@@ -138,7 +138,9 @@ export function thPackSuite(pgUrl?: string): void {
     it('lets a clerk issue a Thai tax invoice, receive a payment net of WHT and reconcile it', async () => {
       await ok('model/res.company/write', { ids: [ids.company], values: { x_vat: '0105500000002', x_branch: '00000' } });
       const clerk = await one('res.users', [['login', '=', 'clerk']]);
-      await ok('model/res.users/write', { ids: [clerk], values: { company_id: ids.company, company_ids: [ids.company] } });
+      // the clerk both takes orders and keeps the books (the pack grants rights by role, not to every internal user)
+      const roles = (await searchRead('res.groups', [['code', 'in', ['th_acc.sales_user', 'th_acc.accountant']]], ['id'], tokens.admin!)).map((g) => g.id as number);
+      await ok('model/res.users/write', { ids: [clerk], values: { company_id: ids.company, company_ids: [ids.company], group_ids: [...roles.map((id) => ({ op: 'link', id }))] } });
       const account = (code: string) => one('x_ledger_account', [['x_code', '=', code], ['x_company_id', '=', ids.company]], tokens.clerk);
       ids.receivable = await account('1100'); ids.revenue = await account('4000'); ids.bank = await account('1000');
       ids.vat = await one('account.tax', [['name', '=', 'VAT 7%']]);
