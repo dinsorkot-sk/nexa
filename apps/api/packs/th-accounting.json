@@ -1,6 +1,6 @@
 {
  "name": "th_accounting",
- "version": "1.0.0",
+ "version": "1.1.0",
  "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
@@ -20,6 +20,146 @@
  },
  "steps": [
   {
+   "record": {
+    "id": "group_sales_user",
+    "model": "res.groups",
+    "values": {
+     "name": "Sales User",
+     "code": "th_acc.sales_user",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_user"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_sales_manager",
+    "model": "res.groups",
+    "values": {
+     "name": "Sales Manager",
+     "code": "th_acc.sales_manager",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_accountant",
+    "model": "res.groups",
+    "values": {
+     "name": "Accountant",
+     "code": "th_acc.accountant",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_user"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_acc_manager",
+    "model": "res.groups",
+    "values": {
+     "name": "Accounting Manager",
+     "code": "th_acc.acc_manager",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "model": {
+    "name": "x_sales_team",
+    "description": "Sales teams"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_name",
+    "type": "char",
+    "label": "Name",
+    "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_manager_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "Team manager"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_member_ids",
+    "type": "many2many",
+    "comodel": "res.users",
+    "label": "Members"
+   }
+  },
+  {
    "model": {
     "name": "x_ledger_account",
     "description": "Ledger accounts"
@@ -27,10 +167,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_account",
+    "id": "access_x_ledger_account_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_account users",
+     "name": "x_ledger_account accountant",
+     "model_name": "x_ledger_account",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_account_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_account accounting manager",
+     "model_name": "x_ledger_account",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_account_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_account settings admin",
      "model_name": "x_ledger_account",
      "group_id": {
       "$search": {
@@ -39,7 +213,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -223,10 +397,61 @@
   },
   {
    "record": {
-    "id": "access_x_sale_order",
+    "id": "access_x_sale_order_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_sale_order users",
+     "name": "x_sale_order sales user",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order accountant",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order accounting manager",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order settings admin",
      "model_name": "x_sale_order",
      "group_id": {
       "$search": {
@@ -235,7 +460,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -254,6 +479,25 @@
     "type": "many2one",
     "comodel": "res.company",
     "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order",
+    "name": "x_user_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "Salesperson",
+    "defaultExpr": "user.id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order",
+    "name": "x_team_id",
+    "type": "many2one",
+    "comodel": "x_sales_team",
+    "label": "Sales team"
    }
   },
   {
@@ -322,10 +566,61 @@
   },
   {
    "record": {
-    "id": "access_x_sale_order_line",
+    "id": "access_x_sale_order_line_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_sale_order_line users",
+     "name": "x_sale_order_line sales user",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line accountant",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line accounting manager",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line settings admin",
      "model_name": "x_sale_order_line",
      "group_id": {
       "$search": {
@@ -334,7 +629,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -433,10 +728,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_full",
+    "id": "access_x_ledger_full_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_full users",
+     "name": "x_ledger_full accountant",
+     "model_name": "x_ledger_full",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_full_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_full accounting manager",
+     "model_name": "x_ledger_full",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_full_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_full settings admin",
      "model_name": "x_ledger_full",
      "group_id": {
       "$search": {
@@ -445,7 +774,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -480,10 +809,61 @@
   },
   {
    "record": {
-    "id": "access_x_invoice",
+    "id": "access_x_invoice_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_invoice users",
+     "name": "x_invoice sales user",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice accountant",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice accounting manager",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice settings admin",
      "model_name": "x_invoice",
      "group_id": {
       "$search": {
@@ -492,7 +872,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -511,6 +891,25 @@
     "type": "many2one",
     "comodel": "res.company",
     "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_user_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "Salesperson",
+    "defaultExpr": "user.id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_team_id",
+    "type": "many2one",
+    "comodel": "x_sales_team",
+    "label": "Sales team"
    }
   },
   {
@@ -643,10 +1042,44 @@
   },
   {
    "record": {
-    "id": "access_x_invoice_item",
+    "id": "access_x_invoice_item_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_invoice_item users",
+     "name": "x_invoice_item accountant",
+     "model_name": "x_invoice_item",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_item_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice_item accounting manager",
+     "model_name": "x_invoice_item",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_item_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice_item settings admin",
      "model_name": "x_invoice_item",
      "group_id": {
       "$search": {
@@ -655,7 +1088,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -803,10 +1236,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_move",
+    "id": "access_x_ledger_move_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_move users",
+     "name": "x_ledger_move accountant",
+     "model_name": "x_ledger_move",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_move_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_move accounting manager",
+     "model_name": "x_ledger_move",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_move_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_move settings admin",
      "model_name": "x_ledger_move",
      "group_id": {
       "$search": {
@@ -815,7 +1282,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -922,10 +1389,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_line",
+    "id": "access_x_ledger_line_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_line users",
+     "name": "x_ledger_line accountant",
+     "model_name": "x_ledger_line",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_line_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_line accounting manager",
+     "model_name": "x_ledger_line",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_line_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_line settings admin",
      "model_name": "x_ledger_line",
      "group_id": {
       "$search": {
@@ -934,7 +1435,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1165,10 +1666,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_link",
+    "id": "access_x_ledger_link_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_link users",
+     "name": "x_ledger_link accountant",
+     "model_name": "x_ledger_link",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_link_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_link accounting manager",
+     "model_name": "x_ledger_link",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_link_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_link settings admin",
      "model_name": "x_ledger_link",
      "group_id": {
       "$search": {
@@ -1177,7 +1712,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1259,7 +1794,10 @@
     "model": "x_invoice",
     "name": "x_residual",
     "type": "float",
-    "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')"
+    "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')",
+    "groups": [
+     "th_acc.accountant"
+    ]
    }
   },
   {
@@ -1267,7 +1805,8 @@
     "model": "x_invoice",
     "name": "x_payment_state",
     "type": "char",
-    "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))"
+    "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency'), 0.01) ? 'paid' : (float_compare(abs(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))",
+    "store": true
    }
   },
   {
@@ -1278,10 +1817,44 @@
   },
   {
    "record": {
-    "id": "access_x_payment",
+    "id": "access_x_payment_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_payment users",
+     "name": "x_payment accountant",
+     "model_name": "x_payment",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment accounting manager",
+     "model_name": "x_payment",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment settings admin",
      "model_name": "x_payment",
      "group_id": {
       "$search": {
@@ -1290,7 +1863,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1410,10 +1983,44 @@
   },
   {
    "record": {
-    "id": "access_x_payment_item",
+    "id": "access_x_payment_item_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_payment_item users",
+     "name": "x_payment_item accountant",
+     "model_name": "x_payment_item",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_item_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment_item accounting manager",
+     "model_name": "x_payment_item",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_item_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment_item settings admin",
      "model_name": "x_payment_item",
      "group_id": {
       "$search": {
@@ -1422,7 +2029,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1704,6 +2311,367 @@
        ],
        [
         "x_line_ids.x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_own",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_team",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_accountant",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_own",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_team",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_accountant",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_own",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_order_id.x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_team",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_order_id.x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_accountant",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_own",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_team",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_accountant",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sales_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sales_team companies",
+     "model_name": "x_sales_team",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
         "in",
         {
          "$ctx": "company_ids"
@@ -2041,6 +3009,10 @@
        "company": "x_company_id",
        "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
       }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
      ]
     }
    }
@@ -2061,6 +3033,10 @@
        "expr": "x_item_ids.count() >= 2",
        "message": "Nothing to post"
       }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
      ]
     }
    }
@@ -2149,7 +3125,9 @@
        "x_partner_id": "record.x_partner_id",
        "x_date": "record.x_date",
        "x_order_id": "record.id",
-       "x_receivable_id": "record.x_partner_id.x_receivable_id"
+       "x_receivable_id": "record.x_partner_id.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id"
       }
      },
      "lines_values_json": {
@@ -2337,7 +3315,9 @@
        "x_date": "today",
        "x_type": "'refund'",
        "x_origin_id": "record.id",
-       "x_receivable_id": "record.x_receivable_id"
+       "x_receivable_id": "record.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id"
       }
      },
      "lines_values_json": {
