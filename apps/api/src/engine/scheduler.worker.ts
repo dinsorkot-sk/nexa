@@ -1,0 +1,67 @@
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { SchedulerService, SUPERUSER_ID } from '@nexa/engine';
+import { EngineService } from './engine.service';
+
+/** Jobs claimed per `runDue` call; a full batch is followed by another until MAX_BATCHES_PER_TICK. */
+const BATCH = 10;
+const MAX_BATCHES_PER_TICK = 20;
+
+/**
+ * Scheduler worker (GAP-CRON-1). Enabled with NEXA_SCHEDULER=1: every NEXA_SCHEDULER_INTERVAL_MS it
+ * runs the due scheduled jobs (ir.cron / time automations) of each tenant in NEXA_TENANTS.
+ * Ticks never overlap. Several API instances may run it: jobs are claimed with FOR UPDATE SKIP LOCKED,
+ * so a due job runs once. A job runs as its configured user; the superuser env only claims and dispatches.
+ */
+@Injectable()
+export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly logger = new Logger('Scheduler');
+  private timer: NodeJS.Timeout | null = null;
+  private running: Promise<void> | null = null;
+  private stopped = false;
+  /** keys already reported as failing; a job failing every interval is warned about once per process */
+  private readonly reported = new Set<string>();
+
+  constructor(@Inject(EngineService) private readonly engine: EngineService) {}
+
+  onApplicationBootstrap(): void {
+    const interval = this.engine.config.schedulerIntervalMs;
+    if (interval === null) return;
+    this.logger.log(`Running due jobs every ${interval} ms for ${this.engine.config.tenants.size} tenant(s)`);
+    this.timer = setInterval(() => { void this.tick(); }, interval);
+    this.timer.unref();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await this.running;
+  }
+
+  /** One pass over every tenant. Returns immediately when a pass is already running. */
+  tick(now?: Date): Promise<void> {
+    if (this.running || this.stopped) return this.running ?? Promise.resolve();
+    this.running = this.runAll(now).finally(() => { this.running = null; });
+    return this.running;
+  }
+
+  private async runAll(now?: Date): Promise<void> {
+    for (const tenant of this.engine.config.tenants) {
+      if (this.stopped) return;
+      try {
+        const handle = await this.engine.tenant(tenant);
+        const scheduler = new SchedulerService(handle.env({ uid: SUPERUSER_ID }));
+        for (let batch = 0; batch < MAX_BATCHES_PER_TICK && !this.stopped; batch += 1) {
+          const result = await scheduler.runDue(new Map(), BATCH, now ?? new Date());
+          const fresh = result.failed.filter((key) => !this.reported.has(tenant + ':' + key));
+          for (const key of fresh) this.reported.add(tenant + ':' + key);
+          for (const key of result.completed) this.reported.delete(tenant + ':' + key);
+          if (fresh.length) this.logger.warn(`Tenant '${tenant}': jobs failed (see nx_scheduled_job.last_error): ${fresh.join(', ')}`);
+          if (result.completed.length + result.failed.length < BATCH) break;
+        }
+      } catch (error) {
+        this.logger.error(`Tenant '${tenant}': scheduler pass failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+}
