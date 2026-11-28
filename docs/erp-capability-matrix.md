@@ -62,7 +62,7 @@ default. The repository declares Node 26; these runs used Node 24.
 | ID | Status on `ea47369` | Pointer |
 |---|---|---|
 | GAP-ACT-1 | Open. `ServerActionType` has no `mail_template` / `report` type | `packages/engine/src/services/actions.ts:17` |
-| GAP-CRON-1 | Open. `apps/api` never calls `SchedulerService.runDue` | `apps/api/src/engine/` |
+| GAP-CRON-1 | Closed: `SchedulerWorker` calls `SchedulerService.runDue` per tenant when `NEXA_SCHEDULER=1` | `apps/api/src/engine/scheduler.worker.ts`; `test/scheduler-worker.test.ts` |
 | GAP-AUTH-1 | Closed (T11): admin set/reset password and self-service change over HTTP; emailed invite still open | `engine.controller.ts` `auth/password`, `auth/users/:id/password`; `test/auth.test.ts` |
 | GAP-MAIL-2 | Open. Template queue is Settings-only | `packages/engine/src/mail/template.ts` `queue` |
 | GAP-REL-2 | Open. Onchange draft is flat | `packages/engine/src/orm/recordset.ts` `onchange` |
