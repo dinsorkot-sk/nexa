@@ -219,6 +219,28 @@ describe('Studio field options over HTTP', () => {
     }
   });
 
+  it('groups: restricts a computed field to its groups and refuses it on stored fields', async () => {
+    await ok('studio/field', { model: 'x_parent', name: 'x_secret', type: 'integer', computeExpr: '1 + 1', groups: ['base.group_system'] });
+    const parent = ((await ok('model/x_parent/create', { values: { x_name: 'g' } }, member)).ids as number[])[0]!;
+    const denied = await post('model/x_parent/read', { ids: [parent], fields: ['x_name', 'x_secret'] }, member);
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(denied.body)).toMatch(/x_secret/);
+    // an unspecified read drops it (non-stored computed fields are only read on request) and never errors
+    const plain = await post('model/x_parent/read', { ids: [parent] }, member);
+    expect(plain.status).toBe(200);
+    expect(JSON.stringify(plain.body)).not.toContain('x_secret');
+    const allowed = await post('model/x_parent/read', { ids: [parent], fields: ['x_secret'] }, admin);
+    expect(allowed.status).toBe(200);
+    expect(JSON.stringify(allowed.body)).toContain('2');
+    const stored = await field('x_parent', 'x_plain_groups', { type: 'char', groups: ['base.group_system'] });
+    expect(stored.status).toBeGreaterThanOrEqual(400);
+    expect(stored.status).toBeLessThan(500);
+    expect(JSON.stringify(stored.body)).toMatch(/Only a computed custom field/);
+    const bad = await field('x_parent', 'x_bad_groups', { type: 'integer', computeExpr: '1', groups: ['Not A Group'] });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect(bad.status).toBeLessThan(500);
+  });
+
   it('rejects invalid option combinations with 4xx', async () => {
     const bad = [
       { name: 'x_b1', type: 'char', ratchet: 'up' },
