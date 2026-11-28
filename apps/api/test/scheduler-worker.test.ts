@@ -50,7 +50,10 @@ describe('scheduler worker (GAP-CRON-1)', () => {
     await app.init();
     engine = app.get(EngineService);
     worker = app.get(SchedulerWorker);
-  }, 60_000);
+    // open the tenant databases here so their ~5 s start-up each is not counted in a test's timeout
+    await engine.tenant('alpha');
+    await engine.tenant('beta');
+  }, 120_000);
 
   let closed = false;
   afterAll(async () => {
