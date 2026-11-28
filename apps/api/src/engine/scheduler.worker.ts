@@ -18,6 +18,8 @@ export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy 
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   private stopped = false;
+  /** keys already reported as failing; a job failing every interval is warned about once per process */
+  private readonly reported = new Set<string>();
 
   constructor(@Inject(EngineService) private readonly engine: EngineService) {}
 
@@ -51,7 +53,10 @@ export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy 
         const scheduler = new SchedulerService(handle.env({ uid: SUPERUSER_ID }));
         for (let batch = 0; batch < MAX_BATCHES_PER_TICK && !this.stopped; batch += 1) {
           const result = await scheduler.runDue(new Map(), BATCH, now ?? new Date());
-          if (result.failed.length) this.logger.warn(`Tenant '${tenant}': jobs failed: ${result.failed.join(', ')}`);
+          const fresh = result.failed.filter((key) => !this.reported.has(tenant + ':' + key));
+          for (const key of fresh) this.reported.add(tenant + ':' + key);
+          for (const key of result.completed) this.reported.delete(tenant + ':' + key);
+          if (fresh.length) this.logger.warn(`Tenant '${tenant}': jobs failed (see nx_scheduled_job.last_error): ${fresh.join(', ')}`);
           if (result.completed.length + result.failed.length < BATCH) break;
         }
       } catch (error) {

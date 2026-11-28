@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import {
   AccessError, ModuleCatalog, ModuleService, PgTenantManager, PgliteTenantManager, SUPERUSER_ID, ValidationError, activeLangCodes, baseModule, demoModules, mailModule,
   accountCoreModule, productModule, reportModule, uomModule, withUserContext, type Env, type ModuleManifest, type TenantHandle,
@@ -13,14 +13,16 @@ export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule, 
  * tenant is created (with NEXA_MODULES installed) on first use.
  */
 @Injectable()
-export class EngineService implements OnModuleDestroy {
+export class EngineService implements OnApplicationShutdown {
   private readonly logger = new Logger('Engine');
   readonly config: EngineConfig = loadEngineConfig();
   private readonly manager = this.createManager();
   private readonly ready = new Map<string, Promise<TenantHandle>>();
+  private closing = false;
 
   tenant(name: string): Promise<TenantHandle> {
     if (!this.config.tenants.has(name)) return Promise.reject(new AccessError(`Unknown tenant '${name}'`));
+    if (this.closing) return Promise.reject(new Error('The engine is shutting down'));
     let p = this.ready.get(name);
     if (!p) {
       p = this.prepare(name);
@@ -84,7 +86,14 @@ export class EngineService implements OnModuleDestroy {
     return new PgliteTenantManager({ ...common, ...(this.config.dataDir ? { rootDir: this.config.dataDir } : {}) });
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * Runs after every onModuleDestroy hook has resolved, so the scheduler worker has finished its pass
+   * before the tenant databases close.
+   */
+  async onApplicationShutdown(): Promise<void> {
+    this.closing = true;
+    // a tenant still opening (an in-flight request) must be open before closeAll, or its pool would leak
+    await Promise.allSettled([...this.ready.values()]);
     await this.manager.closeAll();
   }
 }

@@ -52,8 +52,9 @@ describe('scheduler worker (GAP-CRON-1)', () => {
     worker = app.get(SchedulerWorker);
   }, 60_000);
 
+  let closed = false;
   afterAll(async () => {
-    await app?.close();
+    if (!closed) await app?.close();
     vi.unstubAllEnvs();
   });
 
@@ -80,12 +81,28 @@ describe('scheduler worker (GAP-CRON-1)', () => {
   }, 30_000);
 
   it('does not overlap passes and stops on shutdown', async () => {
-    const first = worker.tick();
-    expect(worker.tick()).toBe(first);
+    const own = new SchedulerWorker(engine);
+    const first = own.tick();
+    expect(own.tick()).toBe(first);
     await first;
-    await worker.onModuleDestroy();
+    await own.onModuleDestroy();
     await schedule('alpha', 'test.after_stop', 3_600_000);
-    await worker.tick();
+    await own.tick();
     expect(new Date((await job('alpha', 'test.after_stop')).next_run).getTime()).toBeLessThan(Date.now());
+  });
+
+  it('closes the databases only after the worker stopped, and opens no tenant afterwards', async () => {
+    await schedule('alpha', 'test.at_close', 3_600_000);
+    const errors = vi.spyOn((worker as unknown as { logger: { error: (m: string) => void } }).logger, 'error');
+    const runs = vi.spyOn(SchedulerService.prototype, 'runDue');
+    const pass = worker.tick();
+    await app.close();
+    closed = true;
+    await pass;
+    // the pass ran on open databases: it called runDue and logged no database failure
+    expect(runs).toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+    runs.mockRestore();
+    await expect(engine.tenant('alpha')).rejects.toThrow(/shutting down/);
   });
 });
