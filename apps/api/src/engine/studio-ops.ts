@@ -51,6 +51,8 @@ export const studioField = z.object({
   checkCompany: z.boolean().optional(),
   writeGroups: z.array(z.string().min(1).max(200)).max(50).optional(),
   ratchet: z.literal('up').optional(),
+  // restricts a COMPUTED field to these groups (the engine refuses it on any other field)
+  groups: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
   store: z.boolean().optional(),
   depends: z.array(z.string().regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/).max(200)).max(100).optional(),
   comodel: modelName.optional(),
@@ -180,6 +182,7 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.checkCompany !== undefined ? { checkCompany: req.checkCompany } : {}),
     ...(req.writeGroups ? { writeGroups: req.writeGroups } : {}),
     ...(req.ratchet ? { ratchet: req.ratchet } : {}),
+    ...(req.groups ? { groups: req.groups } : {}),
     ...(req.store !== undefined ? { store: req.store } : {}),
     ...(req.depends ? { depends: req.depends } : {}),
     ...(req.comodel ? { comodel: req.comodel } : {}),
