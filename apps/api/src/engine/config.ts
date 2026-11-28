@@ -12,6 +12,8 @@ export interface EngineConfig {
   modules: string[];
   devAuth: boolean;
   portalModels: ReadonlySet<string>;
+  /** scheduler worker tick in ms (NEXA_SCHEDULER=1); null = the API runs no scheduler */
+  schedulerIntervalMs: number | null;
 }
 
 const list = (v: string | undefined, fallback: string): string[] =>
@@ -42,5 +44,16 @@ export function loadEngineConfig(env: NodeJS.ProcessEnv = process.env): EngineCo
     modules: list(env.NEXA_MODULES, 'base'),
     devAuth: env.NEXA_DEV_AUTH === '1' && env.NODE_ENV !== 'production',
     portalModels: new Set(list(env.NEXA_PORTAL_MODELS, '')),
+    schedulerIntervalMs: schedulerInterval(env),
   };
+}
+
+function schedulerInterval(env: NodeJS.ProcessEnv): number | null {
+  const enabled = env.NEXA_SCHEDULER?.trim();
+  if (!enabled || enabled === '0') return null;
+  if (enabled !== '1') throw new Error(`NEXA_SCHEDULER must be '0' or '1', got '${enabled}'`);
+  const raw = env.NEXA_SCHEDULER_INTERVAL_MS?.trim() || '60000';
+  const ms = Number(raw);
+  if (!Number.isInteger(ms) || ms < 100 || ms > 3_600_000) throw new Error('NEXA_SCHEDULER_INTERVAL_MS must be an integer between 100 and 3600000');
+  return ms;
 }

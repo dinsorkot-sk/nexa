@@ -195,7 +195,7 @@ describe('tenant-bound authentication', () => {
       const firstAuth = new AuthService(first);
       await firstAuth.provisionPassword('beta', 'admin', password);
       const { token } = await firstAuth.login('beta', 'admin', password, 'first');
-      await first.onModuleDestroy();
+      await first.onApplicationShutdown();
 
       const second = new EngineService();
       try {
@@ -205,10 +205,10 @@ describe('tenant-bound authentication', () => {
           token: expect.any(String),
         });
       } finally {
-        await second.onModuleDestroy();
+        await second.onApplicationShutdown();
       }
     } finally {
-      await first.onModuleDestroy();
+      await first.onApplicationShutdown();
       vi.stubEnv('NEXA_DATA_DIR', ':memory:');
       await rm(dir, { recursive: true, force: true });
     }
