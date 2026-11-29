@@ -1,0 +1,237 @@
+/**
+ * Thai starter pack views (P3): every role gets the view meant for it on the main models, served without a 403,
+ * listing nothing the role may not read (so reading exactly the view's fields never errors), with buttons that exist
+ * and filters that run. Sales also get a revenue-account default on order lines they cannot see.
+ */
+import 'reflect-metadata';
+import type { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { AppModule } from '../src/app.module';
+import { AuthService } from '../src/engine/auth.service';
+import { EngineService } from '../src/engine/engine.service';
+
+type Json = Record<string, unknown>;
+interface Res { status: number; body: Json }
+interface ViewNode { tag: string; attrs?: Json; children?: ViewNode[] }
+interface Served { xmlId: string | null; model: string; type: string; arch: ViewNode; fields: Record<string, unknown> }
+
+export function thPackViewsSuite(pgUrl?: string): void {
+  const TENANT = pgUrl ? `thviews_${Date.now().toString(36)}` : 'thviews';
+  type Login = 'admin' | 'acct' | 'accmgr' | 'alice' | 'mgr';
+  type SuEnv = ReturnType<Awaited<ReturnType<EngineService['tenant']>>['env']>;
+  let app: INestApplication;
+  let base: URL;
+  let su: SuEnv;
+  const tokens = {} as Record<Login, string>;
+  const ids: Record<string, number> = {};
+
+  async function call(method: 'GET' | 'POST', path: string, body: unknown, who: Login): Promise<Res> {
+    const response = await fetch(new URL(`/api/${path}`, base), {
+      method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[who]}` },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: (text ? JSON.parse(text) : {}) as Json };
+  }
+  const ok = async (method: 'GET' | 'POST', path: string, body: unknown, who: Login) => {
+    const res = await call(method, path, body, who);
+    if (res.status !== 200) throw new Error(`${path} as ${who}: HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 400)}`);
+    return res.body;
+  };
+  const served = async (model: string, type: string, who: Login) => (await ok('GET', `ui/view/${model}/${type}`, undefined, who)) as unknown as Served;
+  const fieldNames = (node: ViewNode): string[] => [...(node.tag === 'field' && typeof node.attrs?.name === 'string' ? [node.attrs.name] : []), ...(node.children ?? []).flatMap(fieldNames)];
+  const nodes = (node: ViewNode, tag: string): ViewNode[] => [...(node.tag === tag ? [node] : []), ...(node.children ?? []).flatMap((c) => nodes(c, tag))];
+  const press = (model: string, id: number, action: string, who: Login) => call('POST', `model/${model}/button`, { ids: [id], action }, who);
+
+  const SALES_ROLES = ['alice', 'mgr'] as const;
+  const ACCOUNTING_ROLES = ['acct', 'accmgr'] as const;
+  const FORBIDDEN_FOR_SALES = ['x_item_ids', 'x_line_ids', 'x_residual', 'x_receivable_id', 'x_refunded', 'x_refundable', 'x_refund_ids', 'x_cancelled', 'x_is_cancel'];
+
+  beforeAll(async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    if (pgUrl) { vi.stubEnv('NEXA_DB', 'postgres'); vi.stubEnv('NEXA_PG_URL', pgUrl); } else { vi.stubEnv('NEXA_DB', 'pglite'); vi.stubEnv('NEXA_DATA_DIR', ':memory:'); }
+    vi.stubEnv('NEXA_TENANTS', TENANT);
+    vi.stubEnv('NEXA_MODULES', 'base,uom,product,account_core');
+    app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
+    await app.listen(0, '127.0.0.1');
+    base = new URL(await app.getUrl());
+    su = (await app.get(EngineService).tenant(TENANT)).env({ uid: 1 });
+    const find = async (model: string, domain: unknown[]) => (await su.model(model).search(domain as never, { limit: 1, order: 'id' })).ids[0]!;
+    const [mainCompany] = (await su.model('res.company').search([], { limit: 1, order: 'id' })).ids;
+    ids.thb = await find('res.currency', [['name', '=', 'THB'], ['active', 'in', [true, false]]]);
+    await su.model('res.currency').browse([ids.thb]).write({ active: true });
+    ids.company = (await su.model('res.company').create({ name: 'Thai Co., Ltd.', currency_id: ids.thb })).ids[0]!;
+    const adminId = await find('res.users', [['login', '=', 'admin']]);
+    await su.model('res.users').browse([adminId]).write({ company_id: ids.company, company_ids: [mainCompany!, ids.company] });
+    const auth = app.get(AuthService);
+    const login = async (l: Login) => {
+      const password = `${l}-pviews-password-unique`;
+      await auth.provisionPassword(TENANT, l, password);
+      const r = await fetch(new URL('/api/auth/login', base), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: TENANT, login: l, password }) });
+      tokens[l] = ((await r.json()) as { accessToken: string }).accessToken;
+    };
+    await login('admin');
+    const applied = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    ids.firstViews = (applied.body.created as { views: number }).views;
+    const roles: Record<string, string> = { acct: 'th_acc.accountant', accmgr: 'th_acc.acc_manager', alice: 'th_acc.sales_user', mgr: 'th_acc.sales_manager' };
+    for (const [l, code] of Object.entries(roles)) {
+      ids[l] = (await su.model('res.users').create({
+        name: l, login: l, company_id: ids.company, company_ids: [ids.company], group_ids: [await find('res.groups', [['code', '=', code]])],
+      })).ids[0]!;
+      await login(l as Login);
+    }
+    ids.team = (await su.model('x_sales_team').create({ x_name: 'Team', x_company_id: ids.company, x_manager_id: ids.mgr, x_member_ids: [ids.alice] })).ids[0]!;
+    ids.receivable = await find('x_ledger_account', [['x_code', '=', '1100'], ['x_company_id', '=', ids.company]]);
+    ids.revenue = await find('x_ledger_account', [['x_code', '=', '4000'], ['x_company_id', '=', ids.company]]);
+    ids.bank = await find('x_ledger_account', [['x_code', '=', '1000'], ['x_company_id', '=', ids.company]]);
+    ids.vat = await find('account.tax', [['name', '=', 'VAT 7%']]);
+    await su.model('res.company').browse([ids.company]).write({ x_vat: '0105500000002', x_branch: '00000' });
+    ids.buyer = (await su.model('res.partner').create({ name: 'Buyer Co.', x_vat: '0105500000001', x_branch: '00001', x_receivable_id: ids.receivable })).ids[0]!;
+    const header = { x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-10', x_user_id: ids.alice, x_team_id: ids.team };
+    ids.order = (await su.model('x_sale_order').create({ ...header, x_line_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_qty: 2, x_price_unit: 100, x_tax_id: ids.vat } }] })).ids[0]!;
+    ids.invoice = (await su.model('x_invoice').create({
+      ...header, x_receivable_id: ids.receivable,
+      x_item_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_amount: -1000, x_tax_id: ids.vat } }],
+    })).ids[0]!;
+    // posted, so there are ledger lines to list
+    expect((await press('x_invoice', ids.invoice, 'th_acc.invoice_post', 'acct')).status).toBe(200);
+    ids.payment = ((await ok('POST', 'model/x_payment/create', { values: {
+      x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-15',
+      x_amount: 100, x_wht_amount: 0, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable,
+    } }, 'acct')).ids as number[])[0]!;
+  }, 240_000);
+
+  afterAll(async () => {
+    await app?.close();
+    vi.unstubAllEnvs();
+  });
+
+  describe(`Thai pack views (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 120_000 }, () => {
+    it('creates its views once and applies again without rewriting them', async () => {
+      expect(ids.firstViews).toBe(22);
+      const again = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body).toMatchObject({ created: { views: 0, menus: 0 } });
+    });
+
+    it('serves each role the view meant for it on the main models, without a 403', async () => {
+      const expected: [string, string, Login[], string][] = [
+        ['x_invoice', 'form', [...SALES_ROLES], 'pack_th_accounting.view_invoice_form_sales'],
+        ['x_invoice', 'list', [...SALES_ROLES], 'pack_th_accounting.view_invoice_list_sales'],
+        ['x_invoice', 'search', [...SALES_ROLES], 'pack_th_accounting.view_invoice_search_sales'],
+        ['x_invoice', 'form', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_invoice_form_accounting'],
+        ['x_invoice', 'list', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_invoice_list_accounting'],
+        ['x_invoice', 'search', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_invoice_search_accounting'],
+        ['res.partner', 'form', [...SALES_ROLES], 'pack_th_accounting.view_partner_form_sales'],
+        ['res.partner', 'form', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_partner_form_accounting'],
+        ['x_sale_order', 'form', [...SALES_ROLES, ...ACCOUNTING_ROLES], 'pack_th_accounting.view_order_form'],
+        ['x_sale_order', 'list', [...SALES_ROLES, ...ACCOUNTING_ROLES], 'pack_th_accounting.view_order_list'],
+        ['x_payment', 'form', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_payment_form'],
+        ['x_ledger_line', 'list', [...ACCOUNTING_ROLES], 'pack_th_accounting.view_ledger_line_list'],
+      ];
+      for (const [model, type, roles, xmlId] of expected) {
+        for (const who of roles) expect((await served(model, type, who)).xmlId, `${who} ${model}/${type}`).toBe(xmlId);
+      }
+      // sales have no rights on payments, ledger lines and invoice items: refused, not an empty page
+      for (const model of ['x_payment', 'x_ledger_line', 'x_invoice_item']) {
+        for (const who of SALES_ROLES) expect((await call('GET', `ui/view/${model}/list`, undefined, who)).status, `${who} ${model}`).toBe(403);
+      }
+    });
+
+    it('keeps accounting fields out of every sales view and shows them in the accounting one', async () => {
+      for (const who of SALES_ROLES) {
+        for (const type of ['list', 'form', 'search']) {
+          const v = await served('x_invoice', type, who);
+          const listed = fieldNames(v.arch);
+          for (const bad of FORBIDDEN_FOR_SALES) expect(listed, `${who} ${type} lists ${bad}`).not.toContain(bad);
+          expect(Object.keys(v.fields).sort()).toEqual([...new Set(listed)].sort());
+        }
+        const partner = await served('res.partner', 'form', who);
+        expect(fieldNames(partner.arch)).not.toContain('x_receivable_id');
+        const line = await served('x_sale_order_line', 'list', who);
+        expect(fieldNames(line.arch)).not.toContain('x_account_id');
+      }
+      for (const who of ACCOUNTING_ROLES) {
+        const form = await served('x_invoice', 'form', who);
+        for (const need of ['x_item_ids', 'x_residual', 'x_receivable_id', 'x_refundable']) expect(fieldNames(form.arch)).toContain(need);
+        expect(nodes(form.arch, 'field').find((n) => n.attrs?.name === 'x_refundable')?.attrs?.widget).toBe('nx_refundable');
+        expect(fieldNames((await served('res.partner', 'form', who)).arch)).toContain('x_receivable_id');
+      }
+    });
+
+    it('lets every role read exactly the fields of the views it is served, and run the filters, without an error', async () => {
+      const targets: [string, Login[], number[]][] = [
+        ['x_invoice', [...SALES_ROLES.filter((r) => r === 'alice'), ...ACCOUNTING_ROLES], [ids.invoice!]],
+        ['x_sale_order', ['alice', ...ACCOUNTING_ROLES], [ids.order!]],
+        ['res.partner', [...SALES_ROLES, ...ACCOUNTING_ROLES], [ids.buyer!]],
+        ['x_sale_order_line', ['alice', ...ACCOUNTING_ROLES], []],
+        ['x_invoice_item', [...ACCOUNTING_ROLES], []],
+        ['x_payment', [...ACCOUNTING_ROLES], [ids.payment!]],
+        ['x_ledger_line', [...ACCOUNTING_ROLES], []],
+      ];
+      for (const [model, roles, recordIds] of targets) {
+        for (const who of roles) {
+          for (const type of ['list', 'form', 'search']) {
+            const res = await call('GET', `ui/view/${model}/${type}`, undefined, who);
+            expect(res.status, `${who} ${model}/${type}: ${JSON.stringify(res.body)}`).toBe(200);
+            const v = res.body as unknown as Served;
+            const wanted = [...new Set(fieldNames(v.arch))];
+            if (type !== 'search' && wanted.length) {
+              const rows = await ok('POST', `model/${model}/search_read`, { domain: [], fields: ['id', ...wanted], limit: 5 }, who);
+              expect(Array.isArray(rows.records), `${who} ${model}/${type}`).toBe(true);
+              if (recordIds.length) {
+                const read = await call('POST', `model/${model}/read`, { ids: recordIds, fields: wanted }, who);
+                expect(read.status, `${who} read ${model}/${type}: ${JSON.stringify(read.body)}`).toBe(200);
+              }
+            }
+            for (const f of nodes(v.arch, 'filter')) {
+              const count = await call('POST', `model/${model}/search_count`, { domain: f.attrs?.domain }, who);
+              expect(count.status, `${who} filter ${String(f.attrs?.name)} of ${model}: ${JSON.stringify(count.body)}`).toBe(200);
+            }
+          }
+        }
+      }
+      // the lists show something: the sales invoice list returns the posted invoice of the salesperson
+      const list = await served('x_invoice', 'list', 'alice');
+      const rows = (await ok('POST', 'model/x_invoice/search_read', { domain: [], fields: ['id', ...fieldNames(list.arch)] }, 'alice')).records as Json[];
+      expect(rows.map((r) => r.id)).toEqual([ids.invoice]);
+      expect(rows[0]).toMatchObject({ x_payment_state: 'not_paid' });
+    });
+
+    it('names only buttons that exist on the model and keeps the guards of the confirm texts honest', async () => {
+      for (const [model, who] of [['x_invoice', 'acct'], ['x_sale_order', 'alice'], ['x_payment', 'acct']] as const) {
+        const forms = [await served(model, 'form', who)];
+        const defined = ((await ok('POST', `ui/buttons/${model}`, {}, who)).buttons as { action: string | null }[]).map((b) => b.action);
+        for (const form of forms) {
+          const named = nodes(form.arch, 'button');
+          expect(named.length, `${model} form has buttons`).toBeGreaterThan(0);
+          for (const b of named) {
+            expect(defined, `${model}: button ${String(b.attrs?.name)}`).toContain(b.attrs?.name);
+            expect(typeof b.attrs?.string).toBe('string');
+            expect(typeof b.attrs?.confirm).toBe('string');
+          }
+        }
+      }
+      const invoiceButtons = nodes((await served('x_invoice', 'form', 'accmgr')).arch, 'button');
+      expect(invoiceButtons.find((b) => b.attrs?.name === 'th_acc.invoice_cancel')?.attrs?.flow).toBe('cancel_invoice');
+      // sales get no button on an invoice (they can press none), and none on payments or the ledger
+      expect(nodes((await served('x_invoice', 'form', 'alice')).arch, 'button')).toHaveLength(0);
+    });
+
+    it('lets a salesperson create an order with a line without choosing the revenue account they cannot see', async () => {
+      const created = await call('POST', 'model/x_sale_order/create', { values: {
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-12',
+        x_line_ids: [{ op: 'create', values: { x_name: 'Consulting', x_qty: 1, x_price_unit: 500 } }],
+      } }, 'alice');
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
+      const id = (created.body.ids as number[])[0]!;
+      const line = ((await ok('POST', 'model/x_sale_order_line/search_read', { domain: [['x_order_id', '=', id]], fields: ['x_name', 'x_subtotal'] }, 'alice')).records as Json[])[0]!;
+      expect(line).toMatchObject({ x_name: 'Consulting', x_subtotal: 500 });
+      // the account was filled by the company default
+      const account = ((await ok('POST', 'model/x_sale_order_line/read', { ids: [line.id], fields: ['x_account_id'] }, 'acct')).records as Json[])[0]!.x_account_id;
+      expect(Array.isArray(account) ? account[0] : (account as { id?: number })?.id ?? account).toBe(ids.revenue);
+    });
+  });
+}
