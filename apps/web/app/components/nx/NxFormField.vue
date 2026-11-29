@@ -22,7 +22,6 @@ const shownLabel = computed(() => {
   const v = props.form.values[name.value]
   return m2o.value && typeof v === 'number' ? props.form.nameOf(m2o.value, v) : undefined
 })
-const placeholder = computed(() => (props.form.isNew() && required.value ? 'ถ้าไม่เลือก ระบบใช้ค่าเริ่มต้น' : undefined))
 const chips = computed(() => props.form.chips[name.value] ?? [])
 
 function pickedItem(item: { id: number; label: string }) { if (m2o.value) props.form.setLabel(m2o.value, item.id, item.label) }
@@ -64,7 +63,6 @@ function set(value: unknown) { props.form.setValue(name.value, value) }
       :scale="scaleOf(info.digits)"
       :widget="field?.attrs.widget"
       :aria-label="label"
-      :placeholder="placeholder"
       @update:model-value="set"
       @picked="pickedItem"
     />
