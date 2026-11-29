@@ -129,10 +129,14 @@ export function thPackRefundSuite(pgUrl?: string): void {
       // credit notes are stored negative; the original shows the sum of its posted notes
       expect(await read(first, ['x_amount_untaxed', 'x_counted'])).toMatchObject({ x_amount_untaxed: -400, x_counted: true });
       expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -400, x_refundable: 600 });
-      // several notes may add up to exactly the original
-      const second = await note(original, 600);
+      // several notes may add up to just below the original
+      const second = await note(original, 590);
       await mustPost(second);
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -1000, x_refundable: 0 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 10 });
+      // the last 10 would make a full credit, which is a cancellation: the accounting manager's button, not a plain post
+      const last = await postInvoice(await note(original, 10));
+      expect(last.status, JSON.stringify(last.body)).toBe(422);
+      expect(JSON.stringify(last.body)).toMatch(/ยกเลิกใบกำกับภาษี/);
     });
 
     it('refuses a credit note above the original with 422 and a Thai message, and leaves it a draft', async () => {
@@ -143,8 +147,9 @@ export function thPackRefundSuite(pgUrl?: string): void {
       // a cent over is over, a cent of rounding is not
       const cents = await note(original, 1000.02);
       rejectedCap(await postInvoice(cents));
-      const exact = await note(original, 1000.005);
-      await mustPost(exact);
+      await mustPost(await note(original, 999.98));
+      const full = await postInvoice(await note(original, 0.02));
+      expect(full.status, JSON.stringify(full.body)).toBe(422);
     });
 
     it('refuses notes that together go over the cap, also after the original is fully credited', async () => {
@@ -153,10 +158,10 @@ export function thPackRefundSuite(pgUrl?: string): void {
       const over = await note(original, 400);
       rejectedCap(await postInvoice(over));
       expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -700 });
-      const rest = await note(original, 300);
+      const rest = await note(original, 290);
       await mustPost(rest);
       rejectedCap(await postInvoice(await note(original, 100)));
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -1000, x_refundable: 0 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 10 });
     });
 
     it('does not count drafts: they neither reduce the room nor change x_refunded', async () => {
@@ -177,8 +182,8 @@ export function thPackRefundSuite(pgUrl?: string): void {
       await mustPost(debit);
       expect(await read(debit, ['x_counted'])).toMatchObject({ x_counted: false });
       expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: 0 });
-      await mustPost(await note(original, 1000));
-      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -1000 });
+      await mustPost(await note(original, 900));
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -900 });
     });
 
     it('refuses a credit note without an original, or against a credit or debit note', async () => {
@@ -199,16 +204,23 @@ export function thPackRefundSuite(pgUrl?: string): void {
       expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -100 });
     });
 
-    it('applies to the credit-note button too: full credit passes once, a second full credit is refused', async () => {
+    it('applies to the credit-note button too: its full copy is a cancellation, a reduced one posts and counts against the cap', async () => {
       const original = await invoice(1000);
       const button = () => post('model/x_invoice/button', { ids: [original], action: 'th_acc.credit_note' });
+      const notes = async () => ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original]], fields: ['id'], order: 'id' })).records as Json[]).map((r) => r.id as number);
       expect((await button()).status).toBe(200);
-      const first = ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original]], fields: ['id'], order: 'id' })).records as Json[])[0]!.id as number;
-      await ok('model/x_invoice/write', { ids: [first], values: { x_reason: 'Cancelled' } });
-      await mustPost(first);
-      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -1000 });
+      const [first] = await notes();
+      await ok('model/x_invoice/write', { ids: [first!], values: { x_reason: 'Price correction' } });
+      // untouched, the button's copy credits the full amount: that is a cancellation
+      const full = await postInvoice(first!);
+      expect(full.status, JSON.stringify(full.body)).toBe(422);
+      expect(JSON.stringify(full.body)).toMatch(/ยกเลิกใบกำกับภาษี/);
+      const [item] = (await su.model('x_invoice_item').search([['x_invoice_id', '=', first!], ['x_is_base', '=', true]])).ids;
+      await ok('model/x_invoice_item/write', { ids: [item], values: { x_amount: 900 } });
+      await mustPost(first!);
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -900 });
       expect((await button()).status).toBe(200);
-      const second = ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original]], fields: ['id'], order: 'id' })).records as Json[])[1]!.id as number;
+      const second = (await notes())[1]!;
       await ok('model/x_invoice/write', { ids: [second], values: { x_reason: 'Again' } });
       rejectedCap(await postInvoice(second));
     });
@@ -254,11 +266,11 @@ export function thPackRefundSuite(pgUrl?: string): void {
       expect(before).toMatchObject({ items: 1, moves: 0, state: 'draft' });
       rejectedCap(await postInvoice(draft));
       expect(await footprint()).toEqual(before);
-      // reduce the only item to what is left (300) and post again
+      // reduce the only item to what is left (290, a full credit would be a cancellation) and post again
       const [item] = (await su.model('x_invoice_item').search([['x_invoice_id', '=', draft]])).ids;
-      await ok('model/x_invoice_item/write', { ids: [item], values: { x_amount: 300 } });
+      await ok('model/x_invoice_item/write', { ids: [item], values: { x_amount: 290 } });
       await mustPost(draft);
-      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -1000 });
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -990 });
     });
 
     it('freezes a posted credit note: neither its original nor its amount can change', async () => {

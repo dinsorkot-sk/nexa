@@ -178,10 +178,14 @@ export function thPackSuite(pgUrl?: string): void {
       const note = (await searchRead('x_invoice', [['x_origin_id', '=', invoice]], ['id']))[0]!.id as number;
       rejected(await button('x_invoice', [note], 'th_acc.invoice_post'), /need the original invoice and a reason/);
       await ok('model/x_invoice/write', { ids: [note], values: { x_reason: 'Price correction' } }, tokens.clerk);
+      // the button copies the full amount: that is a cancellation, which only the accounting manager may post
+      rejected(await button('x_invoice', [note], 'th_acc.invoice_post'), /ยกเลิกใบกำกับภาษี/);
+      const [item] = (await searchRead('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'])).map((r) => r.id as number);
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_amount: 900 } }, tokens.clerk);
       expect((await button('x_invoice', [note], 'th_acc.invoice_post')).status).toBe(200);
       const posted = await read('x_invoice', note, ['x_name', 'x_amount_total']);
       expect(posted.x_name).toMatch(/^CN\/\d{4}\/0001$/);
-      expect(posted.x_amount_total).toBe(-1070);
+      expect(posted.x_amount_total).toBe(-963);
     });
   });
 }

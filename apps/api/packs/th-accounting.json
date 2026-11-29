@@ -1116,6 +1116,19 @@
   {
    "field": {
     "model": "x_invoice",
+    "name": "x_is_cancel",
+    "type": "boolean",
+    "default": false,
+    "copy": false,
+    "label": "Cancels the original invoice",
+    "writeGroups": [
+     "th_acc.acc_manager"
+    ]
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
     "name": "x_reason",
     "type": "char"
    }
@@ -3208,6 +3221,14 @@
       {
        "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
        "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_is_cancel != true",
+       "message": "ใบยกเลิกต้องลงบัญชีด้วยปุ่มยกเลิกใบ (เฉพาะผู้จัดการบัญชี)"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) < 0",
+       "message": "ใบลดหนี้ที่ลดเต็มจำนวนคือการยกเลิกใบกำกับภาษี ให้ผู้จัดการบัญชียกเลิกด้วยปุ่มยกเลิกใบ"
       }
      ],
      "effects": [
@@ -3221,6 +3242,86 @@
      ],
      "groups": [
       "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_cancel_post",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "cancel_post",
+     "from": [
+      "draft"
+     ],
+     "to": "posted",
+     "checks": [
+      {
+       "expr": "x_is_cancel == true",
+       "message": "ใช้ได้เฉพาะใบยกเลิกใบกำกับภาษี"
+      },
+      {
+       "expr": "x_item_ids.count() >= 2",
+       "message": "Nothing to post"
+      },
+      {
+       "expr": "is_digits(x_company_id.x_vat, 13) && x_company_id.x_branch != null",
+       "message": "Seller tax ID (13 digits) and branch are required"
+      },
+      {
+       "expr": "is_digits(x_partner_id.x_vat, 13) && x_partner_id.x_branch != null",
+       "message": "Buyer tax ID (13 digits) and branch are required"
+      },
+      {
+       "expr": "x_type == 'invoice' || (x_origin_id != null && x_reason != null)",
+       "message": "Credit and debit notes need the original invoice and a reason"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_type == 'invoice'",
+       "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_state == 'posted'",
+       "message": "ใบกำกับภาษีเดิมต้องลงบัญชีแล้วจึงออกใบลดหนี้ได้"
+      },
+      {
+       "expr": "x_type != 'refund' || x_amount_untaxed < 0",
+       "message": "ใบลดหนี้ต้องมียอดก่อนภาษีติดลบ"
+      },
+      {
+       "expr": "x_type != 'refund' || (x_company_id == x_origin_id.x_company_id && x_partner_id == x_origin_id.x_partner_id && x_currency_id == x_origin_id.x_currency_id)",
+       "message": "ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินตรงกับใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
+       "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_type == 'refund'",
+       "message": "ใบยกเลิกต้องเป็นใบลดหนี้"
+      },
+      {
+       "expr": "float_compare(abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) == 0",
+       "message": "ใบยกเลิกต้องมียอดเต็มจำนวนของใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_origin_id.x_payment_state == 'not_paid'",
+       "message": "ใบกำกับภาษีเดิมมีการรับชำระหรือกระทบยอดแล้ว ให้ยกเลิกการกระทบยอดก่อนจึงยกเลิกใบได้"
+      }
+     ],
+     "effects": [
+      {
+       "type": "sequence",
+       "field": "x_name",
+       "date": "x_date",
+       "company": "x_company_id",
+       "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
+      }
+     ],
+     "groups": [
       "th_acc.acc_manager"
      ]
     }
@@ -3518,6 +3619,18 @@
   },
   {
    "record": {
+    "id": "action_th_acc_invoice_cancel_state",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_cancel_state",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "cancel_post"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_invoice_post",
     "model": "ir.actions.server",
     "values": {
@@ -3530,12 +3643,35 @@
   },
   {
    "record": {
+    "id": "action_th_acc_invoice_post_cancel",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_post_cancel",
+     "model_name": "x_invoice",
+     "type": "multi",
+     "child_keys": "th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_cancel_state"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "button_th_acc_invoice_post",
     "model": "ir.button",
     "values": {
      "model_name": "x_invoice",
      "action": "th_acc.invoice_post",
-     "guard": "x_state == 'draft'"
+     "guard": "x_state == 'draft' && x_is_cancel != true"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_th_acc_invoice_post_cancel",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_invoice",
+     "action": "th_acc.invoice_post_cancel",
+     "guard": "x_state == 'draft' && x_is_cancel == true"
     }
    }
   },
@@ -3577,12 +3713,61 @@
   },
   {
    "record": {
+    "id": "action_th_acc_invoice_cancel",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_cancel",
+     "model_name": "x_invoice",
+     "type": "create_record",
+     "target_model": "x_invoice",
+     "lines_field": "x_item_ids",
+     "lines_source": "record.x_item_ids.filtered('x_is_base')",
+     "values_json": {
+      "$jsonText": {
+       "x_company_id": "record.x_company_id",
+       "x_currency_id": "record.x_currency_id",
+       "x_company_currency_id": "record.x_company_currency_id",
+       "x_partner_id": "record.x_partner_id",
+       "x_date": "today",
+       "x_type": "'refund'",
+       "x_origin_id": "record.id",
+       "x_receivable_id": "record.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id",
+       "x_is_cancel": "true",
+       "x_reason": "'ยกเลิกใบกำกับภาษี'"
+      }
+     },
+     "lines_values_json": {
+      "$jsonText": {
+       "x_name": "line.x_name",
+       "x_account_id": "line.x_account_id",
+       "x_tax_id": "line.x_tax_id",
+       "x_amount": "-line.x_amount"
+      }
+     }
+    }
+   }
+  },
+  {
+   "record": {
     "id": "button_th_acc_credit_note",
     "model": "ir.button",
     "values": {
      "model_name": "x_invoice",
      "action": "th_acc.credit_note",
      "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state != 'paid'"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_th_acc_invoice_cancel",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_invoice",
+     "action": "th_acc.invoice_cancel",
+     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state == 'not_paid' && x_refunded == 0"
     }
    }
   },
