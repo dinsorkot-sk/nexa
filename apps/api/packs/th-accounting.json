@@ -1107,6 +1107,15 @@
   {
    "field": {
     "model": "x_invoice",
+    "name": "x_refund_ids",
+    "type": "one2many",
+    "comodel": "x_invoice",
+    "inverseName": "x_origin_id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
     "name": "x_reason",
     "type": "char"
    }
@@ -1295,6 +1304,32 @@
     "type": "float",
     "store": true,
     "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_counted",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_type == 'refund' && x_state == 'posted'"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_refunded",
+    "type": "float",
+    "store": true,
+    "computeExpr": "x_refund_ids.filtered('x_counted').sum('x_amount_untaxed')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_refundable",
+    "type": "float",
+    "computeExpr": "x_type == 'invoice' ? abs(x_amount_untaxed) - abs(x_refunded) : 0"
    }
   },
   {
@@ -3153,6 +3188,14 @@
       {
        "expr": "x_type == 'invoice' || (x_origin_id != null && x_reason != null)",
        "message": "Credit and debit notes need the original invoice and a reason"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_type == 'invoice'",
+       "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
+       "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
       }
      ],
      "effects": [
