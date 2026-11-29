@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MetadataStore, ModuleCatalog, ValidationError, baseModule, type Env, type TenantHandle } from '../../src/index.js';
+import { DataImportService } from '../../src/services/data-transfer.js';
 import type { PgTenantManager } from '../../src/tenant/pg.js';
 import { pgManager, pgUrl } from './helpers.js';
 
@@ -42,5 +43,17 @@ describe.skipIf(!pgUrl)('real PostgreSQL: record name of custom models', () => {
     expect(await names('x_gone', 'title')).toEqual(['By title']);
     await store.removeField('x_gone', 'x_title', { allowDestructive: true });
     expect(await names('x_gone', 'name')).toEqual(['By name']);
+  });
+
+  it('ignores a stored record name that points at a missing field, and imports a many2one by x_name', async () => {
+    await store.createModel({ name: 'x_dmg', fields: { x_name: { type: 'char' } } });
+    await root.model('x_dmg').create({ x_name: 'Intact' });
+    await h.driver.query({ text: `UPDATE nx_model SET rec_name = 'x_vanished' WHERE name = 'x_dmg'`, params: [] });
+    await store.addField('x_dmg', 'x_extra', { type: 'char' });
+    expect(await names('x_dmg', 'Intact')).toEqual(['Intact']);
+    await store.createModel({ name: 'x_job', fields: { x_dmg_id: { type: 'many2one', comodel: 'x_dmg' } } });
+    const res = await new DataImportService(root).load('x_job', ['x_dmg_id'], [['intact']]);
+    expect(res.errors).toEqual([]);
+    expect(res.ok).toBe(true);
   });
 });
