@@ -2489,7 +2489,46 @@
      ],
      "domain_force": {
       "$jsonText": []
-     }
+     },
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_accountant_invoice",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order accountant invoices confirmed orders",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_state",
+        "in",
+        [
+         "sale",
+         "invoiced"
+        ]
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -2898,6 +2937,30 @@
   },
   {
    "record": {
+    "id": "lifecycle_order",
+    "model": "ir.lifecycle",
+    "values": {
+     "model": "x_sale_order",
+     "state_field": "x_state",
+     "initial_state": "draft",
+     "locks": [
+      {
+       "states": [
+        "sale",
+        "invoiced"
+       ],
+       "writable": [],
+       "unlink": false,
+       "frozen_children": [
+        "x_line_ids"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
     "id": "lifecycle_payment",
     "model": "ir.lifecycle",
     "values": {
@@ -3134,6 +3197,49 @@
   },
   {
    "record": {
+    "id": "transition_order_confirm",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_sale_order",
+     "key": "confirm",
+     "from": [
+      "draft"
+     ],
+     "to": "sale",
+     "checks": [
+      {
+       "expr": "x_line_ids.count() > 0",
+       "message": "Add at least one line before confirming"
+      }
+     ],
+     "groups": [
+      "th_acc.sales_user",
+      "th_acc.sales_manager",
+      "base.group_system"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_order_invoiced",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_sale_order",
+     "key": "invoiced",
+     "from": [
+      "sale"
+     ],
+     "to": "invoiced",
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
     "id": "match_reconcile",
     "model": "ir.match.rule",
     "values": {
@@ -3177,12 +3283,8 @@
     "values": {
      "key": "th_acc.order_confirm",
      "model_name": "x_sale_order",
-     "type": "update_record",
-     "values_json": {
-      "$jsonText": {
-       "x_state": "'sale'"
-      }
-     }
+     "type": "transition",
+     "transition": "confirm"
     }
    }
   },
@@ -3239,12 +3341,8 @@
     "values": {
      "key": "th_acc.order_mark_invoiced",
      "model_name": "x_sale_order",
-     "type": "update_record",
-     "values_json": {
-      "$jsonText": {
-       "x_state": "'invoiced'"
-      }
-     }
+     "type": "transition",
+     "transition": "invoiced"
     }
    }
   },
