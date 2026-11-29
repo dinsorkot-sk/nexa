@@ -20,7 +20,9 @@ export function thPackRolesSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `throles_${Date.now().toString(36)}` : 'throles';
   const LOGINS = ['admin', 'alice', 'bob', 'mgr1', 'mgr2', 'acct', 'accmgr'] as const;
   type Login = (typeof LOGINS)[number];
+  type SuEnv = ReturnType<Awaited<ReturnType<EngineService['tenant']>>['env']>;
   let app: INestApplication;
+  let su: SuEnv;
   let base: URL;
   const tokens = {} as Record<Login, string>;
   const ids: Record<string, number> = {};
@@ -40,6 +42,7 @@ export function thPackRolesSuite(pgUrl?: string): void {
   const searchRead = async (model: string, who: Login, fields = ['id'], domain: unknown[] = []) =>
     (await ok(`model/${model}/search_read`, { domain, fields, order: 'id' }, who)).records as Json[];
   const visible = async (model: string, who: Login) => (await searchRead(model, who)).map((r) => r.id as number);
+  const idOf = (v: unknown) => (Array.isArray(v) ? v[0] : v && typeof v === 'object' ? (v as { id: unknown }).id : v);
   const denied = (res: Res) => { expect(res.status, JSON.stringify(res.body)).toBe(403); };
   const refused = (res: Res) => { expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400); expect(res.status).toBeLessThan(500); };
 
@@ -51,7 +54,7 @@ export function thPackRolesSuite(pgUrl?: string): void {
     app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
     await app.listen(0, '127.0.0.1');
     base = new URL(await app.getUrl());
-    const su = (await app.get(EngineService).tenant(TENANT)).env({ uid: 1 });
+    su = (await app.get(EngineService).tenant(TENANT)).env({ uid: 1 });
     const find = async (model: string, domain: unknown[]) => (await su.model(model).search(domain as never, { limit: 1, order: 'id' })).ids[0]!;
     const [mainCompany] = (await su.model('res.company').search([], { limit: 1, order: 'id' })).ids;
     const thb = await find('res.currency', [['name', '=', 'THB'], ['active', 'in', [true, false]]]);
@@ -120,6 +123,9 @@ export function thPackRolesSuite(pgUrl?: string): void {
     await invoice('invBob', ids.companyA, ids.bob!, ids.team2!);
     await invoice('invBobNoTeam', ids.companyA, ids.bob!, false);
     await invoice('invOtherCompany', ids.companyB, ids.alice!, ids.team1!);
+    // a manager's own documents without a team
+    await order('orderMgrNoTeam', ids.companyA, ids.mgr1!, false);
+    await invoice('invMgrNoTeam', ids.companyA, ids.mgr1!, false);
   }, 240_000);
 
   afterAll(async () => {
@@ -162,18 +168,24 @@ export function thPackRolesSuite(pgUrl?: string): void {
       const o = ids; // order and invoice fixtures per owner/team/company
       expect(await visible('x_sale_order', 'alice')).toEqual([o.orderAlice]);
       expect(await visible('x_sale_order', 'bob')).toEqual([o.orderBob, o.orderBobNoTeam]);
-      expect(await visible('x_sale_order', 'mgr1')).toEqual([o.orderAlice]);
+      expect(await visible('x_sale_order', 'mgr1')).toEqual([o.orderAlice, o.orderMgrNoTeam]);
       expect(await visible('x_sale_order', 'mgr2')).toEqual([o.orderBob]);
       expect(await visible('x_invoice', 'alice')).toEqual([o.invAlice]);
       expect(await visible('x_invoice', 'bob')).toEqual([o.invBob, o.invBobNoTeam]);
-      expect(await visible('x_invoice', 'mgr1')).toEqual([o.invAlice]);
+      expect(await visible('x_invoice', 'mgr1')).toEqual([o.invAlice, o.invMgrNoTeam]);
       expect(await visible('x_invoice', 'mgr2')).toEqual([o.invBob]);
       // a document without a team is invisible to every manager (only its owner and the accountants see it)
       expect(await visible('x_invoice', 'mgr1')).not.toContain(o.invBobNoTeam);
       expect(await visible('x_invoice', 'mgr2')).not.toContain(o.invBobNoTeam);
+      // a manager's own document without a team is theirs alone (the owner rule comes with the sales user group they inherit)
+      expect(await visible('x_invoice', 'mgr1')).toContain(o.invMgrNoTeam);
+      for (const who of ['alice', 'bob', 'mgr2'] as const) {
+        expect(await visible('x_invoice', who)).not.toContain(o.invMgrNoTeam);
+        expect(await visible('x_sale_order', who)).not.toContain(o.orderMgrNoTeam);
+      }
       for (const who of ['acct', 'accmgr'] as const) {
-        expect(await visible('x_invoice', who)).toEqual([o.invAlice, o.invBob, o.invBobNoTeam]);
-        expect(await visible('x_sale_order', who)).toEqual([o.orderAlice, o.orderBob, o.orderBobNoTeam]);
+        expect(await visible('x_invoice', who)).toEqual([o.invAlice, o.invBob, o.invBobNoTeam, o.invMgrNoTeam]);
+        expect(await visible('x_sale_order', who)).toEqual([o.orderAlice, o.orderBob, o.orderBobNoTeam, o.orderMgrNoTeam]);
       }
       // reading a foreign document by id is refused too
       refused(await post('model/x_invoice/read', { ids: [o.invBob], fields: ['x_name'] }, 'alice'));
@@ -210,6 +222,91 @@ export function thPackRolesSuite(pgUrl?: string): void {
       refused(await post('model/x_sale_order/create', {
         values: { x_company_id: ids.companyB, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_date: '2026-03-10' },
       }, 'alice'));
+    });
+
+    it('(M2) keeps the journal posting to the accounting roles: a settings admin gets 403, an accountant passes the group check', async () => {
+      // no pack button posts a bare journal entry, so give the harness one (superuser fixture)
+      await su.model('ir.actions.server').create({ key: 'test.move_post', model_name: 'x_ledger_move', type: 'transition', transition: 'post' });
+      await su.model('ir.button').create({ model_name: 'x_ledger_move', action: 'test.move_post' });
+      const move = (await su.model('x_ledger_move').create({ x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_date: '2026-03-10' })).ids[0]!;
+      denied(await post('model/x_ledger_move/button', { ids: [move], action: 'test.move_post' }, 'admin'));
+      for (const who of ['alice', 'mgr1'] as const) refused(await post('model/x_ledger_move/button', { ids: [move], action: 'test.move_post' }, who));
+      const accountant = await post('model/x_ledger_move/button', { ids: [move], action: 'test.move_post' }, 'acct');
+      expect(accountant.status, JSON.stringify(accountant.body)).not.toBe(403);
+      expect(JSON.stringify(accountant.body)).toMatch(/Unbalanced entry/);
+    });
+
+    it('(L3) lets sales read the team names of their company', async () => {
+      for (const who of ['alice', 'mgr1'] as const) {
+        const teams = await searchRead('x_sales_team', who, ['x_name']);
+        expect(teams.map((t) => t.x_name)).toEqual(['Team 1', 'Team 2']);
+      }
+    });
+
+    it('(L1) fixes the salesperson of a document: sales cannot reassign or forge x_user_id, the team stays writable', async () => {
+      const lines = [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_qty: 1, x_price_unit: 100, x_tax_id: ids.vat } }];
+      const header = { x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-12', x_line_ids: lines };
+      const created = await ok('model/x_sale_order/create', { values: header }, 'alice');
+      ids.flow = (created.ids as number[])[0]!;
+      const owner = async (id: number) => idOf((await searchRead('x_sale_order', 'acct', ['x_user_id'], [['id', '=', id]]))[0]!.x_user_id);
+      expect(await owner(ids.flow)).toBe(ids.alice);
+      denied(await post('model/x_sale_order/write', { ids: [ids.flow], values: { x_user_id: ids.bob } }, 'alice'));
+      denied(await post('model/x_sale_order/create', { values: { ...header, x_user_id: ids.bob } }, 'alice'));
+      denied(await post('model/x_invoice/write', { ids: [ids.invAlice], values: { x_user_id: ids.bob } }, 'alice'));
+      // known limit: the team is not restricted (a salesperson picks it), so sales can file their own order under any team, even one they are not in
+      const wrongTeam = await post('model/x_sale_order/write', { ids: [ids.flow], values: { x_team_id: ids.team2 } }, 'alice');
+      expect(wrongTeam.status, JSON.stringify(wrongTeam.body)).toBe(200);
+      const team = await post('model/x_sale_order/write', { ids: [ids.flow], values: { x_team_id: ids.team1 } }, 'alice');
+      expect(team.status, JSON.stringify(team.body)).toBe(200);
+      // managers and accountants may reassign
+      await ok('model/x_sale_order/write', { ids: [ids.flow], values: { x_user_id: ids.alice } }, 'mgr1');
+    });
+
+    it('lets sales confirm their order, forbids the sales manager to invoice it and lets the accountant do it', async () => {
+      expect((await searchRead('x_sale_order', 'alice', ['x_state'], [['id', '=', ids.flow]]))[0]).toMatchObject({ x_state: 'draft' });
+      const confirmed = await post('model/x_sale_order/button', { ids: [ids.flow], action: 'th_acc.order_confirm' }, 'alice');
+      expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+      expect((await searchRead('x_sale_order', 'alice', ['x_state'], [['id', '=', ids.flow]]))[0]).toMatchObject({ x_state: 'sale' });
+      // the sales manager (team 1) sees the order but may not turn it into an invoice: the order stays confirmed, no invoice appears
+      expect(await visible('x_sale_order', 'mgr1')).toContain(ids.flow);
+      denied(await post('model/x_sale_order/button', { ids: [ids.flow], action: 'th_acc.order_invoice' }, 'mgr1'));
+      denied(await post('model/x_sale_order/button', { ids: [ids.flow], action: 'th_acc.order_invoice' }, 'alice'));
+      expect((await searchRead('x_sale_order', 'acct', ['x_state'], [['id', '=', ids.flow]]))[0]).toMatchObject({ x_state: 'sale' });
+      expect(await searchRead('x_invoice', 'acct', ['id'], [['x_order_id', '=', ids.flow]])).toHaveLength(0);
+      // the accountant invoices it; the invoice keeps the salesperson and the team
+      const invoiced = await post('model/x_sale_order/button', { ids: [ids.flow], action: 'th_acc.order_invoice' }, 'acct');
+      expect(invoiced.status, JSON.stringify(invoiced.body)).toBe(200);
+      expect((await searchRead('x_sale_order', 'acct', ['x_state'], [['id', '=', ids.flow]]))[0]).toMatchObject({ x_state: 'invoiced' });
+      const [made] = await searchRead('x_invoice', 'acct', ['x_user_id', 'x_team_id', 'x_state'], [['x_order_id', '=', ids.flow]]);
+      expect(made).toMatchObject({ x_state: 'draft' });
+      expect(idOf(made!.x_user_id)).toBe(ids.alice);
+      expect(idOf(made!.x_team_id)).toBe(ids.team1);
+      expect(await visible('x_invoice', 'alice')).toContain(made!.id);
+    });
+
+    it('moves the stored payment state through a partial and a full reconciliation, visible to sales', async () => {
+      ids.bank = (await su.model('x_ledger_account').search([['x_code', '=', '1000'], ['x_company_id', '=', ids.companyA]], { limit: 1 })).ids[0]!;
+      const state = async (who: Login) => (await searchRead('x_invoice', who, ['x_payment_state'], [['id', '=', ids.invAlice]]))[0]!.x_payment_state;
+      expect(await state('alice')).toBe('not_paid');
+      const receivable = (extra: unknown[]) => searchRead('x_ledger_line', 'acct', ['id', 'x_residual'], [['x_account_id', '=', ids.receivable], ...extra]);
+      const invoiceLine = (await receivable([['x_invoice_id', '=', ids.invAlice]]))[0]!.id as number;
+      const pay = async (amount: number) => {
+        const payment = (await ok('model/x_payment/create', { values: {
+          x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-15',
+          x_amount: amount, x_wht_amount: 0, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable,
+        } }, 'acct')).ids as number[];
+        const posted = await post('model/x_payment/button', { ids: payment, action: 'th_acc.payment_post' }, 'acct');
+        expect(posted.status, JSON.stringify(posted.body)).toBe(200);
+        const open = (await receivable([['x_invoice_id', '=', false], ['x_residual', '!=', 0]])).map((l) => l.id as number);
+        const rec = await post('model/x_ledger_line/button', { ids: [invoiceLine, ...open], action: 'th_acc.reconcile' }, 'acct');
+        expect(rec.status, JSON.stringify(rec.body)).toBe(200);
+      };
+      await pay(500);
+      for (const who of ['alice', 'mgr1', 'acct'] as const) expect(await state(who)).toBe('partial');
+      await pay(570);
+      for (const who of ['alice', 'mgr1', 'acct'] as const) expect(await state(who)).toBe('paid');
+      // sales still cannot read the amount that is outstanding
+      denied(await post('model/x_invoice/read', { ids: [ids.invAlice], fields: ['x_residual'] }, 'alice'));
     });
   });
 }

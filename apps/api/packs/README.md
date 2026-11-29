@@ -53,8 +53,10 @@ Teams are `x_sales_team` records (manager, members, company); there is no team s
 Things to know:
 - `x_residual` of an invoice is restricted to the Accountant group (`groups` on a computed field). `x_payment_state` is a **stored** computed field so sales can still read it: a non-stored computed field would read the ledger under the caller's rights and be refused.
 - A read of an invoice without a field list asks for `x_item_ids` and is refused for sales. Sales screens must name their fields.
-- Re-applying keeps existing models and fields, so a tenant set up with 1.0.0 does not get the new fields or the `groups` and storage changes: create the tenant again (existing tenants are test data), or add them by hand.
-- Re-applying adds the new access rights and rules but does not delete the 1.0.0 `base.group_user` access rows: an administrator must delete them, or every internal user keeps full access.
+- 1.1.0 is for new tenants only (existing 1.0.0 tenants are test data, confirmed). Applying 1.1.0 over a 1.0.0 tenant is not supported: the engine should stop at `x_payment_state` (its definition changed) with "exists with a different definition" after earlier steps already ran, and the 1.0.0 `base.group_user` access rows are never deleted, so every internal user would keep full access. Create the tenant again. (This comes from reading the field check in `packs.service.ts`; it was not run against a real 1.0.0 tenant, and a dedicated version check there is outside the scope of this task.)
+- The salesperson (`x_user_id`) of an order or invoice can be changed only by the Sales Manager, Accountant and Settings groups; the sales team (`x_team_id`) is not restricted, so a salesperson can file their own order under any team.
+- Sales roles read `x_sales_team` (the names of all teams of the company). Only Settings administrators edit teams.
+- The sales manager cannot invoice an order: `th_acc.order_invoice` creates the invoice with the caller's rights, so it is refused (403) for every role without access to invoices. Buttons carry no groups, so the screen must hide it for sales roles.
 
 ## Format
 

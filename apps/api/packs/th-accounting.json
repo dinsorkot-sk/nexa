@@ -160,6 +160,83 @@
    }
   },
   {
+   "record": {
+    "id": "access_x_sales_team_sales",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team sales user",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team accountant",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team accounting manager",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team settings admin",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
    "model": {
     "name": "x_ledger_account",
     "description": "Ledger accounts"
@@ -488,7 +565,12 @@
     "type": "many2one",
     "comodel": "res.users",
     "label": "Salesperson",
-    "defaultExpr": "user.id"
+    "defaultExpr": "user.id",
+    "writeGroups": [
+     "th_acc.sales_manager",
+     "th_acc.accountant",
+     "base.group_system"
+    ]
    }
   },
   {
@@ -900,7 +982,12 @@
     "type": "many2one",
     "comodel": "res.users",
     "label": "Salesperson",
-    "defaultExpr": "user.id"
+    "defaultExpr": "user.id",
+    "writeGroups": [
+     "th_acc.sales_manager",
+     "th_acc.accountant",
+     "base.group_system"
+    ]
    }
   },
   {
@@ -2968,6 +3055,10 @@
         "x_residual_currency": "x_amount_currency"
        }
       }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
      ]
     }
    }
