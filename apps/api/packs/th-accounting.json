@@ -4681,6 +4681,1595 @@
      }
     }
    }
+  },
+  {
+   "view": {
+    "id": "partner_list",
+    "model": "res.partner",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "email"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "phone"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "city"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_search",
+    "model": "res.partner",
+    "type": "search",
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "email"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_form_sales",
+    "model": "res.partner",
+    "type": "form",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ลูกค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "email"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "phone"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "street"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "city"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "zip"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษี"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_form_accounting",
+    "model": "res.partner",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ลูกค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "email"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "phone"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "street"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "city"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "zip"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษีและบัญชี"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_list",
+    "model": "x_sale_order",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_user_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_team_id"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_search",
+    "model": "x_sale_order",
+    "type": "search",
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "sale",
+        "string": "ยืนยันแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "sale"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "invoiced",
+        "string": "ออกใบแจ้งหนี้แล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "invoiced"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_form",
+    "model": "x_sale_order",
+    "type": "form",
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.order_confirm",
+          "string": "ยืนยันใบสั่งขาย",
+          "confirm": "ยืนยันใบสั่งขายนี้? หลังยืนยันแล้วจะแก้ไขไม่ได้"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.order_invoice",
+          "string": "สร้างใบแจ้งหนี้",
+          "confirm": "สร้างใบแจ้งหนี้จากใบสั่งขายนี้?"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบสั่งขาย"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "รายการสินค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_line_ids"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดรวม"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_line_list",
+    "model": "x_sale_order_line",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_qty"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_price_unit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_subtotal"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_tax_id"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_line_form",
+    "model": "x_sale_order_line",
+    "type": "form",
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_qty"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_price_unit"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_tax_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_list_sales",
+    "model": "x_invoice",
+    "type": "list",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_type"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_payment_state"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_search_sales",
+    "model": "x_invoice",
+    "type": "search",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "cancelled",
+        "string": "ยกเลิกแล้ว",
+        "domain": [
+         [
+          "x_payment_state",
+          "=",
+          "cancelled"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_sales",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบแจ้งหนี้"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_type"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_order_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_origin_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_reason"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดเงิน"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_untaxed"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_tax"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_payment_state"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_list_accounting",
+    "model": "x_invoice",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_type"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_payment_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_residual"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_search_accounting",
+    "model": "x_invoice",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "cancelled",
+        "string": "ยกเลิกแล้ว",
+        "domain": [
+         [
+          "x_payment_state",
+          "=",
+          "cancelled"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "unpaid",
+        "string": "ค้างชำระ",
+        "domain": [
+         [
+          "x_payment_state",
+          "in",
+          [
+           "not_paid",
+           "partial"
+          ]
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "credit_notes",
+        "string": "ใบลดหนี้/ยกเลิก",
+        "domain": [
+         [
+          "x_type",
+          "=",
+          "refund"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_accounting",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.invoice_post",
+          "string": "ลงบัญชี",
+          "confirm": "ลงบัญชีใบแจ้งหนี้นี้? หลังลงบัญชีแล้วจะแก้ไขไม่ได้"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.invoice_post_cancel",
+          "string": "ลงบัญชีใบยกเลิก",
+          "confirm": "ลงบัญชีใบยกเลิกนี้ ซึ่งจะยกเลิกใบกำกับภาษีเดิมทั้งใบ?"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.credit_note",
+          "string": "ออกใบลดหนี้",
+          "confirm": "สร้างใบลดหนี้ร่างจากใบกำกับภาษีนี้?"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.invoice_cancel",
+          "string": "ยกเลิกใบกำกับภาษี",
+          "confirm": "สร้างใบยกเลิกร่างสำหรับใบกำกับภาษีนี้? ต้องลงบัญชีใบยกเลิกอีกครั้งจึงจะมีผล",
+          "flow": "cancel_invoice"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบแจ้งหนี้"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_type"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_order_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_origin_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_is_cancel"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_reason"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดเงิน"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_untaxed"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_tax"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_payment_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_residual"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_refunded"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_refundable",
+            "widget": "nx_refundable"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_cancelled"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "รายการ"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_item_ids"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_item_list",
+    "model": "x_invoice_item",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_tax_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_role"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_item_form",
+    "model": "x_invoice_item",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_account_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_tax_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_list",
+    "model": "x_payment",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_search",
+    "model": "x_payment",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_form",
+    "model": "x_payment",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.payment_post",
+          "string": "ลงบัญชีการรับชำระ",
+          "confirm": "ลงบัญชีการรับชำระนี้? หลังลงบัญชีแล้วจะแก้ไขไม่ได้"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "การรับชำระ"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_bank_account_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "ledger_line_list",
+    "model": "x_ledger_line",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_move_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_invoice_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_debit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_credit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_residual"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "ledger_line_search",
+    "model": "x_ledger_line",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "open",
+        "string": "ยังไม่กระทบยอด",
+        "domain": [
+         [
+          "x_reconcilable",
+          "=",
+          true
+         ],
+         [
+          "x_residual",
+          "!=",
+          0
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_order_line_account",
+    "model": "ir.default",
+    "perCompany": true,
+    "values": {
+     "model_name": "x_sale_order_line",
+     "field_name": "x_account_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_4000"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
   }
  ]
 }
