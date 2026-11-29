@@ -7,7 +7,8 @@ import type { ResolvedModel } from '../contracts/index.js';
  * their behavior does not change when an administrator adds a custom field to them. `null` means the record has no name.
  */
 export function recNameField(meta: ResolvedModel): string | null {
-  if (meta.def.recName) return meta.def.recName;
+  // a stored recName that names a field the model no longer has (damaged metadata) is ignored, not trusted
+  if (meta.def.recName && meta.fields.has(meta.def.recName)) return meta.def.recName;
   if (meta.fields.has('name')) return 'name';
   if (meta.def.origin === 'custom') {
     const f = meta.fields.get('x_name');
