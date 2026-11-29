@@ -5357,7 +5357,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_state"
+            "name": "x_state",
+            "readonly": "1"
            }
           },
           {
@@ -5661,7 +5662,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_state"
+            "name": "x_state",
+            "readonly": "1"
            }
           },
           {
@@ -5964,7 +5966,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_state"
+            "name": "x_state",
+            "readonly": "1"
            }
           },
           {
@@ -6384,7 +6387,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_state"
+            "name": "x_state",
+            "readonly": "1"
            }
           },
           {

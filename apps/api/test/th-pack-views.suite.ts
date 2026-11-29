@@ -476,6 +476,18 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect(await su.model('ir.default').searchCount([['model_name', 'in', ['x_sale_order', 'x_invoice', 'x_payment']]])).toBe(11);
     });
 
+    it('marks the state of every form read-only in the view, so a screen never offers to type it (it changes by buttons only)', async () => {
+      const cases: [string, Login[]][] = [['x_sale_order', ['alice', 'acct']], ['x_invoice', ['alice', 'acct', 'accmgr']], ['x_payment', ['acct']]];
+      for (const [model, roles] of cases) {
+        for (const who of roles) {
+          const view = await served(model, 'form', who);
+          const states = nodes(view.arch, 'field').filter((n) => n.attrs?.name === 'x_state');
+          expect(states.length, `${who} ${model}`).toBe(1);
+          expect(states[0]!.attrs?.readonly, `${who} ${model}`).toBe('1');
+        }
+      }
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {
