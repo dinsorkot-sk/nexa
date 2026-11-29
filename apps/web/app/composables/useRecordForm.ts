@@ -64,6 +64,12 @@ export function useRecordForm() {
     saveError: '',
     /** the change went through but reading the record again failed: what to tell the person */
     reloadFailed: '',
+    /** `write_date` of the copy that was read: sent with a save so a change made by someone else in between is refused */
+    writeDate: '',
+    /** someone else changed the record since it was read: the save was refused and nothing was written */
+    conflict: false,
+    /** what the person had entered when the save was refused (kept to look at and copy) */
+    unsaved: [] as { label: string; text: string }[],
     archButtons: [] as { name: string; string?: string; confirm?: string; flow?: string }[],
     buttonList: null as ButtonInfo[] | null,
     buttonsFailed: false,
@@ -106,12 +112,13 @@ export function useRecordForm() {
   }
 
   async function readRecord() {
-    const names = s.fields.map((f) => f.name)
+    const names = [...s.fields.map((f) => f.name), 'write_date']
     const body = { ids: [s.id], fields: names }
     const result = await api.call<{ records?: Record<string, unknown>[] }>(s.model, 'read', body)
     const row = result.records?.[0]
     if (!row) throw Object.assign(new Error('missing'), { statusCode: 404 })
     s.record = row
+    s.writeDate = typeof row.write_date === 'string' ? row.write_date : ''
     s.values = JSON.parse(JSON.stringify(row)) as Record<string, unknown>
     await labelRows([row], s.fields.map((f) => ({ name: f.name, info: f.info, ...(f.info.type === 'many2one' && f.info.comodel ? { many2one: f.info.comodel } : {}) })))
     await readSubs(row)
@@ -232,6 +239,9 @@ export function useRecordForm() {
     s.errors = {}
     s.saveError = ''
     s.reloadFailed = ''
+    s.conflict = false
+    s.unsaved = []
+    s.writeDate = ''
     s.subs = {}
     s.chips = {}
     s.record = {}
@@ -302,6 +312,8 @@ export function useRecordForm() {
     for (const [name, ids] of Object.entries(s.chipsOriginal)) s.chips[name] = (s.chips[name] ?? []).filter((c) => ids.includes(c.id))
     s.errors = {}
     s.saveError = ''
+    s.conflict = false
+    s.unsaved = []
     s.editing = true
   }
 
@@ -377,6 +389,64 @@ export function useRecordForm() {
     }
   }
 
+  /** The edited rows of a table, one entry per row: what was changed in it, or that it was added or removed. */
+  function lineSummary(name: string, commands: X2ManyCommand[]): { label: string; text: string }[] {
+    const table = s.subs[name]
+    if (!table) return []
+    const shown = (column: SubColumn, value: unknown) => {
+      const label = column.many2one && typeof value === 'number' ? nameOf(column.many2one, value) : undefined
+      return cell(value, column.info, { ...(label !== undefined ? { label } : {}) }, column.widget).text || '(ว่าง)'
+    }
+    const listed = (values: Record<string, unknown>) => table.columns.filter((c) => c.name in values).map((c) => `${c.label} = ${shown(c, values[c.name])}`).join(', ')
+    const rowName = (id: number) => {
+      const row = table.rows.find((r) => r.id === id)
+      const first = table.columns[0]
+      return row && first ? shown(first, row.original[first.name]) : `#${id}`
+    }
+    return commands.map((c) => {
+      if (c.op === 'create') return { label: `${labelOfField(name)} · แถวใหม่`, text: listed(c.values) }
+      if (c.op === 'delete') return { label: `${labelOfField(name)} · ${rowName(c.id)}`, text: 'ลบแถวนี้' }
+      return { label: `${labelOfField(name)} · ${rowName(c.id)}`, text: listed(c.values) }
+    })
+  }
+
+  /** What the edit changes, as label and shown text, for the person to read or copy after a conflict. */
+  function unsavedSummary(): { label: string; text: string }[] {
+    const out: { label: string; text: string }[] = []
+    for (const [name, value] of Object.entries(payload())) {
+      const info = s.info[name]
+      if (!info) continue
+      let text: string
+      if (Array.isArray(value) && info.type === 'one2many') {
+        out.push(...lineSummary(name, value as X2ManyCommand[]))
+        continue
+      } else if (Array.isArray(value)) {
+        text = (s.chips[name] ?? []).map((c) => c.label).join(', ') || '(ว่าง)'
+      } else {
+        const label = info.type === 'many2one' && typeof value === 'number' && info.comodel ? nameOf(info.comodel, value) : undefined
+        const scale = s.scales[name]
+        text = cell(value, info, { ...(label !== undefined ? { label } : {}), ...(scale !== undefined ? { scale } : {}) }).text || '(ว่าง)'
+      }
+      out.push({ label: labelOfField(name), text })
+    }
+    return out
+  }
+
+  /** After a conflict: read the record as it is now. The entry is not applied; it stays listed in `unsaved`. */
+  async function reloadAfterConflict() {
+    s.conflict = false
+    s.saveError = ''
+    s.editing = false
+    try {
+      await readRecord()
+      await loadButtons()
+    } catch (error) {
+      s.reloadFailed = `โหลดข้อมูลใหม่ไม่สำเร็จ: ${describeError(error).message}`
+    }
+  }
+
+  function dismissUnsaved() { s.unsaved = [] }
+
   async function reloadNow() {
     s.reloadFailed = ''
     s.saveError = ''
@@ -421,7 +491,7 @@ export function useRecordForm() {
         s.id = id
         toast.add({ title: 'สร้างรายการแล้ว', color: 'success', icon: 'i-lucide-check' })
       } else {
-        await api.call(s.model, 'write', { ids: [s.id], values })
+        await api.call(s.model, 'write', { ids: [s.id], values, ...(s.writeDate ? { check_write_date: { [s.id]: s.writeDate } } : {}) })
         toast.add({ title: 'บันทึกแล้ว', color: 'success', icon: 'i-lucide-check' })
       }
       s.editing = false
@@ -430,6 +500,11 @@ export function useRecordForm() {
     } catch (error) {
       s.saveError = saveMessage(error)
       if (statusOf(error) === 401) s.saveError = describeError(error).message
+      if (statusOf(error) === 409 && s.id !== null) {
+        // someone saved first: keep the entry on screen, list it, and let the person reload on purpose
+        s.conflict = true
+        s.unsaved = unsavedSummary()
+      }
       return false
     } finally {
       s.saving = false
@@ -482,7 +557,7 @@ export function useRecordForm() {
 
   return Object.assign(s, {
     isNew, buttons, readonlyField, requiredField, invisibleField, labelOfField, nameOf, setLabel, load, startEdit, cancelEdit, save, remove,
-    setValue, dirty, reloadNow, hasRecord, press, confirmFor, addRow, removeRow, addChip, removeChip, loadButtons,
+    setValue, dirty, reloadNow, hasRecord, reloadAfterConflict, dismissUnsaved, press, confirmFor, addRow, removeRow, addChip, removeChip, loadButtons,
   })
 }
 

@@ -43,6 +43,7 @@ const KNOWN: [RegExp, string][] = [
   [/Cannot .* it is '.*', expected/i, 'ทำรายการนี้ไม่ได้ในสถานะปัจจุบันของรายการ'],
   [/can only be (set|changed) by a transition/i, 'สถานะเปลี่ยนได้เฉพาะผ่านปุ่มดำเนินการ แก้ตรงไม่ได้'],
   [/is locked|locked in state|cannot be (modified|changed|deleted) in state/i, 'รายการนี้ถูกล็อกแล้ว แก้ไขหรือลบไม่ได้'],
+  [/was modified by another user/i, 'เอกสารนี้ถูกแก้ไขโดยผู้อื่นแล้ว กรุณาโหลดใหม่'],
   [/ are frozen in state|is frozen in state/i, 'เอกสารอยู่ในสถานะที่แก้ไขไม่ได้แล้ว (รายการย่อยถูกล็อก)'],
   [/Record is unavailable|Record rules forbid read/i, 'ไม่มีสิทธิ์เข้าถึงรายการนี้'],
   [/Record rules forbid/i, 'คุณไม่มีสิทธิ์ทำรายการนี้กับรายการนี้'],

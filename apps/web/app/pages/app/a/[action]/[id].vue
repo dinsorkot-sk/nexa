@@ -120,7 +120,25 @@ onBeforeRouteLeave(() => {
           description="การเปลี่ยนแปลงถูกบันทึกในระบบแล้ว ไม่ต้องกรอกซ้ำ"
           :actions="[{ label: 'ลองโหลดใหม่', color: 'warning', variant: 'outline', onClick: retryReload }]"
         />
-        <UAlert v-if="form.saveError" color="error" variant="subtle" icon="i-lucide-circle-alert" title="ดำเนินการไม่สำเร็จ" :description="form.saveError" />
+        <UAlert
+          v-if="form.conflict"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-users"
+          title="เอกสารนี้ถูกแก้ไขโดยผู้อื่นแล้ว"
+          description="ยังไม่ได้บันทึกการแก้ไขของคุณ ค่าที่คุณกรอกยังอยู่ในฟอร์มให้ดูหรือคัดลอกได้ เมื่อโหลดใหม่ ระบบจะแสดงค่าล่าสุดและเก็บรายการที่คุณกรอกไว้ให้ดูใต้ชื่อเรื่อง ไม่เขียนทับให้เอง"
+          :actions="[{ label: 'โหลดใหม่', color: 'error', variant: 'outline', onClick: () => form.reloadAfterConflict() }]"
+        />
+        <UAlert v-if="form.unsaved.length && !form.conflict" color="neutral" variant="subtle" icon="i-lucide-clipboard-list" title="ค่าที่คุณกรอกไว้ (ยังไม่ได้บันทึก)" :actions="[{ label: 'ปิด', color: 'neutral', variant: 'outline', onClick: () => form.dismissUnsaved() }]">
+          <template #description>
+            <ul class="mt-1 list-disc pl-5 text-sm">
+              <li v-for="(item, index) in form.unsaved" :key="index">
+                {{ item.label }}: {{ item.text }}
+              </li>
+            </ul>
+          </template>
+        </UAlert>
+        <UAlert v-if="form.saveError && !form.conflict" color="error" variant="subtle" icon="i-lucide-circle-alert" title="ดำเนินการไม่สำเร็จ" :description="form.saveError" />
 
         <NxButtonBar
           v-if="!form.isNew()"
