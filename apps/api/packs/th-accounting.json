@@ -1,7 +1,7 @@
 {
  "name": "th_accounting",
- "version": "1.1.0",
- "freshFrom": "1.1.0",
+ "version": "1.2.0",
+ "freshFrom": "1.2.0",
  "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
@@ -479,9 +479,9 @@
       }
      },
      "perm_read": true,
-     "perm_write": true,
+     "perm_write": false,
      "perm_create": true,
-     "perm_unlink": true
+     "perm_unlink": false
     }
    }
   },
@@ -503,6 +503,75 @@
        ]
       ]
      }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock_system",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock settings admin cannot change rows",
+     "model_name": "x_period_lock",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_system"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "id",
+        "=",
+        0
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock accounting manager changes rows",
+     "model_name": "x_period_lock",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -3487,6 +3556,10 @@
        "message": "ใบลดหนี้ที่ลดจนครบเต็มจำนวนคือการยกเลิกใบกำกับภาษี ซึ่งทำได้เฉพาะผู้จัดการบัญชีและเฉพาะใบที่ยังไม่เคยถูกลดหนี้ ใบนี้ลดได้ไม่เกินยอดที่ลดได้อีก (ฟิลด์ x_refundable ของใบเดิม)"
       },
       {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
@@ -3519,6 +3592,10 @@
      ],
      "to": "draft",
      "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
       {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
@@ -3604,6 +3681,10 @@
        "message": "ใบกำกับภาษีเดิมมีการรับชำระหรือกระทบยอดแล้ว ให้ยกเลิกการกระทบยอดก่อนจึงยกเลิกใบได้"
       },
       {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
@@ -3640,6 +3721,10 @@
        "message": "Nothing to post"
       },
       {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
@@ -3663,6 +3748,10 @@
      ],
      "to": "draft",
      "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
       {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"

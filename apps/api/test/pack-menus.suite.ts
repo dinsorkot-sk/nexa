@@ -6,6 +6,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { ConfigParameterService } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
@@ -150,6 +151,7 @@ export function packMenusSuite(pgUrl?: string): void {
         else await model.create({ key, value });
       };
       const stored = async () => (await su.model('ir.config_parameter').search([['key', '=', key]])).ids.length;
+      const value = () => new ConfigParameterService(su).get(key);
       expect(await stored()).toBe(1);
       // an older recorded version
       await param('1.0.0');
@@ -162,11 +164,19 @@ export function packMenusSuite(pgUrl?: string): void {
       const legacy = await apply();
       expect(legacy.status, JSON.stringify(legacy.body)).toBe(422);
       expect(JSON.stringify(legacy.body)).toMatch(/สร้าง tenant ใหม่/);
-      // the current version is accepted and written back
+      // 1.1.0 predates the lock model, cancellation and payment-state changes: refused like the older ones
       await param('1.1.0');
-      expect((await apply()).status).toBe(200);
+      const mid = await apply();
+      expect(mid.status, JSON.stringify(mid.body)).toBe(422);
+      expect(JSON.stringify(mid.body)).toMatch(/create a new tenant/);
+      // the current version is accepted and the record stays at it
       await param('1.2.0');
       expect((await apply()).status).toBe(200);
+      expect(await value()).toBe('1.2.0');
+      // a newer recorded version is accepted and never written back to an older one
+      await param('1.3.0');
+      expect((await apply()).status).toBe(200);
+      expect(await value()).toBe('1.3.0');
     });
   });
 }
