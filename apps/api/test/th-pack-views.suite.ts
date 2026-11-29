@@ -488,6 +488,64 @@ export function thPackViewsSuite(pgUrl?: string): void {
       }
     });
 
+    it('refuses a write made from a stale copy (check_write_date): 409, nothing overwritten; without it the write is as before', async () => {
+      const header = { x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-06-01', x_user_id: ids.alice, x_team_id: ids.team };
+      const order = (await su.model('x_sale_order').create(header)).ids[0]!;
+      const stamp = async (who: Login) => ((await ok('POST', 'model/x_sale_order/read', { ids: [order], fields: ['write_date'] }, who)).records as Json[])[0]!.write_date as string;
+      const date = async () => ((await ok('POST', 'model/x_sale_order/read', { ids: [order], fields: ['x_date'] }, 'alice')).records as Json[])[0]!.x_date;
+      const write = (who: Login, values: Json, extra: Json = {}) => call('POST', 'model/x_sale_order/write', { ids: [order], values, ...extra }, who);
+
+      // two users open the same copy
+      const seenByAlice = await stamp('alice');
+      const seenByMgr = await stamp('mgr');
+      expect(seenByAlice).toBe(seenByMgr);
+      const first = await write('mgr', { x_date: '2026-06-02' }, { check_write_date: { [order]: seenByMgr } });
+      expect(first.status, JSON.stringify(first.body)).toBe(200);
+      // the second one saves from the copy read before: refused, the first change stays
+      const late = await write('alice', { x_date: '2026-06-03' }, { check_write_date: { [order]: seenByAlice } });
+      expect(late.status, JSON.stringify(late.body)).toBe(409);
+      expect((late.body.error as Json).type).toBe('conflict');
+      expect(JSON.stringify(late.body)).toMatch(/modified by another user/);
+      expect(JSON.stringify(late.body)).not.toMatch(/SELECT|write_date|ir_|stack/i);
+      expect(String(await date())).toMatch(/^2026-06-02/);
+      // after reading again the same user may save
+      const fresh = await stamp('alice');
+      expect(fresh).not.toBe(seenByAlice);
+      expect((await write('alice', { x_date: '2026-06-03' }, { check_write_date: { [order]: fresh } })).status).toBe(200);
+      expect(String(await date())).toMatch(/^2026-06-03/);
+      // without the value nothing changes: the write goes through whatever happened before
+      expect((await write('alice', { x_date: '2026-06-04' })).status).toBe(200);
+      expect(String(await date())).toMatch(/^2026-06-04/);
+      // an id that is not part of the write is not checked; a malformed value or key is a 400 and writes nothing
+      const other = { check_write_date: { [order + 100000]: seenByAlice } };
+      expect((await write('alice', { x_date: '2026-06-05' }, other)).status).toBe(200);
+      for (const bad of [{ [order]: '2026-06-01' }, { [order]: 'yesterday' }, { [order]: 5 }, { abc: seenByAlice }, [seenByAlice], 'x']) {
+        const refused = await write('alice', { x_date: '2026-06-09' }, { check_write_date: bad });
+        expect(refused.status, JSON.stringify(bad)).toBe(400);
+      }
+      expect(String(await date())).toMatch(/^2026-06-05/);
+      // a one2many edit is held to the same copy
+      const line = (await su.model('x_sale_order_line').create({ x_order_id: order, x_name: 'L', x_qty: 1, x_price_unit: 10, x_account_id: ids.revenue })).ids[0]!;
+      const copy = await stamp('alice');
+      expect((await write('mgr', { x_date: '2026-06-06' })).status).toBe(200);
+      const staleLines = await write('alice', { x_line_ids: [{ op: 'update', id: line, values: { x_qty: 7 } }] }, { check_write_date: { [order]: copy } });
+      expect(staleLines.status, JSON.stringify(staleLines.body)).toBe(409);
+      expect((await su.model('x_sale_order_line').browse(line).read(['x_qty']))[0]!.x_qty).toBe(1);
+    });
+
+    it('applies the same check to a model made in Studio', async () => {
+      expect((await call('POST', 'studio/model', { name: 'x_cw_demo', description: 'Concurrency demo' }, 'admin')).status).toBe(200);
+      expect((await call('POST', 'studio/field', { model: 'x_cw_demo', name: 'x_title', type: 'char' }, 'admin')).status).toBe(200);
+      const id = ((await ok('POST', 'model/x_cw_demo/create', { values: { x_title: 'one' } }, 'admin')).ids as number[])[0]!;
+      const stamp = async () => ((await ok('POST', 'model/x_cw_demo/read', { ids: [id], fields: ['write_date'] }, 'admin')).records as Json[])[0]!.write_date as string;
+      const mine = await stamp();
+      expect((await call('POST', 'model/x_cw_demo/write', { ids: [id], values: { x_title: 'two' }, check_write_date: { [id]: mine } }, 'admin')).status).toBe(200);
+      const stale = await call('POST', 'model/x_cw_demo/write', { ids: [id], values: { x_title: 'three' }, check_write_date: { [id]: mine } }, 'admin');
+      expect(stale.status, JSON.stringify(stale.body)).toBe(409);
+      expect(((await ok('POST', 'model/x_cw_demo/read', { ids: [id], fields: ['x_title'] }, 'admin')).records as Json[])[0]!.x_title).toBe('two');
+      expect((await call('POST', 'model/x_cw_demo/write', { ids: [id], values: { x_title: 'four' } }, 'admin')).status).toBe(200);
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {

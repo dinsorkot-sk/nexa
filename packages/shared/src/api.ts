@@ -65,7 +65,13 @@ export const fieldsGetRequestSchema = z.object({ fields: fieldList.optional(), c
 export const defaultGetRequestSchema = z.object({ fields: fieldList, context: modelContext })
 export const copyRequestSchema = z.object({ id, defaults: values.optional(), context: modelContext })
 export type ModelRequestContext = z.infer<typeof modelContext>
-export const writeRequestSchema = z.object({ ids: ids.min(1), values, context: modelContext })
+/**
+ * Optimistic concurrency of a write: `{ "<id>": "<write_date as read>" }`. A listed record changed since that moment is
+ * refused with 409 and nothing is written. The timestamp is the ISO `write_date` that `read` returned (Z or an offset).
+ */
+const checkWriteDate = z.record(z.string().regex(/^[1-9][0-9]{0,9}$/), z.string().regex(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})$/, 'an ISO timestamp with Z or an offset is required'))
+  .refine((map) => Object.keys(map).length <= MAX_IDS, 'too many records')
+export const writeRequestSchema = z.object({ ids: ids.min(1), values, context: modelContext, check_write_date: checkWriteDate.optional() })
 export const unlinkRequestSchema = z.object({ ids: ids.min(1) })
 export const callRequestSchema = z.object({ ids: ids.default([]), args: z.array(z.unknown()).max(20).default([]) })
 export const onchangeRequestSchema = z.object({ values, field: fieldName, context: modelContext })
