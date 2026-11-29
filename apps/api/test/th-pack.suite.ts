@@ -106,7 +106,7 @@ export function thPackSuite(pgUrl?: string): void {
       rejected(await post('packs/th_accounting/apply', { params: { company: wrongCurrency } }), /requires currency 'THB'/);
 
       const first = await ok('packs/th_accounting/apply', { params: { company: ids.company } });
-      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 12 } });
+      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 13 } });
       expect((first.created as Json).fields as number).toBeGreaterThan(60);
       expect((first.created as Json).records as number).toBeGreaterThan(50);
 

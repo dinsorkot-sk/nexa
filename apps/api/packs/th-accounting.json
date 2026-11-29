@@ -398,6 +398,125 @@
    }
   },
   {
+   "model": {
+    "name": "x_period_lock",
+    "description": "Accounting lock date"
+   }
+  },
+  {
+   "field": {
+    "model": "x_period_lock",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "unique": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_period_lock",
+    "name": "x_lock_date",
+    "type": "date",
+    "ratchet": "up",
+    "writeGroups": [
+     "th_acc.acc_manager"
+    ],
+    "label": "Locked up to (inclusive)"
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock accountant",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock accounting manager",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock settings admin",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock companies",
+     "model_name": "x_period_lock",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "field": {
+    "model": "res.company",
+    "name": "x_lock_id",
+    "type": "many2one",
+    "comodel": "x_period_lock",
+    "ondelete": "set null",
+    "label": "Accounting lock date record"
+   }
+  },
+  {
    "field": {
     "model": "res.partner",
     "name": "x_vat",
@@ -411,30 +530,6 @@
     "name": "x_branch",
     "type": "char",
     "label": "Branch (00000 = head office)"
-   }
-  },
-  {
-   "field": {
-    "model": "res.company",
-    "name": "x_hard_lock",
-    "type": "date",
-    "ratchet": "up",
-    "writeGroups": [
-     "base.group_system"
-    ],
-    "label": "Hard lock date"
-   }
-  },
-  {
-   "field": {
-    "model": "res.company",
-    "name": "x_soft_lock",
-    "type": "date",
-    "ratchet": "up",
-    "writeGroups": [
-     "base.group_system"
-    ],
-    "label": "Soft lock date"
    }
   },
   {
@@ -3058,11 +3153,8 @@
      "model": "x_ledger_move",
      "date": "x_date",
      "when": "x_state == 'posted'",
-     "hard": "x_company_id.x_hard_lock",
-     "soft": "x_company_id.x_soft_lock",
-     "bypass_groups": [
-      "base.group_system"
-     ]
+     "hard": "x_company_id.x_lock_id.x_lock_date",
+     "bypass_groups": []
     }
    }
   },
@@ -3249,6 +3341,10 @@
       {
        "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed) - 0.01, 0.005) <= 0",
        "message": "ใบลดหนี้ที่ลดจนครบเต็มจำนวนคือการยกเลิกใบกำกับภาษี ซึ่งทำได้เฉพาะผู้จัดการบัญชีและเฉพาะใบที่ยังไม่เคยถูกลดหนี้ ใบนี้ลดได้ไม่เกินยอดที่ลดได้อีก (ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
      ],
      "effects": [
@@ -3263,6 +3359,26 @@
      "groups": [
       "th_acc.accountant",
       "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_lock_check",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "lock_check",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
      ]
     }
    }
@@ -3334,6 +3450,10 @@
       {
        "expr": "x_origin_id.x_payment_state == 'not_paid'",
        "message": "ใบกำกับภาษีเดิมมีการรับชำระหรือกระทบยอดแล้ว ให้ยกเลิกการกระทบยอดก่อนจึงยกเลิกใบได้"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
      ],
      "effects": [
@@ -3366,11 +3486,35 @@
       {
        "expr": "x_item_ids.count() >= 2",
        "message": "Nothing to post"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
      ],
      "groups": [
       "th_acc.accountant",
       "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_payment_lock_check",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_payment",
+     "key": "lock_check",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
      ]
     }
    }
@@ -3643,6 +3787,18 @@
   },
   {
    "record": {
+    "id": "action_th_acc_invoice_lock_check",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_lock_check",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "lock_check"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_invoice_cancel_state",
     "model": "ir.actions.server",
     "values": {
@@ -3661,7 +3817,7 @@
      "key": "th_acc.invoice_post",
      "model_name": "x_invoice",
      "type": "multi",
-     "child_keys": "th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_state"
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_state"
     }
    }
   },
@@ -3673,7 +3829,7 @@
      "key": "th_acc.invoice_post_cancel",
      "model_name": "x_invoice",
      "type": "multi",
-     "child_keys": "th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_cancel_state"
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_cancel_state"
     }
    }
   },
@@ -3903,13 +4059,25 @@
   },
   {
    "record": {
+    "id": "action_th_acc_payment_lock_check",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.payment_lock_check",
+     "model_name": "x_payment",
+     "type": "transition",
+     "transition": "lock_check"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_payment_post",
     "model": "ir.actions.server",
     "values": {
      "key": "th_acc.payment_post",
      "model_name": "x_payment",
      "type": "multi",
-     "child_keys": "th_acc.payment_bank,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
+     "child_keys": "th_acc.payment_lock_check,th_acc.payment_bank,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
     }
    }
   },
@@ -3932,7 +4100,7 @@
      "key": "th_acc.payment_post_wht",
      "model_name": "x_payment",
      "type": "multi",
-     "child_keys": "th_acc.payment_bank,th_acc.payment_wht,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
+     "child_keys": "th_acc.payment_lock_check,th_acc.payment_bank,th_acc.payment_wht,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
     }
    }
   },
@@ -4245,6 +4413,32 @@
     "groups": [
      "th_acc.accountant"
     ]
+   }
+  },
+  {
+   "record": {
+    "id": "period_lock",
+    "model": "x_period_lock",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "update": {
+    "model": "res.company",
+    "target": {
+     "$param": "company"
+    },
+    "values": {
+     "x_lock_id": {
+      "$ref": "period_lock"
+     }
+    }
    }
   }
  ]
