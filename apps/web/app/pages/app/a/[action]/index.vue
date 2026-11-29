@@ -7,7 +7,7 @@ import {
 } from '../../../../utils/list-query'
 import type { FieldInfo, ViewNode } from '../../../../composables/useEngineApi'
 import type { ResolvedAction } from '../../../../composables/useMetadata'
-import type { Row } from '../../../../composables/useRecordList'
+import { NAME_LOOKUP_LIMIT, type Row } from '../../../../composables/useRecordList'
 import type { NxColumn, NxRowButton } from '../../../../components/nx/NxList.vue'
 import type { NxFilter, NxSearchField } from '../../../../components/nx/NxSearch.vue'
 
@@ -42,6 +42,7 @@ const values = ref<Record<string, string>>({})
 const activeFilters = ref<string[]>([])
 const applied = ref<{ values: Record<string, string>; filters: string[]; boxes: Domain }>({ values: {}, filters: [], boxes: [] })
 const problems = ref<SearchProblem[]>([])
+const lookupNotice = ref('')
 const sort = ref<SortState | null>(null)
 const page = ref(1)
 const pageSize = ref(20)
@@ -91,6 +92,7 @@ async function loadScreen() {
   activeFilters.value = []
   applied.value = { values: {}, filters: [], boxes: [] }
   problems.value = []
+  lookupNotice.value = ''
   sort.value = null
   page.value = 1
   rows.value = []
@@ -268,9 +270,12 @@ async function loadRows() {
 async function runSearch() {
   // a many2one box holds a name: look the ids up in the target model first (its own rights apply)
   const resolved: Record<string, number[]> = {}
+  const truncated: string[] = []
   try {
     await Promise.all(searchFields.value.filter((f) => f.kind === 'many2one' && f.comodel && !f.reason && values.value[f.name]?.trim()).map(async (f) => {
-      resolved[f.name] = await records.namedIds(f.comodel!, values.value[f.name]!.trim())
+      const found = await records.namedIds(f.comodel!, values.value[f.name]!.trim())
+      resolved[f.name] = found.ids
+      if (found.truncated) truncated.push(f.label)
     }))
   } catch (error) {
     dataMessage.value = describeError(error).message
@@ -279,6 +284,9 @@ async function runSearch() {
   }
   const checked = searchDomain(usableBoxes(), values.value, resolved)
   problems.value = checked.problems
+  lookupNotice.value = truncated.length
+    ? `ค้นชื่อในช่อง ${truncated.join(', ')} พบตั้งแต่ ${NAME_LOOKUP_LIMIT} รายการขึ้นไป ผลอาจไม่ครบ ลองพิมพ์ชื่อให้เจาะจงขึ้น`
+    : ''
   if (checked.problems.length) return
   applied.value = { values: { ...values.value }, filters: [...activeFilters.value], boxes: checked.domain }
   page.value = 1
@@ -294,6 +302,7 @@ function clearSearch() {
   values.value = {}
   activeFilters.value = []
   problems.value = []
+  lookupNotice.value = ''
   applied.value = { values: {}, filters: [], boxes: [] }
   page.value = 1
   void loadRows()
@@ -360,6 +369,7 @@ watch(actionKey, loadScreen, { immediate: true })
           @search="runSearch"
           @clear="clearSearch"
         />
+        <UAlert v-if="lookupNotice" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :title="lookupNotice" />
         <UProgress v-if="busy && dataState !== 'loading'" animation="carousel" aria-label="กำลังโหลด" />
         <NxState
           :state="dataState"

@@ -10,6 +10,9 @@ export interface PageRequest {
   limit: number
 }
 
+/** How many records a typed name is looked up to when searching a many2one column. */
+export const NAME_LOOKUP_LIMIT = 200
+
 export interface Row { id: number; [field: string]: unknown }
 export interface PageResult { records: Row[]; length: number }
 
@@ -97,10 +100,14 @@ export function useRecordList() {
     return { labels, failed }
   }
 
-  /** Ids of the records of a model whose name contains `text` (at most 200), through the caller's rights. */
-  async function namedIds(model: string, text: string): Promise<number[]> {
-    const result = await api.call<{ records?: { id: number }[] }>(model, 'name_search', { name: text, limit: 200 })
-    return (result.records ?? []).map((r) => r.id)
+  /**
+   * Ids of the records of a model whose name contains `text`, through the caller's rights. At most `NAME_LOOKUP_LIMIT`
+   * are looked up: `truncated` is true when the limit was reached, so a search on them may miss records.
+   */
+  async function namedIds(model: string, text: string): Promise<{ ids: number[]; truncated: boolean }> {
+    const result = await api.call<{ records?: { id: number }[] }>(model, 'name_search', { name: text, limit: NAME_LOOKUP_LIMIT })
+    const ids = (result.records ?? []).map((r) => r.id)
+    return { ids, truncated: ids.length >= NAME_LOOKUP_LIMIT }
   }
 
   return { fetchPage, probe, labelsFor, namedIds }
