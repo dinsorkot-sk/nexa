@@ -4629,6 +4629,19 @@
     "sequence": 20,
     "groups": [
      "th_acc.accountant"
+    ],
+    "domain": [
+     [
+      "x_reconcilable",
+      "=",
+      true
+     ]
+    ],
+    "context": {
+     "nx_page": "reconcile"
+    },
+    "viewTypes": [
+     "list"
     ]
    }
   },
@@ -4653,6 +4666,39 @@
     "sequence": 40,
     "groups": [
      "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "cancel_drafts",
+    "name": "ใบยกเลิกรอลงบัญชี",
+    "parent": "accounting",
+    "model": "x_invoice",
+    "sequence": 50,
+    "groups": [
+     "th_acc.acc_manager"
+    ],
+    "domain": [
+     [
+      "x_is_cancel",
+      "=",
+      true
+     ],
+     [
+      "x_state",
+      "=",
+      "draft"
+     ]
+    ],
+    "context": {
+     "nx_flows": [
+      "cancel_invoice"
+     ]
+    },
+    "viewTypes": [
+     "list",
+     "form"
     ]
    }
   },

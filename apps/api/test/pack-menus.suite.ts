@@ -92,7 +92,7 @@ export function packMenusSuite(pgUrl?: string): void {
 
   describe(`pack menus (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 120_000 }, () => {
     it('creates the employee menus once, each opening the action of its model', async () => {
-      expect(ids.firstApply).toBe(9);
+      expect(ids.firstApply).toBe(10);
       const tree = await menuTree('acct');
       const sales = tree.find((m) => m.name === 'ขาย')!;
       expect(sales.children.map((c) => c.name)).toEqual(['ลูกค้า', 'ใบสั่งขาย', 'ใบแจ้งหนี้']);
@@ -115,6 +115,10 @@ export function packMenusSuite(pgUrl?: string): void {
         const seen = await names(who);
         for (const n of [...SALES, ...ACCOUNTING]) expect(seen, `${who} sees ${n}`).toContain(n);
       }
+      // the draft cancellation notes are for the accounting manager alone
+      expect(await names('accmgr')).toContain('ใบยกเลิกรอลงบัญชี');
+      expect(await names('acct')).not.toContain('ใบยกเลิกรอลงบัญชี');
+      for (const who of ['alice', 'mgr', 'admin'] as const) expect(await names(who)).not.toContain('ใบยกเลิกรอลงบัญชี');
     });
 
     it('does not give a settings administrator without a role the employee menus', async () => {
