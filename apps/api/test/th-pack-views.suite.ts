@@ -413,6 +413,24 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect(line!.x_price_unit).toBe(10.46);
     });
 
+    it('keeps withholding tax out of every screen of v1: no button, no view, no menu; the action stays in the pack', async () => {
+      const pack = JSON.parse(readFileSync(join(__dirname, '..', 'packs', 'th-accounting.json'), 'utf8')) as { title: string; steps: Record<string, unknown>[] };
+      const screens = pack.steps.filter((s) => s.view || s.menu);
+      expect(screens.length).toBeGreaterThan(20);
+      expect(JSON.stringify(screens).toLowerCase()).not.toContain('wht');
+      expect(pack.title).not.toContain('WHT');
+      // ui/buttons offers the posting button only; the withholding one has no ir.button row, so nobody can press it either
+      for (const who of ['acct', 'accmgr'] as const) {
+        const offered = (await ok('POST', 'ui/buttons/x_payment', {}, who)).buttons as { action: string | null }[];
+        expect(offered.map((b) => b.action), who).toEqual(['th_acc.payment_post']);
+        const pressed = await press('x_payment', ids.payment, 'th_acc.payment_post_wht', who);
+        expect(pressed.status, who).toBe(403);
+      }
+      // the server action is still in the pack, ready to be switched on with an ir.button row
+      const kept = await su.model('ir.actions.server').search([['key', '=', 'th_acc.payment_post_wht']]);
+      expect(kept.ids).toHaveLength(1);
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {
