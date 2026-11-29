@@ -9,14 +9,15 @@ const XML_ID = String.raw`[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*`
 const UI_ACTION = new RegExp(`^ui/action/${XML_ID}$`)
 const UI_BUTTONS = new RegExp(`^ui/buttons/${MODEL}$`)
 const UI_VIEW = new RegExp(`^ui/view/${MODEL}/(?:list|form|search|kanban)$`)
-// Only the model methods the employee app needs to read, pick and edit records. `call/<method>`, `button`, `onchange`,
-// `copy`, `read_group` and the rest stay closed until a screen needs them.
-const MODEL_METHOD = new RegExp(`^model/(${MODEL})/(search_read|read|fields_get|name_search|create|write|unlink)$`)
+// Only the model methods the employee app needs to read, pick, edit and press buttons (`button`: the engine checks the
+// button, its guard and the caller's rights). `call/<method>`, `onchange`, `copy`, `read_group`, `default_get`,
+// `search_count` and the rest stay closed until a screen needs them.
+const MODEL_METHOD = new RegExp(`^model/(${MODEL})/(search_read|read|fields_get|name_search|create|write|unlink|button)$`)
 // Engine and security models the employee app never reaches from a browser, whatever a user's rights are: metadata and
 // rules (`ir.*`, `base.*`, `nx.*`), the message bus, users and groups (users: see USER_LOOKUP_METHODS), system settings
 // and precision. Models of the pack and of users (`x_*`), partners, companies and the business modules stay open; the
 // engine still decides every right.
-const BLOCKED_MODEL = /^(?:(?:ir|base|nx|bus)\.|res\.users(?:\.|$)|res\.groups(?:\.|$)|res\.config(?:\.|$)|decimal\.precision$|mail\.(?:followers|tracking\.value|message\.subtype)$)/
+const BLOCKED_MODEL = /^(?:(?:ir|base|nx|bus)(?:\.|$)|res\.users(?:\.|$)|res\.groups(?:\.|$)|res\.config(?:\.|$)|decimal\.precision$|mail\.(?:followers|tracking\.value|message\.subtype)$)/
 
 const EXACT = new Set([
   // sign-in and the current user
