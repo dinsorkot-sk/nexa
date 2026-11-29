@@ -13,7 +13,7 @@ import { authMe, uiButtons, uiButtonsRequest } from './ui-buttons';
 import { AuthService, type AuthenticatedToken } from './auth.service';
 import { ReportPdfService } from './report-pdf.service';
 import { SmtpMailService } from './smtp-mail.service';
-import { applyPackRequest, PacksService } from './packs.service';
+import { applyPackRequest, createStudioMenu, PacksService, studioMenuRequest } from './packs.service';
 import type { Request } from 'express';
 
 const loginRequest = z.object({
@@ -211,6 +211,15 @@ export class EngineController {
     }
     const identity = await this.resolveCaller(caller);
     return { env, handle: await this.engine.tenant(identity.tenant) };
+  }
+
+  /** Gives a Studio model an app menu and window action (Settings administrators only, like all of Studio). */
+  @Post('studio/menu')
+  @HttpCode(200)
+  async createStudioMenu(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = studioMenuRequest.parse(body);
+    const { env, handle } = await this.studio(c);
+    return createStudioMenu(env, handle, req);
   }
 
   @Post('studio/model')

@@ -6,6 +6,7 @@
 import { describe, inject, it } from 'vitest';
 import { packMenusSuite } from '../pack-menus.suite';
 import { packViewsSuite } from '../pack-views.suite';
+import { studioMenuSuite } from '../studio-menu.suite';
 import { thPackCancelSuite } from '../th-pack-cancel.suite';
 import { thPackLockSuite } from '../th-pack-lock.suite';
 import { thPackRefundSuite } from '../th-pack-refund.suite';
@@ -22,6 +23,7 @@ if (url) {
   thPackLockSuite(url);
   packViewsSuite(url);
   thPackViewsSuite(url);
+  studioMenuSuite(url);
 } else {
   describe.skip('real PostgreSQL Thai pack credit-note cap, cancellation, ui/buttons, menus and lock date (run with vitest.pg.config.ts)', () => {
     it('needs a PostgreSQL server', () => undefined);

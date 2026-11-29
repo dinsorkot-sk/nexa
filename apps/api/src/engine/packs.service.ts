@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { applyPatches, ConfigParameterService, ExternalIdService, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
-import { createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
+import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
 
 /** Built-in starter packs shipped with the API (apps/api/packs/*.json). */
 const PACK_DIR = join(__dirname, '..', '..', 'packs');
@@ -30,7 +30,7 @@ const recordStep = z.strictObject({
  * rows named `pack_<name>.menu_<id>` / `pack_<name>.action_<id>`; visible only to `groups` (empty: everybody) and
  * only when the user may read the model (the engine checks that when the menu list is built).
  */
-const menuStep = z.strictObject({
+const menuObject = z.strictObject({
   id: z.string().regex(RECORD_ID),
   name: z.string().trim().min(1).max(120),
   /** a menu id of this pack, or an external id such as base.menu_settings */
@@ -44,7 +44,8 @@ const menuStep = z.strictObject({
   domain: z.array(z.unknown()).max(50).optional(),
   /** `defaults` (field values for new records), `lang`, or `nx_*` keys the screen reads (for example `nx_page`) */
   context: z.record(z.string(), z.unknown()).optional(),
-}).superRefine((m, ctx) => {
+});
+const refineMenu = (m: z.infer<typeof menuObject>, ctx: z.RefinementCtx): void => {
   if ((m.domain || m.context || m.viewTypes) && !m.model) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain, context and viewTypes need a model` });
   if (m.domain && JSON.stringify(m.domain).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain is too large` });
   if (m.context) {
@@ -56,7 +57,23 @@ const menuStep = z.strictObject({
     }
     if (JSON.stringify(m.context).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context is too large` });
   }
-});
+};
+const menuStep = menuObject.superRefine(refineMenu);
+/**
+ * `POST studio/menu` (Settings administrators): a menu entry and window action for a model created in Studio, so the people
+ * of the tenant can open it. Same limits as the pack `menu` step; `name` defaults to the model's description.
+ */
+export const studioMenuRequest = z.strictObject({
+  model: modelName,
+  name: z.string().trim().min(1).max(120).optional(),
+  parent: z.string().regex(/^[a-z0-9_.]{1,150}$/).optional(),
+  sequence: z.number().int().min(0).max(10_000).optional(),
+  groups: z.array(z.string().regex(/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/)).max(20).optional(),
+  viewTypes: z.array(z.enum(VIEW_TYPES)).min(1).max(VIEW_TYPES.length).optional(),
+  domain: z.array(z.unknown()).max(50).optional(),
+  context: z.record(z.string(), z.unknown()).optional(),
+}).superRefine((m, ctx) => refineMenu({ id: 'studio', name: m.name ?? m.model, ...m }, ctx));
+export type StudioMenuRequest = z.infer<typeof studioMenuRequest>;
 const viewNode: z.ZodType<ViewNode> = z.lazy(() => z.strictObject({
   tag: z.string().regex(/^[a-z][a-z0-9_]{0,30}$/),
   attrs: z.record(z.string(), z.unknown()).optional(),
@@ -399,6 +416,13 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
   if (m.parent) {
     parent = m.parent.includes('.') ? m.parent : `${module}.menu_${m.parent}`;
     if (!(await db.query({ text: 'SELECT 1 FROM nx_menu WHERE xml_id = $1', params: [parent] })).length) throw new ValidationError(`${where}: เมนู '${m.id}' ไม่พบเมนูแม่ '${m.parent}' / menu '${m.id}' has unknown parent '${m.parent}'`);
+    // a menu may not sit under itself or under one of its own descendants (it would vanish from the tree)
+    let at: string | null = parent;
+    for (let depth = 0; at && depth < 20; depth++) {
+      if (at === menuId) throw new ValidationError(`${where}: เมนู '${m.id}' อยู่ใต้ตัวเองไม่ได้ / menu '${m.id}' cannot be placed under itself`);
+      const rows: { parent: string | null }[] = await db.query<{ parent: string | null }>({ text: 'SELECT parent FROM nx_menu WHERE xml_id = $1', params: [at] });
+      at = rows[0]?.parent ?? null;
+    }
   }
   const groups = m.groups ?? [];
   const sequence = m.sequence ?? 10;
@@ -510,4 +534,18 @@ export function parseStarterPack(text: string, file: string): StarterPack {
   const parsed = packSchema.safeParse(raw);
   if (!parsed.success) throw new ValidationError(`Starter pack '${file}' is invalid: ${parsed.error.issues[0]?.message ?? 'schema'}`);
   return parsed.data;
+}
+
+/**
+ * Creates or updates the app menu of a Studio model: `studio.menu_app_<model>` opening `studio.action_app_<model>`. The caller
+ * must already be a Settings administrator (the controller checks). Only models created in Studio, never module models.
+ */
+export async function createStudioMenu(env: Env, handle: TenantHandle, req: StudioMenuRequest): Promise<{ menu: string; action: string; outcome: UiOutcome }> {
+  assertStudioTarget(handle, req.model);
+  const meta = handle.registry.models.get(req.model)!;
+  if (meta.def.origin !== 'custom') throw new ValidationError(`เมนูนี้ใช้กับโมเดลที่สร้างใน Studio เท่านั้น ('${req.model}' เป็นโมเดลของโมดูล) / only for models created in Studio`);
+  const { model, name, ...rest } = req;
+  const spec: MenuSpec = { id: `app_${model}`, name: name ?? meta.def.description ?? model, model, ...rest };
+  const outcome = await upsertMenuEntry(env, handle, spec, 'studio', `studio/menu '${model}'`);
+  return { menu: `studio.menu_app_${model}`, action: `studio.action_app_${model}`, outcome };
 }
