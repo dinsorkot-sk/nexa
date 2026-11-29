@@ -389,6 +389,30 @@ export function thPackViewsSuite(pgUrl?: string): void {
       }
     });
 
+    it('gives every amount of the pack two decimals, stored rounded and reported to the screen', async () => {
+      const pack = JSON.parse(readFileSync(join(__dirname, '..', 'packs', 'th-accounting.json'), 'utf8')) as { steps: { field?: { model: string; name: string; type: string; digits?: number[] } }[] };
+      const floats = pack.steps.flatMap((s) => (s.field?.type === 'float' ? [s.field] : []));
+      expect(floats.length).toBeGreaterThan(15);
+      // a quantity is not an amount; every other float is
+      expect(floats.filter((f) => f.name !== 'x_qty' && JSON.stringify(f.digits) !== '[16,2]').map((f) => `${f.model}.${f.name}`)).toEqual([]);
+      expect(floats.filter((f) => f.name === 'x_qty').every((f) => f.digits === undefined)).toBe(true);
+      // fields_get tells a screen the scale
+      for (const who of ['alice', 'acct'] as const) {
+        const got = (await ok('POST', 'model/x_invoice/fields_get', { fields: ['x_amount_total', 'x_amount_tax'] }, who)).fields as Record<string, { digits?: number[] }>;
+        expect(got.x_amount_total!.digits, who).toEqual([16, 2]);
+      }
+      // stored rounded to two decimals
+      const order = (await su.model('x_sale_order').create({
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-11', x_user_id: ids.alice, x_team_id: ids.team,
+        x_line_ids: [{ op: 'create', values: { x_name: 'Odd price', x_account_id: ids.revenue, x_qty: 3, x_price_unit: 10.456, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      const [row] = (await ok('POST', 'model/x_sale_order/read', { ids: [order], fields: ['x_amount_total'] }, 'alice')).records as Json[];
+      expect(Number.isInteger(Math.round((row!.x_amount_total as number) * 100))).toBe(true);
+      expect(String(row!.x_amount_total).split('.')[1]?.length ?? 0).toBeLessThanOrEqual(2);
+      const [line] = await su.model('x_sale_order_line').searchRead([['x_order_id', '=', order]], ['x_price_unit']);
+      expect(line!.x_price_unit).toBe(10.46);
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {

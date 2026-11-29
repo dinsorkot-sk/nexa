@@ -956,6 +956,10 @@
     "model": "x_sale_order_line",
     "name": "x_price_unit",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "default": 0,
     "label": "ราคาต่อหน่วย"
    }
@@ -965,6 +969,10 @@
     "model": "x_sale_order_line",
     "name": "x_subtotal",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "round(x_qty * x_price_unit, 2)",
     "label": "ยอดก่อนภาษี"
@@ -1004,6 +1012,10 @@
     "model": "x_sale_order",
     "name": "x_amount_total",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "x_line_ids.sum('x_subtotal')",
     "label": "ยอดรวม"
@@ -1472,6 +1484,10 @@
     "model": "x_invoice_item",
     "name": "x_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "required": true,
     "label": "จำนวนเงิน"
    }
@@ -1554,6 +1570,10 @@
     "model": "x_invoice",
     "name": "x_amount_untaxed",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')",
     "label": "ยอดก่อนภาษี"
@@ -1574,6 +1594,10 @@
     "model": "x_invoice",
     "name": "x_refunded",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "x_refund_ids.filtered('x_counted').sum('x_amount_untaxed')",
     "label": "ลดหนี้แล้ว"
@@ -1594,6 +1618,10 @@
     "model": "x_invoice",
     "name": "x_refundable",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "computeExpr": "x_type == 'invoice' && abs(x_amount_untaxed) - abs(x_refunded) > 0.01 ? round(abs(x_amount_untaxed) - abs(x_refunded) - 0.01, 2) : 0",
     "label": "ลดหนี้ได้อีก"
    }
@@ -1603,6 +1631,10 @@
     "model": "x_invoice",
     "name": "x_amount_tax",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "-x_item_ids.filtered('x_is_tax').sum('x_amount')",
     "label": "ภาษีมูลค่าเพิ่ม"
@@ -1613,6 +1645,10 @@
     "model": "x_invoice",
     "name": "x_amount_total",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
     "computeExpr": "x_amount_untaxed + x_amount_tax",
     "label": "ยอดรวม"
@@ -1992,6 +2028,10 @@
     "model": "x_ledger_line",
     "name": "x_residual",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "label": "ยอดค้างชำระ"
    }
   },
@@ -2000,6 +2040,10 @@
     "model": "x_ledger_line",
     "name": "x_residual_currency",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "label": "ยอดค้างชำระ (ตามสกุลเงิน)"
    }
   },
@@ -2189,6 +2233,10 @@
     "model": "x_ledger_link",
     "name": "x_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "label": "จำนวนเงินที่กระทบ"
    }
   },
@@ -2197,6 +2245,10 @@
     "model": "x_ledger_link",
     "name": "x_positive_currency",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "label": "ยอดฝั่งบวก (ตามสกุลเงิน)"
    }
   },
@@ -2205,6 +2257,10 @@
     "model": "x_ledger_link",
     "name": "x_negative_currency",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "label": "ยอดฝั่งลบ (ตามสกุลเงิน)"
    }
   },
@@ -2223,6 +2279,10 @@
     "model": "x_invoice",
     "name": "x_residual",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')",
     "groups": [
      "th_acc.accountant"
@@ -2380,6 +2440,10 @@
     "model": "x_payment",
     "name": "x_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "required": true,
     "label": "จำนวนเงินที่รับ"
    }
@@ -2389,6 +2453,10 @@
     "model": "x_payment",
     "name": "x_wht_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "default": 0,
     "label": "ภาษีหัก ณ ที่จ่าย"
    }
@@ -2507,6 +2575,10 @@
     "model": "x_payment_item",
     "name": "x_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "required": true,
     "label": "จำนวนเงิน"
    }
