@@ -46,7 +46,7 @@ export function thPackViewsSuite(pgUrl?: string): void {
 
   const SALES_ROLES = ['alice', 'mgr'] as const;
   const ACCOUNTING_ROLES = ['acct', 'accmgr'] as const;
-  const FORBIDDEN_FOR_SALES = ['x_item_ids', 'x_line_ids', 'x_residual', 'x_receivable_id', 'x_refunded', 'x_refundable', 'x_refund_ids', 'x_cancelled', 'x_is_cancel'];
+  const FORBIDDEN_FOR_SALES = ['x_item_ids', 'x_line_ids', 'x_residual', 'x_receivable_id', 'x_refunded', 'x_refundable', 'x_refund_ids', 'x_cancelled', 'x_is_cancel', 'x_origin_id', 'x_reason'];
 
   beforeAll(async () => {
     vi.stubEnv('NODE_ENV', 'production');
@@ -110,7 +110,7 @@ export function thPackViewsSuite(pgUrl?: string): void {
 
   describe(`Thai pack views (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 120_000 }, () => {
     it('creates its views once and applies again without rewriting them', async () => {
-      expect(ids.firstViews).toBe(22);
+      expect(ids.firstViews).toBe(23);
       const again = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
       expect(again.status, JSON.stringify(again.body)).toBe(200);
       expect(again.body).toMatchObject({ created: { views: 0, menus: 0 } });
@@ -150,6 +150,9 @@ export function thPackViewsSuite(pgUrl?: string): void {
         }
         const partner = await served('res.partner', 'form', who);
         expect(fieldNames(partner.arch)).not.toContain('x_receivable_id');
+        for (const type of ['list', 'form']) {
+          expect(nodes((await served('x_invoice', type, who)).arch, 'field').find((n) => n.attrs?.name === 'x_payment_state')?.attrs?.widget, `${who} ${type}`).toBe('nx_payment_state');
+        }
         const line = await served('x_sale_order_line', 'list', who);
         expect(fieldNames(line.arch)).not.toContain('x_account_id');
       }
@@ -157,6 +160,9 @@ export function thPackViewsSuite(pgUrl?: string): void {
         const form = await served('x_invoice', 'form', who);
         for (const need of ['x_item_ids', 'x_residual', 'x_receivable_id', 'x_refundable']) expect(fieldNames(form.arch)).toContain(need);
         expect(nodes(form.arch, 'field').find((n) => n.attrs?.name === 'x_refundable')?.attrs?.widget).toBe('nx_refundable');
+        for (const type of ['list', 'form']) {
+          expect(nodes((await served('x_invoice', type, who)).arch, 'field').find((n) => n.attrs?.name === 'x_payment_state')?.attrs?.widget, `${who} ${type}`).toBe('nx_payment_state');
+        }
         expect(fieldNames((await served('res.partner', 'form', who)).arch)).toContain('x_receivable_id');
       }
     });
@@ -216,6 +222,19 @@ export function thPackViewsSuite(pgUrl?: string): void {
       }
       const invoiceButtons = nodes((await served('x_invoice', 'form', 'accmgr')).arch, 'button');
       expect(invoiceButtons.find((b) => b.attrs?.name === 'th_acc.invoice_cancel')?.attrs?.flow).toBe('cancel_invoice');
+      // only the accounting manager's view carries the two cancellation buttons: an accountant would see buttons that answer 403
+      const names = (nodesOf: ViewNode[]) => nodesOf.map((b) => b.attrs?.name);
+      expect(names(invoiceButtons)).toEqual(expect.arrayContaining(['th_acc.invoice_post', 'th_acc.credit_note', 'th_acc.invoice_cancel', 'th_acc.invoice_post_cancel']));
+      const accountantButtons = nodes((await served('x_invoice', 'form', 'acct')).arch, 'button');
+      expect(names(accountantButtons)).toEqual(['th_acc.invoice_post', 'th_acc.credit_note']);
+      expect(invoiceButtons.find((b) => b.attrs?.name === 'th_acc.invoice_post_cancel')?.attrs?.confirm).toEqual(expect.any(String));
+      // the buttons an accountant is shown are the ones the server says they may press
+      const accountantState = ((await ok('POST', 'ui/buttons/x_invoice', { ids: [ids.invoice!] }, 'acct')).buttons as { action: string; records: Record<string, { reason?: string }> }[]);
+      for (const b of accountantButtons) {
+        const state = accountantState.find((s) => s.action === b.attrs?.name)!.records[String(ids.invoice)]!;
+        expect(state.reason, String(b.attrs?.name)).not.toBe('access');
+      }
+      expect(accountantState.find((s) => s.action === 'th_acc.invoice_cancel')!.records[String(ids.invoice)]!.reason).toBe('access');
       // sales get no button on an invoice (they can press none), and none on payments or the ledger
       expect(nodes((await served('x_invoice', 'form', 'alice')).arch, 'button')).toHaveLength(0);
     });
