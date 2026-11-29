@@ -229,7 +229,11 @@ export class PacksService {
         });
       }
     }
-    await new ConfigParameterService(await current()).set(`pack.${pack.name}.version`, pack.version);
+    // record the version only when it moves forward: re-applying an older pack never makes the tenant look older
+    const config = new ConfigParameterService(await current());
+    const key = `pack.${pack.name}.version`;
+    const recorded = await config.get(key);
+    if (recorded === null || compareVersions(recorded, pack.version) < 0) await config.set(key, pack.version);
     return result;
   }
 

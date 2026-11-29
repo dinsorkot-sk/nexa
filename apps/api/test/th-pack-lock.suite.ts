@@ -17,7 +17,7 @@ interface Res { status: number; body: Json }
 
 export function thPackLockSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `thlock_${Date.now().toString(36)}` : 'thlock';
-  type Login = 'admin' | 'acct' | 'accmgr' | 'alice' | 'mgr';
+  type Login = 'admin' | 'acct' | 'accmgr' | 'alice' | 'mgr' | 'acctc';
   type SuEnv = ReturnType<Awaited<ReturnType<EngineService['tenant']>>['env']>;
   let app: INestApplication;
   let base: URL;
@@ -110,7 +110,8 @@ export function thPackLockSuite(pgUrl?: string): void {
   describe(`Thai pack accounting lock date (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 90_000 }, () => {
     it('starts with no lock: any dated document posts', async () => {
       expect(await lockDate()).toBeNull();
-      expect((await postInvoice(await draftInvoice('2026-01-15'))).status).toBe(200);
+      ids.postedOriginal = await draftInvoice('2026-01-15');
+      expect((await postInvoice(ids.postedOriginal)).status).toBe(200);
     });
 
     it('lets only the accounting manager raise the lock date, never lower it', async () => {
@@ -172,6 +173,95 @@ export function thPackLockSuite(pgUrl?: string): void {
       const res = await post('model/x_ledger_move/button', { ids: [move], action: 'test.lock_move_post' }, 'accmgr');
       expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
       expect(res.status).toBeLessThan(500);
+    });
+
+    it('holds the lock row against the settings administrator: no delete, no write, no second row', async () => {
+      // the administrator reads and creates (the apply step does) but cannot delete or change a row
+      for (const [what, res] of [
+        ['unlink', await post('model/x_period_lock/unlink', { ids: [ids.lock] }, 'admin')],
+        ['write company', await post('model/x_period_lock/write', { ids: [ids.lock], values: { x_company_id: ids.company } }, 'admin')],
+        ['write date', await post('model/x_period_lock/write', { ids: [ids.lock], values: { x_lock_date: '2030-01-01' } }, 'admin')],
+      ] as const) expect(res.status, `${what}: ${JSON.stringify(res.body)}`).toBe(403);
+      const second = await post('model/x_period_lock/create', { values: { x_company_id: ids.company } }, 'admin');
+      expect(second.status, JSON.stringify(second.body)).toBeGreaterThanOrEqual(400);
+      expect(second.status).toBeLessThan(500);
+      expect((await su.model('x_period_lock').search([['x_company_id', '=', ids.company]])).ids).toHaveLength(1);
+      expect(await lockDate()).toBe('2026-03-31');
+    });
+
+    it('fails closed when the company pointer is repointed or cleared, and re-applying the pack puts it back', async () => {
+      const companyB = (await su.model('res.company').create({ name: 'Other Co.', currency_id: ids.thb })).ids[0]!;
+      const rowB = (await su.model('x_period_lock').create({ x_company_id: companyB })).ids[0]!;
+      const draft = await draftInvoice('2026-04-10');
+      // pointing the company at another company's row (no date) would lift the lock; the post refuses instead
+      await ok('model/res.company/write', { ids: [ids.company], values: { x_lock_id: rowB } }, 'admin');
+      for (const who of ['acct', 'accmgr'] as const) {
+        const res = await postInvoice(draft, who);
+        expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+        expect(res.status).toBeLessThan(500);
+        expect(JSON.stringify(res.body)).toMatch(/ไม่พบแถววันล็อกบัญชีของบริษัทนี้|x_period_lock/);
+      }
+      const payment = await draftPayment('2026-04-10');
+      const paid = await post('model/x_payment/button', { ids: [payment], action: 'th_acc.payment_post' }, 'acct');
+      expect(paid.status, JSON.stringify(paid.body)).toBeGreaterThanOrEqual(400);
+      expect(paid.status).toBeLessThan(500);
+      expect(JSON.stringify(paid.body)).toMatch(/ไม่พบแถววันล็อกบัญชีของบริษัทนี้|x_period_lock/);
+      // cleared: the same
+      await ok('model/res.company/write', { ids: [ids.company], values: { x_lock_id: false } }, 'admin');
+      const cleared = await postInvoice(draft);
+      expect(cleared.status, JSON.stringify(cleared.body)).toBe(422);
+      expect(JSON.stringify(cleared.body)).toMatch(/ไม่พบแถววันล็อกบัญชีของบริษัทนี้/);
+      // re-applying restores the pointer to the company's own row, with its date intact
+      expect((await post('packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
+      expect(await lockDate()).toBe('2026-03-31');
+      expect((await postInvoice(draft)).status).toBe(200);
+    });
+
+    it('refuses a company that has no lock row (not set up by the pack), in Thai', async () => {
+      const companyC = (await su.model('res.company').create({ name: 'Unset Co.', currency_id: ids.thb })).ids[0]!;
+      const password = 'acctc-lock-password-unique';
+      const userC = (await su.model('res.users').create({
+        name: 'acctc', login: 'acctc', company_id: companyC, company_ids: [companyC],
+        group_ids: [(await su.model('res.groups').search([['code', '=', 'th_acc.accountant']])).ids[0]!],
+      })).ids[0]!;
+      expect(userC).toBeGreaterThan(0);
+      await app.get(AuthService).provisionPassword(TENANT, 'acctc', password);
+      const login = await fetch(new URL('/api/auth/login', base), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant: TENANT, login: 'acctc', password }) });
+      tokens.acctc = ((await login.json()) as { accessToken: string }).accessToken;
+      const draft = (await su.model('x_invoice').create({
+        x_company_id: companyC, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_receivable_id: ids.receivable,
+        x_date: '2026-06-01', x_user_id: userC,
+        x_item_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_amount: -100, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      const res = await postInvoice(draft, 'acctc');
+      expect(res.status, JSON.stringify(res.body)).toBe(422);
+      expect(JSON.stringify(res.body)).toMatch(/ไม่พบแถววันล็อกบัญชีของบริษัทนี้/);
+    });
+
+    it('closes the credit note, the debit note, the cancellation and the payment with withholding too', async () => {
+      // the lock is 2026-03-31 and the invoice of 2026-01-15 was posted before it existed
+      const original = ids.postedOriginal!;
+      const note = async (type: 'refund' | 'debit', date: string) => (await su.model('x_invoice').create({
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_receivable_id: ids.receivable,
+        x_date: date, x_user_id: ids.alice, x_type: type, x_origin_id: original, x_reason: 'Price correction',
+        x_item_ids: [{ op: 'create', values: { x_name: 'Correction', x_account_id: ids.revenue, x_amount: type === 'refund' ? 100 : -100, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      refusedLocked(await postInvoice(await note('refund', '2026-03-20')));
+      refusedLocked(await postInvoice(await note('debit', '2026-03-20')));
+      // a cancellation dated inside the lock
+      const cancel = await post('model/x_invoice/button', { ids: [original], action: 'th_acc.invoice_cancel' }, 'accmgr');
+      expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+      const [draftCancel] = (await su.model('x_invoice').search([['x_origin_id', '=', original], ['x_is_cancel', '=', true]], { order: 'id desc', limit: 1 })).ids;
+      await ok('model/x_invoice/write', { ids: [draftCancel], values: { x_date: '2026-03-20' } }, 'accmgr');
+      refusedLocked(await post('model/x_invoice/button', { ids: [draftCancel], action: 'th_acc.invoice_post_cancel' }, 'accmgr'));
+      // a payment with withholding
+      const wht = async (date: string) => ((await ok('model/x_payment/create', { values: {
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: date,
+        x_amount: 1000, x_wht_amount: 30, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable,
+      } }, 'acct')).ids as number[])[0]!;
+      refusedLocked(await post('model/x_payment/button', { ids: [await wht('2026-03-05')], action: 'th_acc.payment_post_wht' }, 'acct'));
+      const open = await post('model/x_payment/button', { ids: [await wht('2026-05-05')], action: 'th_acc.payment_post_wht' }, 'acct');
+      expect(open.status, JSON.stringify(open.body)).toBe(200);
     });
   });
 }
