@@ -51,7 +51,12 @@ export function scaleOf(digits: unknown): number | undefined {
  */
 export function cell(value: unknown, info: Pick<FieldInfo, 'type' | 'selection'>, ctx: CellContext = {}, widget?: unknown): Cell {
   const widgetBadge = typeof widget === 'string' ? WIDGETS[widget]?.(value) : null
-  if (widgetBadge) return { text: widgetBadge.label, badge: widgetBadge, align: 'left' }
+  if (widgetBadge) {
+    // a selection field carries its own texts (fields_get): they win over the built-in ones, which only colour the badge
+    const own = info.selection?.find(([key]) => key === value)?.[1]
+    const badge = own ? { ...widgetBadge, label: own } : widgetBadge
+    return { text: badge.label, badge, align: 'left' }
+  }
   if (value === null || value === undefined || value === false && info.type !== 'boolean') return { text: '', align: info.type === 'integer' || info.type === 'float' || info.type === 'monetary' ? 'right' : 'left' }
   switch (info.type) {
     case 'date': return { text: dateOnly(value), align: 'left' }

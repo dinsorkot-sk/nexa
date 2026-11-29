@@ -331,6 +331,8 @@ function cellFor(row: { id: number }, column: NxColumn): Cell {
   return cellOf(value, info, { ...(label !== undefined ? { label } : {}), ...(scale !== undefined ? { scale } : {}) }, col.widget)
 }
 
+const canOpenForm = computed(() => !!action.value?.viewTypes.includes('form'))
+const rowLink = (row: { id: number }) => `/app/a/${encodeURIComponent(actionKey.value)}/${row.id}`
 const searching = computed(() => applied.value.filters.length > 0 || Object.values(applied.value.values).some((v) => v.trim()))
 const partialMessage = computed(() => {
   const parts: string[] = []
@@ -355,7 +357,10 @@ watch(actionKey, loadScreen, { immediate: true })
           <h1 class="text-xl font-semibold text-highlighted">
             {{ action.info.name }}
           </h1>
-          <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-refresh-cw" label="รีเฟรช" :loading="busy" @click="loadRows" />
+          <div class="flex items-center gap-2">
+            <UButton v-if="canOpenForm" :to="`/app/a/${encodeURIComponent(actionKey)}/new`" size="sm" icon="i-lucide-plus" label="สร้างใหม่" />
+            <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-refresh-cw" label="รีเฟรช" :loading="busy" @click="loadRows" />
+          </div>
         </div>
         <UAlert v-for="note in notes" :key="note" color="neutral" variant="subtle" icon="i-lucide-info" :title="note" />
         <NxSearch
@@ -377,7 +382,7 @@ watch(actionKey, loadScreen, { immediate: true })
           :message="dataState === 'error' ? dataMessage : dataState === 'empty' && searching ? 'ลองเปลี่ยนคำค้นหรือล้างเงื่อนไข' : undefined"
           @retry="loadRows"
         >
-          <NxList :columns="columns" :rows="rows" :cell-of="cellFor" :sort="sort" :buttons="rowButtons" :caption="action.info.name" @sort="onSort" />
+          <NxList :columns="columns" :rows="rows" :cell-of="cellFor" :sort="sort" :buttons="rowButtons" :caption="action.info.name" :row-link="canOpenForm ? rowLink : undefined" @sort="onSort" />
           <NxPager :page="page" :page-size="pageSize" :total="total" @update:page="onPage" @update:page-size="onPageSize" />
         </NxState>
       </template>
