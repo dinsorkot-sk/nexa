@@ -23,9 +23,12 @@ const props = defineProps<{
   sort: SortState | null
   buttons?: NxRowButton[]
   caption: string
+  /** where a row opens (its form); the first cell becomes the link */
+  rowLink?: (row: { id: number }) => string
 }>()
 const emit = defineEmits<{ sort: [field: string] }>()
 
+const NuxtLink = resolveComponent('NuxtLink')
 const ariaSort = (column: NxColumn) =>
   props.sort?.field === column.name ? (props.sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
 const arrow = (column: NxColumn) => (props.sort?.field === column.name ? (props.sort.dir === 'asc' ? '▲' : '▼') : '')
@@ -69,13 +72,15 @@ const alignClass = (cell: Cell) => (cell.align === 'right' ? 'text-right tabular
       </thead>
       <tbody class="divide-y divide-default">
         <tr v-for="row in rows" :key="row.id" class="hover:bg-elevated/40">
-          <td v-for="column in columns" :key="column.name" class="px-3 py-2" :class="alignClass(cellOf(row, column))">
-            <UBadge v-if="cellOf(row, column).badge" :color="cellOf(row, column).badge!.color" variant="subtle">
-              {{ cellOf(row, column).badge!.label }}
-            </UBadge>
-            <template v-else>
-              {{ cellOf(row, column).text }}
-            </template>
+          <td v-for="(column, index) in columns" :key="column.name" class="px-3 py-2" :class="alignClass(cellOf(row, column))">
+            <component :is="rowLink && index === 0 ? NuxtLink : 'span'" :to="rowLink && index === 0 ? rowLink(row) : undefined" :class="rowLink && index === 0 ? 'text-primary hover:underline' : ''">
+              <UBadge v-if="cellOf(row, column).badge" :color="cellOf(row, column).badge!.color" variant="subtle">
+                {{ cellOf(row, column).badge!.label }}
+              </UBadge>
+              <template v-else>
+                {{ cellOf(row, column).text || (rowLink && index === 0 ? 'เปิด' : '') }}
+              </template>
+            </component>
           </td>
           <td v-if="buttons?.length" class="whitespace-nowrap px-3 py-2">
             <UButton
