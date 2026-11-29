@@ -10,6 +10,7 @@ const route = useRoute()
 const studioApi = useStudioApi()
 const navigation = [
   { label: 'Studio', icon: 'i-lucide-panels-top-left', to: '/studio' },
+  { label: 'แอปพนักงาน', icon: 'i-lucide-briefcase', to: '/app' },
 ]
 const title = computed(() => {
   if (route.path.startsWith('/studio/models/')) return String(route.params.name ?? 'Model designer')
