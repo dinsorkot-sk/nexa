@@ -5367,7 +5367,8 @@
       {
        "tag": "field",
        "attrs": {
-        "name": "x_payment_state"
+        "name": "x_payment_state",
+        "widget": "nx_payment_state"
        }
       }
      ]
@@ -5510,18 +5511,6 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_origin_id"
-           }
-          },
-          {
-           "tag": "field",
-           "attrs": {
-            "name": "x_reason"
-           }
-          },
-          {
-           "tag": "field",
-           "attrs": {
             "name": "x_user_id"
            }
           },
@@ -5560,7 +5549,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_payment_state"
+            "name": "x_payment_state",
+            "widget": "nx_payment_state"
            }
           }
          ]
@@ -5622,7 +5612,8 @@
       {
        "tag": "field",
        "attrs": {
-        "name": "x_payment_state"
+        "name": "x_payment_state",
+        "widget": "nx_payment_state"
        }
       },
       {
@@ -5762,26 +5753,9 @@
         {
          "tag": "button",
          "attrs": {
-          "name": "th_acc.invoice_post_cancel",
-          "string": "ลงบัญชีใบยกเลิก",
-          "confirm": "ลงบัญชีใบยกเลิกนี้ ซึ่งจะยกเลิกใบกำกับภาษีเดิมทั้งใบ?"
-         }
-        },
-        {
-         "tag": "button",
-         "attrs": {
           "name": "th_acc.credit_note",
           "string": "ออกใบลดหนี้",
           "confirm": "สร้างใบลดหนี้ร่างจากใบกำกับภาษีนี้?"
-         }
-        },
-        {
-         "tag": "button",
-         "attrs": {
-          "name": "th_acc.invoice_cancel",
-          "string": "ยกเลิกใบกำกับภาษี",
-          "confirm": "สร้างใบยกเลิกร่างสำหรับใบกำกับภาษีนี้? ต้องลงบัญชีใบยกเลิกอีกครั้งจึงจะมีผล",
-          "flow": "cancel_invoice"
          }
         }
        ]
@@ -5902,7 +5876,8 @@
           {
            "tag": "field",
            "attrs": {
-            "name": "x_payment_state"
+            "name": "x_payment_state",
+            "widget": "nx_payment_state"
            }
           },
           {
@@ -5947,6 +5922,47 @@
          ]
         }
        ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_acc_manager",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.acc_manager"
+    ],
+    "priority": 5,
+    "inherit": {
+     "from": "invoice_form_accounting",
+     "patches": [
+      {
+       "target": "header",
+       "position": "inside",
+       "node": {
+        "tag": "button",
+        "attrs": {
+         "name": "th_acc.invoice_post_cancel",
+         "string": "ลงบัญชีใบยกเลิก",
+         "confirm": "ลงบัญชีใบยกเลิกนี้ ซึ่งจะยกเลิกใบกำกับภาษีเดิมทั้งใบ?"
+        }
+       }
+      },
+      {
+       "target": "header",
+       "position": "inside",
+       "node": {
+        "tag": "button",
+        "attrs": {
+         "name": "th_acc.invoice_cancel",
+         "string": "ยกเลิกใบกำกับภาษี",
+         "confirm": "สร้างใบยกเลิกร่างสำหรับใบกำกับภาษีนี้? ต้องลงบัญชีใบยกเลิกอีกครั้งจึงจะมีผล",
+         "flow": "cancel_invoice"
+        }
+       }
       }
      ]
     }
