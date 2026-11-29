@@ -7,10 +7,12 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { ButtonService } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
 import { EngineService } from '../src/engine/engine.service';
+import { uiButtons } from '../src/engine/ui-buttons';
 
 type Json = Record<string, unknown>;
 interface Res { status: number; body: Json }
@@ -18,7 +20,9 @@ interface Res { status: number; body: Json }
 export function uiButtonsSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `uibtn_${Date.now().toString(36)}` : 'uibtn';
   type Login = 'admin' | 'acct' | 'alice' | 'mgr';
+  type SuEnv = ReturnType<Awaited<ReturnType<EngineService['tenant']>>['env']>;
   let app: INestApplication;
+  let suEnv: SuEnv;
   let base: URL;
   const tokens = {} as Record<Login, string>;
   const ids: Record<string, number> = {};
@@ -54,13 +58,15 @@ export function uiButtonsSuite(pgUrl?: string): void {
     app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
     await app.listen(0, '127.0.0.1');
     base = new URL(await app.getUrl());
-    const su = (await app.get(EngineService).tenant(TENANT)).env({ uid: 1 });
+    suEnv = (await app.get(EngineService).tenant(TENANT)).env({ uid: 1 });
+    const su = suEnv;
     const find = async (model: string, domain: unknown[]) => (await su.model(model).search(domain as never, { limit: 1, order: 'id' })).ids[0]!;
     const [mainCompany] = (await su.model('res.company').search([], { limit: 1, order: 'id' })).ids;
     ids.thb = await find('res.currency', [['name', '=', 'THB'], ['active', 'in', [true, false]]]);
     await su.model('res.currency').browse([ids.thb]).write({ active: true });
     ids.company = (await su.model('res.company').create({ name: 'Thai Co., Ltd.', currency_id: ids.thb })).ids[0]!;
     const adminId = await find('res.users', [['login', '=', 'admin']]);
+    ids.admin = adminId;
     await su.model('res.users').browse([adminId]).write({ company_id: ids.company, company_ids: [mainCompany!, ids.company] });
     const auth = app.get(AuthService);
     const login = async (l: Login) => {
@@ -165,6 +171,92 @@ export function uiButtonsSuite(pgUrl?: string): void {
       expect((await post('ui/buttons/x_sale_order', { ids: [1.5] }, 'admin')).status).toBe(400);
       expect((await post('ui/buttons/x_sale_order', { ids: 'all' }, 'admin')).status).toBe(400);
       expect((await post('ui/buttons/x_sale_order', { other: true }, 'admin')).status).toBe(400);
+    });
+    describe('load and safety', () => {
+      const teams = async () => (await suEnv.model('x_sales_team').search([['x_name', '=', 'probe']])).ids.length;
+
+      it('rolls a probe back completely when the button fails half way', async () => {
+        const env = suEnv;
+        await env.model('ir.actions.server').create({ key: 'test.probe_make', model_name: 'x_sale_order', type: 'create_record', target_model: 'x_sales_team', values_json: JSON.stringify({ x_name: "'probe'", x_company_id: 'record.x_company_id' }) });
+        await env.model('ir.actions.server').create({ key: 'test.probe_bad', model_name: 'x_sale_order', type: 'update_record', values_json: JSON.stringify({ x_state: "'nope'" }) });
+        await env.model('ir.actions.server').create({ key: 'test.probe_fail', model_name: 'x_sale_order', type: 'multi', child_keys: 'test.probe_make,test.probe_bad' });
+        await env.model('ir.button').create({ model_name: 'x_sale_order', action: 'test.probe_fail' });
+        const res = await buttons('x_sale_order', 'admin', [ids.hidden!]);
+        const state = res('test.probe_fail').records![ids.hidden!]!;
+        expect(state.enabled).toBe(false);
+        expect(['blocked', 'access']).toContain(state.reason);
+        // the team the first step created is gone, whatever the second step did
+        expect(await teams()).toBe(0);
+        // a real press fails and leaves nothing as well
+        expect((await post('model/x_sale_order/button', { ids: [ids.hidden], action: 'test.probe_fail' }, 'admin')).status).toBeGreaterThanOrEqual(400);
+        expect(await teams()).toBe(0);
+      });
+
+      it('does not run a button whose guard fails: the guard answers first', async () => {
+        const env = suEnv;
+        // the same failing action behind a guard that never holds: if it ran, the reason would be blocked, not guard
+        await env.model('ir.actions.server').create({ key: 'test.probe_guarded', model_name: 'x_sale_order', type: 'multi', child_keys: 'test.probe_make,test.probe_bad' });
+        await env.model('ir.button').create({ model_name: 'x_sale_order', action: 'test.probe_guarded', guard: "x_state == 'never'" });
+        const res = await buttons('x_sale_order', 'admin', [ids.hidden!]);
+        expect(res('test.probe_guarded').records![ids.hidden!]).toMatchObject({ enabled: false, reason: 'guard' });
+        expect(await teams()).toBe(0);
+      });
+
+      it('answers for a method button without running anything it should not', async () => {
+        const env = suEnv;
+        const before = (await env.model('x_sale_order').search([])).ids.length;
+        await env.model('ir.button').create({ model_name: 'x_sale_order', method: 'unlink' });
+        const res = await post('ui/buttons/x_sale_order', { ids: [ids.hidden] }, 'admin');
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        const method = (res.body.buttons as { method: string | null; action: string | null; records?: Record<string, { enabled: boolean }> }[]).find((b) => b.method === 'unlink')!;
+        expect(method.action).toBeNull();
+        expect(method.records![ids.hidden!]!.enabled).toBe(false);
+        expect((await env.model('x_sale_order').search([])).ids.length).toBe(before);
+      });
+
+      it('turns an unexpected failure of one probe into an error entry, not a 500, and keeps going', async () => {
+        const spy = vi.spyOn(ButtonService.prototype, 'execute').mockRejectedValueOnce(new Error('boom: connection to 10.1.2.3 lost'));
+        try {
+          const env = await app.get(EngineService).env(TENANT, ids.admin!);
+          const result = await uiButtons(env, 'x_sale_order', [ids.hidden!]);
+          const states = result.buttons.map((b) => b.records![ids.hidden!]!);
+          expect(states[0]).toMatchObject({ enabled: false, reason: 'error' });
+          expect(JSON.stringify(states[0])).not.toMatch(/boom|10\.1\.2\.3/);
+          // the other buttons were still probed
+          expect(states.slice(1).every((s) => typeof s.enabled === 'boolean')).toBe(true);
+        } finally {
+          spy.mockRestore();
+        }
+      });
+
+      it('refuses to probe more than the allowed records x buttons, with a clear 400, and probes nothing', async () => {
+        const env = suEnv;
+        // x_invoice has four buttons; two more make six: 20 records x 6 = 120 > 100
+        await env.model('ir.button').create({ model_name: 'x_invoice', action: 'th_acc.invoice_vat' });
+        await env.model('ir.button').create({ model_name: 'x_invoice', action: 'th_acc.invoice_receivable' });
+        const invoices: number[] = [];
+        for (let i = 0; i < 20; i++) {
+          invoices.push((await env.model('x_invoice').create({
+            x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_receivable_id: ids.receivable, x_date: '2026-03-10', x_user_id: ids.acct,
+          })).ids[0]!);
+        }
+        const res = await post('ui/buttons/x_invoice', { ids: invoices }, 'admin');
+        expect(res.status, JSON.stringify(res.body)).toBe(400);
+        expect(JSON.stringify(res.body)).toMatch(/เกินที่อนุญาต/);
+        expect(JSON.stringify(res.body)).toMatch(/exceeds the limit of 100/);
+        // nothing was run: no draft got an item from the VAT or receivable actions
+        expect((await env.model('x_invoice_item').search([['x_invoice_id', 'in', invoices]])).ids).toHaveLength(0);
+        // a smaller request is answered
+        const ok10 = await post('ui/buttons/x_invoice', { ids: invoices.slice(0, 10) }, 'admin');
+        expect(ok10.status, JSON.stringify(ok10.body)).toBe(200);
+        expect((await env.model('x_invoice_item').search([['x_invoice_id', 'in', invoices]])).ids).toHaveLength(0);
+      });
+
+      it('gives up after the time budget instead of running on, and keeps nothing', async () => {
+        const env = await app.get(EngineService).env(TENANT, ids.admin!);
+        await expect(uiButtons(env, 'x_sale_order', [ids.hidden!], { timeoutMs: 0 })).rejects.toMatchObject({ status: 408 });
+        expect(await teams()).toBe(0);
+      });
     });
   });
 }
