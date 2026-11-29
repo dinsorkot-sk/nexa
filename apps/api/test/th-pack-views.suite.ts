@@ -313,5 +313,28 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect((await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
       expect((await press('x_sale_order', order, 'th_acc.order_confirm', 'alice')).status).toBe(200);
     });
+
+    it('looks values up by name per role: customers by name_search, ledger accounts and teams by search_read on x_name (name_search cannot)', async () => {
+      // res.partner has a `name` field, so name_search works for sales and accountants
+      for (const who of [...SALES_ROLES, ...ACCOUNTING_ROLES]) {
+        const found = (await ok('POST', 'model/res.partner/name_search', { name: 'Buyer', limit: 5 }, who)).records as Json[] | undefined;
+        const rows = found ?? ((await ok('POST', 'model/res.partner/name_search', { name: 'Buyer', limit: 5 }, who)).result as Json[]);
+        expect(rows.map((r) => r.display_name), who).toContain('Buyer Co.');
+      }
+      // Studio models only have x_ fields: the engine's name_search falls back to the id and finds nothing by name (even for accounting) ...
+      const byName = (await call('POST', 'model/x_ledger_account/name_search', { name: 'Rev', limit: 5 }, 'acct'));
+      expect(byName.status, JSON.stringify(byName.body)).toBe(200);
+      expect((byName.body.records ?? byName.body.result) as Json[]).toEqual([]);
+      // ... so a picker asks search_read for the name field (the account is theirs to read, the same call is refused for sales)
+      const accounts = (await ok('POST', 'model/x_ledger_account/search_read', { domain: [['x_name', 'ilike', 'Rev']], fields: ['id', 'x_name'], limit: 5 }, 'acct')).records as Json[];
+      expect(accounts.map((a) => a.x_name)).toEqual(['Revenue from sales and services']);
+      for (const who of SALES_ROLES) {
+        expect((await call('POST', 'model/x_ledger_account/search_read', { domain: [['x_name', 'ilike', 'Rev']], fields: ['id', 'x_name'] }, who)).status, who).toBe(403);
+        expect((await call('POST', 'model/x_ledger_account/name_search', { name: 'Rev' }, who)).status, who).toBe(403);
+      }
+      // sales teams: sales may read their names
+      const teams = (await ok('POST', 'model/x_sales_team/search_read', { domain: [['x_name', 'ilike', 'Tea']], fields: ['id', 'x_name'] }, 'alice')).records as Json[];
+      expect(teams.map((t) => t.x_name)).toEqual(['Team']);
+    });
   });
 }
