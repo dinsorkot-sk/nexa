@@ -370,6 +370,25 @@ export function thPackViewsSuite(pgUrl?: string): void {
       }
     });
 
+    it('lists customers without the partners of users and companies, and never more than the role could read before', async () => {
+      for (const who of [...SALES_ROLES, ...ACCOUNTING_ROLES]) {
+        const action = await ok('GET', 'ui/action/pack_th_accounting.action_customers', undefined, who);
+        expect(action.model, who).toBe('res.partner');
+        const domain = action.domain as unknown[];
+        expect(domain.length, who).toBeGreaterThan(0);
+        const all = (await ok('POST', 'model/res.partner/search_read', { fields: ['id', 'name'], limit: 200 }, who)).records as Json[];
+        const customers = (await ok('POST', 'model/res.partner/search_read', { domain, fields: ['id', 'name'], limit: 200 }, who)).records as Json[];
+        const names = customers.map((r) => r.name);
+        // the unfiltered list holds the partners of the users and of the companies; the customer list does not
+        expect(all.map((r) => r.name), who).toEqual(expect.arrayContaining(['alice', 'acct', 'Thai Co., Ltd.']));
+        for (const hidden of ['alice', 'mgr', 'acct', 'accmgr', 'admin', 'Thai Co., Ltd.']) expect(names, `${who} sees ${hidden}`).not.toContain(hidden);
+        expect(names, who).toContain('Buyer Co.');
+        // a filter only narrows: every customer was already readable
+        const readable = new Set(all.map((r) => r.id));
+        expect(customers.every((r) => readable.has(r.id)), who).toBe(true);
+      }
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {
