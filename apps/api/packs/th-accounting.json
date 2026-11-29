@@ -4704,6 +4704,18 @@
     "groups": [
      "th_acc.sales_user",
      "th_acc.accountant"
+    ],
+    "domain": [
+     [
+      "user_ids",
+      "=",
+      false
+     ],
+     [
+      "owner_company_ids",
+      "=",
+      false
+     ]
     ]
    }
   },
