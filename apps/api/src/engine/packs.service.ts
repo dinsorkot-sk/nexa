@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { applyPatches, ConfigParameterService, ExternalIdService, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { applyPatches, compileDomain, ConfigParameterService, ExternalIdService, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
 import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
 
@@ -14,6 +14,24 @@ const VIEW_TYPES = ['list', 'form', 'search', 'kanban', 'calendar', 'pivot', 'gr
 /** largest JSON (characters) of one stored domain, context or view arch */
 const MAX_UI_JSON = 60_000;
 const MAX_ARCH_NODES = 600;
+const MAX_UI_DEPTH = 8;
+
+/** Characters of the JSON text of a value; Infinity when it cannot be written (too deep, cyclic). */
+function jsonSize(value: unknown): number {
+  try { return JSON.stringify(value)?.length ?? 0; } catch { return Number.POSITIVE_INFINITY; }
+}
+/** True when objects/arrays nest deeper than `max` (iterative, so a hostile value cannot overflow the stack). */
+function nestsDeeperThan(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 1]];
+  while (stack.length) {
+    const [v, depth] = stack.pop()!;
+    if (v && typeof v === 'object') {
+      if (depth > max) return true;
+      for (const child of Array.isArray(v) ? v : Object.values(v as Record<string, unknown>)) stack.push([child, depth + 1]);
+    }
+  }
+  return false;
+}
 const MAX_ARCH_DEPTH = 16;
 
 const recordStep = z.strictObject({
@@ -47,15 +65,18 @@ const menuObject = z.strictObject({
 });
 const refineMenu = (m: z.infer<typeof menuObject>, ctx: z.RefinementCtx): void => {
   if ((m.domain || m.context || m.viewTypes) && !m.model) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain, context and viewTypes need a model` });
-  if (m.domain && JSON.stringify(m.domain).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain is too large` });
-  if (m.context) {
+  if (m.domain && nestsDeeperThan(m.domain, MAX_UI_DEPTH)) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain is nested too deeply` });
+  else if (m.domain && jsonSize(m.domain) > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain is too large` });
+  if (m.context && nestsDeeperThan(m.context, MAX_UI_DEPTH)) {
+    ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context is nested too deeply (at most ${MAX_UI_DEPTH} levels)` });
+  } else if (m.context) {
     for (const key of Object.keys(m.context)) {
       if (key !== 'defaults' && key !== 'lang' && !/^nx_[a-z0-9_]{1,40}$/.test(key)) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context key '${key}' is not allowed (defaults, lang or nx_*)` });
     }
     if (m.context.defaults !== undefined && (typeof m.context.defaults !== 'object' || m.context.defaults === null || Array.isArray(m.context.defaults))) {
       ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context.defaults must be an object` });
     }
-    if (JSON.stringify(m.context).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context is too large` });
+    if (jsonSize(m.context) > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context is too large` });
   }
 };
 const menuStep = menuObject.superRefine(refineMenu);
@@ -393,6 +414,15 @@ function canonical(value: unknown): string {
 }
 const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
+/** The domain must compile against the model (field names, operators): a bad one would only fail when somebody opens the screen. */
+function assertDomain(handle: TenantHandle, model: string, domain: unknown, where: string): void {
+  const meta = handle.registry.models.get(model);
+  if (!meta) return;
+  try { compileDomain(handle.registry, meta, domain as never, []); } catch (err) {
+    throw new ValidationError(`${where}: domain ไม่ถูกต้อง / invalid domain: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 async function assertGroupsExist(env: Env, codes: readonly string[], where: string): Promise<void> {
   for (const code of new Set(codes)) {
     if ((await env.sudo().model('res.groups').search([['code', '=', code]])).ids.length !== 1) throw new ValidationError(`${where}: ไม่พบกลุ่ม '${code}' / unknown group '${code}'`);
@@ -410,6 +440,7 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
   }
   const db = (env as EnvImpl).db;
   await assertGroupsExist(env, m.groups ?? [], `${where}: menu '${m.id}'`);
+  if (m.domain && m.model) assertDomain(handle, m.model, m.domain, `${where}: menu '${m.id}'`);
   const menuId = `${module}.menu_${m.id}`;
   const actionId = m.model ? `${module}.action_${m.id}` : null;
   let parent: string | null = null;
@@ -458,7 +489,7 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
 }
 
 /** Walks an arch: size and depth limits, every `field` node names a field of the model, `attrs.groups` are existing group codes. */
-async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<string>, model: string, where: string, budget: { nodes: number }, depth = 1): Promise<void> {
+async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<string>, model: string, where: string, budget: { nodes: number }, domainCheck: (domain: unknown) => void, depth = 1): Promise<void> {
   if (++budget.nodes > MAX_ARCH_NODES) throw new ValidationError(`${where}: view ใหญ่เกิน ${MAX_ARCH_NODES} node / view has more than ${MAX_ARCH_NODES} nodes`);
   if (depth > MAX_ARCH_DEPTH) throw new ValidationError(`${where}: view ซ้อนลึกเกิน ${MAX_ARCH_DEPTH} ชั้น / view is nested deeper than ${MAX_ARCH_DEPTH}`);
   if (node.tag === 'field') {
@@ -472,7 +503,8 @@ async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<strin
     }
     await assertGroupsExist(env, groups as string[], where);
   }
-  for (const child of node.children ?? []) await checkViewTree(env, child, fields, model, where, budget, depth + 1);
+  if (node.tag === 'filter' && Array.isArray(node.attrs?.domain)) domainCheck(node.attrs.domain);
+  for (const child of node.children ?? []) await checkViewTree(env, child, fields, model, where, budget, domainCheck, depth + 1);
 }
 
 /**
@@ -487,20 +519,21 @@ async function upsertView(env: Env, handle: TenantHandle, v: ViewSpec, module: s
   await assertGroupsExist(env, v.groups ?? [], here);
   const db = (env as EnvImpl).db;
   const budget = { nodes: 0 };
+  const domainCheck = (domain: unknown) => assertDomain(handle, v.model, domain, here);
   let inheritFrom: string | null = null;
   if (v.arch) {
-    if (JSON.stringify(v.arch).length > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
-    await checkViewTree(env, v.arch, fieldNames, v.model, here, budget);
+    if (jsonSize(v.arch) > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
+    await checkViewTree(env, v.arch, fieldNames, v.model, here, budget, domainCheck);
   } else if (v.inherit) {
-    if (JSON.stringify(v.inherit).length > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
+    if (jsonSize(v.inherit) > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
     inheritFrom = v.inherit.from.includes('.') ? v.inherit.from : `${module}.view_${v.inherit.from}`;
     const [parent] = await db.query<{ model: string; arch: ViewNode | null }>({ text: 'SELECT model, arch FROM nx_view WHERE xml_id = $1', params: [inheritFrom] });
     if (!parent) throw new ValidationError(`${here}: ไม่พบ view แม่ '${v.inherit.from}' / unknown parent view '${v.inherit.from}'`);
     if (parent.model !== v.model) throw new ValidationError(`${here}: view แม่เป็นของโมเดล '${parent.model}' / the parent view belongs to '${parent.model}'`);
     for (const p of v.inherit.patches) {
       parseSelector(p.target);
-      if (p.node) await checkViewTree(env, p.node, fieldNames, v.model, here, budget);
-      if (p.attrs?.groups !== undefined) await checkViewTree(env, { tag: 'x', attrs: { groups: p.attrs.groups } }, fieldNames, v.model, here, budget);
+      if (p.node) await checkViewTree(env, p.node, fieldNames, v.model, here, budget, domainCheck);
+      if (p.attrs?.groups !== undefined) await checkViewTree(env, { tag: 'x', attrs: { groups: p.attrs.groups } }, fieldNames, v.model, here, budget, domainCheck);
     }
     if (parent.arch) {
       try { applyPatches(parent.arch, v.inherit.patches as ViewPatch[], here); } catch (err) {

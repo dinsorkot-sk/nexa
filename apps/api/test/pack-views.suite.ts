@@ -184,5 +184,17 @@ export function packViewsSuite(pgUrl?: string): void {
       await expect(applyPack([{ view: { id: 'book_form_field', model: 'x_book', type: 'form', inherit: { from: 'book_form_all', patches: [{ target: 'form', position: 'inside', node: field('x_missing') }] } } }]))
         .rejects.toThrow(/ไม่พบฟิลด์ 'x_missing'/);
     });
+
+    it('checks the domain of a filter in a view, and a context nested too deeply in a pack menu', async () => {
+      const search = (domain: unknown) => ({ view: { id: 'book_search_filter', model: 'x_book', type: 'search', arch: { tag: 'search', children: [field('x_title'), { tag: 'filter', attrs: { name: 'f', string: 'F', domain } }] } } });
+      await expect(applyPack([search([['x_nope', '=', 1]])])).rejects.toThrow(/domain ไม่ถูกต้อง/);
+      await expect(applyPack([search([['x_title', '~~', 'a']])])).rejects.toThrow(/domain ไม่ถูกต้อง/);
+      expect((await applyPack([search([['x_price', '>', 0]])])).created.views).toBe(1);
+      let modest: Record<string, unknown> = { leaf: 1 };
+      for (let i = 0; i < 30; i++) modest = { next: modest };
+      expect(() => parse([{ menu: { id: 'deep', name: 'x', model: 'x_book', context: { nx_deep: modest } } }])).toThrow(/nested too deeply/);
+      expect(() => parse([{ menu: { id: 'deepd', name: 'x', model: 'x_book', domain: [[[[[[[[[['x_title', '=', 1]]]]]]]]]] } }])).toThrow(/nested too deeply/);
+      await expect(applyPack([{ menu: { id: 'baddomain', name: 'x', model: 'x_book', domain: [['x_nope', '=', 1]] } }])).rejects.toThrow(/domain ไม่ถูกต้อง/);
+    });
   });
 }
