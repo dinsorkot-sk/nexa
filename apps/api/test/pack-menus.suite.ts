@@ -173,14 +173,19 @@ export function packMenusSuite(pgUrl?: string): void {
       const mid = await apply();
       expect(mid.status, JSON.stringify(mid.body)).toBe(422);
       expect(JSON.stringify(mid.body)).toMatch(/create a new tenant/);
-      // the current version is accepted and the record stays at it
+      // 1.2.0 has English labels, selection texts and float precision that an apply cannot change in place: refused too
       await param('1.2.0');
-      expect((await apply()).status).toBe(200);
-      expect(await value()).toBe('1.2.0');
-      // a newer recorded version is accepted and never written back to an older one
+      const labels = await apply();
+      expect(labels.status, JSON.stringify(labels.body)).toBe(422);
+      expect(JSON.stringify(labels.body)).toMatch(/create a new tenant/);
+      // the current version is accepted and the record stays at it
       await param('1.3.0');
       expect((await apply()).status).toBe(200);
       expect(await value()).toBe('1.3.0');
+      // a newer recorded version is accepted and never written back to an older one
+      await param('1.4.0');
+      expect((await apply()).status).toBe(200);
+      expect(await value()).toBe('1.4.0');
     });
   });
 }

@@ -3,6 +3,8 @@
  * listing nothing the role may not read (so reading exactly the view's fields never errors), with buttons that exist
  * and filters that run. Sales also get a revenue-account default on order lines they cannot see.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -349,6 +351,23 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect(named).toEqual(['x_invoice', 'x_invoice_item', 'x_ledger_account', 'x_ledger_move', 'x_sale_order_line', 'x_sales_team']);
       const again = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
       expect(again.status, JSON.stringify(again.body)).toBe(200);
+    });
+
+    it('names every field and selection text of the pack in Thai, and serves them to the roles', async () => {
+      const thai = /[฀-๿]/;
+      const pack = JSON.parse(readFileSync(join(__dirname, '..', 'packs', 'th-accounting.json'), 'utf8')) as { steps: { field?: { model: string; name: string; label?: string; selection?: [string, string][] } }[] };
+      const fields = pack.steps.flatMap((s) => (s.field ? [s.field] : []));
+      expect(fields.length).toBeGreaterThan(100);
+      expect(fields.filter((f) => !f.label || !thai.test(f.label)).map((f) => `${f.model}.${f.name}`)).toEqual([]);
+      expect(fields.flatMap((f) => (f.selection ?? []).filter(([, text]) => !thai.test(text)).map(([key]) => `${f.model}.${f.name}=${key}`))).toEqual([]);
+      // what a screen reads: field labels and selection texts through fields_get and the served view
+      for (const who of ['alice', 'acct'] as const) {
+        const got = (await ok('POST', 'model/x_invoice/fields_get', {}, who)).fields as Record<string, { string: string; selection?: [string, string][] }>;
+        expect(got.x_partner_id!.string, who).toBe('ลูกค้า');
+        expect(got.x_state!.selection!.map(([, text]) => text), who).toEqual(['ร่าง', 'ลงบัญชีแล้ว']);
+        const view = await served('x_invoice', 'list', who);
+        for (const [name, info] of Object.entries(view.fields as Record<string, { string: string }>)) expect(thai.test(info.string), `${who} ${name}: ${info.string}`).toBe(true);
+      }
     });
 
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {

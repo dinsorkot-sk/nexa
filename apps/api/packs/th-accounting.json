@@ -1,7 +1,7 @@
 {
  "name": "th_accounting",
- "version": "1.2.0",
- "freshFrom": "1.2.0",
+ "version": "1.3.0",
+ "freshFrom": "1.3.0",
  "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
@@ -129,7 +129,7 @@
     "model": "x_sales_team",
     "name": "x_name",
     "type": "char",
-    "label": "Name",
+    "label": "ชื่อทีม",
     "required": true
    }
   },
@@ -139,7 +139,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -148,7 +149,7 @@
     "name": "x_manager_id",
     "type": "many2one",
     "comodel": "res.users",
-    "label": "Team manager"
+    "label": "ผู้จัดการทีม"
    }
   },
   {
@@ -157,7 +158,7 @@
     "name": "x_member_ids",
     "type": "many2many",
     "comodel": "res.users",
-    "label": "Members"
+    "label": "สมาชิกทีม"
    }
   },
   {
@@ -309,7 +310,7 @@
     "name": "x_code",
     "type": "char",
     "required": true,
-    "label": "Code"
+    "label": "รหัสบัญชี"
    }
   },
   {
@@ -317,7 +318,7 @@
     "model": "x_ledger_account",
     "name": "x_name",
     "type": "char",
-    "label": "Name"
+    "label": "ชื่อบัญชี"
    }
   },
   {
@@ -326,7 +327,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -336,7 +338,8 @@
     "type": "char",
     "unique": true,
     "store": true,
-    "computeExpr": "x_code + ':' + x_company_id"
+    "computeExpr": "x_code + ':' + x_company_id",
+    "label": "รหัสอ้างอิง"
    }
   },
   {
@@ -344,7 +347,8 @@
     "model": "x_ledger_account",
     "name": "x_active",
     "type": "boolean",
-    "default": true
+    "default": true,
+    "label": "ใช้งานอยู่"
    }
   },
   {
@@ -352,7 +356,8 @@
     "model": "x_ledger_account",
     "name": "x_deprecated",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "เลิกใช้"
    }
   },
   {
@@ -360,7 +365,8 @@
     "model": "x_ledger_account",
     "name": "x_reconcile",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "กระทบยอดได้"
    }
   },
   {
@@ -368,7 +374,8 @@
     "model": "x_ledger_account",
     "name": "x_partner_required",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "ต้องระบุลูกค้า"
    }
   },
   {
@@ -378,7 +385,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "restrict",
-    "label": "Receivable account"
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -386,7 +393,7 @@
     "model": "res.company",
     "name": "x_vat",
     "type": "char",
-    "label": "Tax ID"
+    "label": "เลขประจำตัวผู้เสียภาษี"
    }
   },
   {
@@ -394,7 +401,7 @@
     "model": "res.company",
     "name": "x_branch",
     "type": "char",
-    "label": "Branch (00000 = head office)"
+    "label": "สาขา (00000 = สำนักงานใหญ่)"
    }
   },
   {
@@ -410,7 +417,8 @@
     "type": "many2one",
     "comodel": "res.company",
     "required": true,
-    "unique": true
+    "unique": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -422,7 +430,7 @@
     "writeGroups": [
      "th_acc.acc_manager"
     ],
-    "label": "Locked up to (inclusive)"
+    "label": "ล็อกถึงวันที่ (รวมวันนั้น)"
    }
   },
   {
@@ -582,7 +590,7 @@
     "type": "many2one",
     "comodel": "x_period_lock",
     "ondelete": "set null",
-    "label": "Accounting lock date record"
+    "label": "รายการล็อกงวดบัญชี"
    }
   },
   {
@@ -592,7 +600,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "set null",
-    "label": "Revenue account for sales orders"
+    "label": "บัญชีรายได้ของใบสั่งขาย"
    }
   },
   {
@@ -600,7 +608,7 @@
     "model": "res.partner",
     "name": "x_vat",
     "type": "char",
-    "label": "Tax ID"
+    "label": "เลขประจำตัวผู้เสียภาษี"
    }
   },
   {
@@ -608,7 +616,7 @@
     "model": "res.partner",
     "name": "x_branch",
     "type": "char",
-    "label": "Branch (00000 = head office)"
+    "label": "สาขา (00000 = สำนักงานใหญ่)"
    }
   },
   {
@@ -618,7 +626,7 @@
     "type": "many2one",
     "comodel": "account.tax",
     "ondelete": "set null",
-    "label": "Output VAT tax"
+    "label": "ภาษีขาย"
    }
   },
   {
@@ -628,7 +636,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "set null",
-    "label": "Output VAT account"
+    "label": "บัญชีภาษีขาย"
    }
   },
   {
@@ -638,7 +646,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "set null",
-    "label": "Withholding tax receivable account"
+    "label": "บัญชีภาษีหัก ณ ที่จ่ายรอรับ"
    }
   },
   {
@@ -730,7 +738,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -739,7 +748,7 @@
     "name": "x_user_id",
     "type": "many2one",
     "comodel": "res.users",
-    "label": "Salesperson",
+    "label": "พนักงานขาย",
     "defaultExpr": "user.id",
     "writeGroups": [
      "th_acc.sales_manager",
@@ -754,7 +763,7 @@
     "name": "x_team_id",
     "type": "many2one",
     "comodel": "x_sales_team",
-    "label": "Sales team"
+    "label": "ทีมขาย"
    }
   },
   {
@@ -763,7 +772,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -772,7 +782,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -781,7 +792,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -789,7 +801,8 @@
     "model": "x_sale_order",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -800,19 +813,20 @@
     "selection": [
      [
       "draft",
-      "Quotation"
+      "ใบเสนอราคา"
      ],
      [
       "sale",
-      "Sales order"
+      "ใบสั่งขาย"
      ],
      [
       "invoiced",
-      "Invoiced"
+      "ออกใบแจ้งหนี้แล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -905,7 +919,8 @@
     "type": "many2one",
     "comodel": "x_sale_order",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "ใบสั่งขาย"
    }
   },
   {
@@ -913,7 +928,8 @@
     "model": "x_sale_order_line",
     "name": "x_name",
     "type": "char",
-    "required": true
+    "required": true,
+    "label": "รายละเอียด"
    }
   },
   {
@@ -922,7 +938,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -930,7 +947,8 @@
     "model": "x_sale_order_line",
     "name": "x_qty",
     "type": "float",
-    "default": 1
+    "default": 1,
+    "label": "จำนวน"
    }
   },
   {
@@ -938,7 +956,8 @@
     "model": "x_sale_order_line",
     "name": "x_price_unit",
     "type": "float",
-    "default": 0
+    "default": 0,
+    "label": "ราคาต่อหน่วย"
    }
   },
   {
@@ -947,7 +966,8 @@
     "name": "x_subtotal",
     "type": "float",
     "store": true,
-    "computeExpr": "round(x_qty * x_price_unit, 2)"
+    "computeExpr": "round(x_qty * x_price_unit, 2)",
+    "label": "ยอดก่อนภาษี"
    }
   },
   {
@@ -956,7 +976,8 @@
     "name": "x_tax_id",
     "type": "many2one",
     "comodel": "account.tax",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ภาษี"
    }
   },
   {
@@ -964,7 +985,8 @@
     "model": "x_sale_order_line",
     "name": "x_account_ok",
     "type": "boolean",
-    "computeExpr": "x_account_id == x_order_id.x_company_id.x_revenue_account_id"
+    "computeExpr": "x_account_id == x_order_id.x_company_id.x_revenue_account_id",
+    "label": "บัญชีถูกต้อง"
    }
   },
   {
@@ -973,7 +995,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_sale_order_line",
-    "inverseName": "x_order_id"
+    "inverseName": "x_order_id",
+    "label": "รายการสินค้าและบริการ"
    }
   },
   {
@@ -982,7 +1005,8 @@
     "name": "x_amount_total",
     "type": "float",
     "store": true,
-    "computeExpr": "x_line_ids.sum('x_subtotal')"
+    "computeExpr": "x_line_ids.sum('x_subtotal')",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -1059,11 +1083,12 @@
     "selection": [
      [
       "locked",
-      "Locked"
+      "ล็อกแล้ว"
      ]
     ],
     "default": "locked",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1155,7 +1180,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -1164,7 +1190,7 @@
     "name": "x_user_id",
     "type": "many2one",
     "comodel": "res.users",
-    "label": "Salesperson",
+    "label": "พนักงานขาย",
     "defaultExpr": "user.id",
     "writeGroups": [
      "th_acc.sales_manager",
@@ -1179,7 +1205,7 @@
     "name": "x_team_id",
     "type": "many2one",
     "comodel": "x_sales_team",
-    "label": "Sales team"
+    "label": "ทีมขาย"
    }
   },
   {
@@ -1188,7 +1214,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -1197,7 +1224,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -1206,7 +1234,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -1214,7 +1243,8 @@
     "model": "x_invoice",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -1225,15 +1255,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1244,19 +1275,20 @@
     "selection": [
      [
       "invoice",
-      "Tax invoice"
+      "ใบกำกับภาษี"
      ],
      [
       "refund",
-      "Credit note"
+      "ใบลดหนี้"
      ],
      [
       "debit",
-      "Debit note"
+      "ใบเพิ่มหนี้"
      ]
     ],
     "default": "invoice",
-    "required": true
+    "required": true,
+    "label": "ประเภท"
    }
   },
   {
@@ -1265,7 +1297,7 @@
     "name": "x_name",
     "type": "char",
     "unique": true,
-    "label": "Number"
+    "label": "เลขที่"
    }
   },
   {
@@ -1274,7 +1306,8 @@
     "name": "x_order_id",
     "type": "many2one",
     "comodel": "x_sale_order",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบสั่งขาย"
    }
   },
   {
@@ -1284,7 +1317,7 @@
     "type": "many2one",
     "comodel": "x_invoice",
     "ondelete": "restrict",
-    "label": "Original invoice"
+    "label": "ใบแจ้งหนี้ต้นฉบับ"
    }
   },
   {
@@ -1293,7 +1326,8 @@
     "name": "x_refund_ids",
     "type": "one2many",
     "comodel": "x_invoice",
-    "inverseName": "x_origin_id"
+    "inverseName": "x_origin_id",
+    "label": "ใบลดหนี้"
    }
   },
   {
@@ -1303,7 +1337,7 @@
     "type": "boolean",
     "default": false,
     "copy": false,
-    "label": "Cancels the original invoice",
+    "label": "เป็นใบยกเลิกใบแจ้งหนี้ต้นฉบับ",
     "writeGroups": [
      "th_acc.acc_manager"
     ]
@@ -1315,14 +1349,16 @@
     "name": "x_cancel_counted",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_is_cancel == true && x_state == 'posted'"
+    "computeExpr": "x_is_cancel == true && x_state == 'posted'",
+    "label": "นับการยกเลิกแล้ว"
    }
   },
   {
    "field": {
     "model": "x_invoice",
     "name": "x_reason",
-    "type": "char"
+    "type": "char",
+    "label": "เหตุผล"
    }
   },
   {
@@ -1332,7 +1368,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -1408,14 +1445,16 @@
     "type": "many2one",
     "comodel": "x_invoice",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
    "field": {
     "model": "x_invoice_item",
     "name": "x_name",
-    "type": "char"
+    "type": "char",
+    "label": "รายละเอียด"
    }
   },
   {
@@ -1424,7 +1463,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -1432,7 +1472,8 @@
     "model": "x_invoice_item",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "required": true,
+    "label": "จำนวนเงิน"
    }
   },
   {
@@ -1441,7 +1482,8 @@
     "name": "x_tax_id",
     "type": "many2one",
     "comodel": "account.tax",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ภาษี"
    }
   },
   {
@@ -1452,19 +1494,20 @@
     "selection": [
      [
       "base",
-      "Base"
+      "มูลค่าก่อนภาษี"
      ],
      [
       "tax",
-      "Tax"
+      "ภาษี"
      ],
      [
       "receivable",
-      "Receivable"
+      "ลูกหนี้"
      ]
     ],
     "default": "base",
-    "required": true
+    "required": true,
+    "label": "บทบาทของรายการ"
    }
   },
   {
@@ -1473,7 +1516,8 @@
     "name": "x_is_base",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_role == 'base'"
+    "computeExpr": "x_role == 'base'",
+    "label": "เป็นมูลค่าก่อนภาษี"
    }
   },
   {
@@ -1482,7 +1526,8 @@
     "name": "x_is_tax",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_role == 'tax'"
+    "computeExpr": "x_role == 'tax'",
+    "label": "เป็นภาษี"
    }
   },
   {
@@ -1490,7 +1535,8 @@
     "model": "x_invoice_item",
     "name": "x_vat_taxed",
     "type": "boolean",
-    "computeExpr": "x_tax_id != null && x_tax_id == x_invoice_id.x_company_id.x_vat_tax_id"
+    "computeExpr": "x_tax_id != null && x_tax_id == x_invoice_id.x_company_id.x_vat_tax_id",
+    "label": "คิดภาษีมูลค่าเพิ่ม"
    }
   },
   {
@@ -1499,7 +1545,8 @@
     "name": "x_item_ids",
     "type": "one2many",
     "comodel": "x_invoice_item",
-    "inverseName": "x_invoice_id"
+    "inverseName": "x_invoice_id",
+    "label": "รายการในใบแจ้งหนี้"
    }
   },
   {
@@ -1508,7 +1555,8 @@
     "name": "x_amount_untaxed",
     "type": "float",
     "store": true,
-    "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')"
+    "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')",
+    "label": "ยอดก่อนภาษี"
    }
   },
   {
@@ -1517,7 +1565,8 @@
     "name": "x_counted",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_type == 'refund' && x_state == 'posted'"
+    "computeExpr": "x_type == 'refund' && x_state == 'posted'",
+    "label": "นับแล้ว"
    }
   },
   {
@@ -1526,7 +1575,8 @@
     "name": "x_refunded",
     "type": "float",
     "store": true,
-    "computeExpr": "x_refund_ids.filtered('x_counted').sum('x_amount_untaxed')"
+    "computeExpr": "x_refund_ids.filtered('x_counted').sum('x_amount_untaxed')",
+    "label": "ลดหนี้แล้ว"
    }
   },
   {
@@ -1535,7 +1585,7 @@
     "name": "x_cancelled",
     "type": "boolean",
     "store": true,
-    "label": "Cancelled",
+    "label": "ยกเลิกแล้ว",
     "computeExpr": "x_refund_ids.filtered('x_cancel_counted').count() > 0"
    }
   },
@@ -1544,7 +1594,8 @@
     "model": "x_invoice",
     "name": "x_refundable",
     "type": "float",
-    "computeExpr": "x_type == 'invoice' && abs(x_amount_untaxed) - abs(x_refunded) > 0.01 ? round(abs(x_amount_untaxed) - abs(x_refunded) - 0.01, 2) : 0"
+    "computeExpr": "x_type == 'invoice' && abs(x_amount_untaxed) - abs(x_refunded) > 0.01 ? round(abs(x_amount_untaxed) - abs(x_refunded) - 0.01, 2) : 0",
+    "label": "ลดหนี้ได้อีก"
    }
   },
   {
@@ -1553,7 +1604,8 @@
     "name": "x_amount_tax",
     "type": "float",
     "store": true,
-    "computeExpr": "-x_item_ids.filtered('x_is_tax').sum('x_amount')"
+    "computeExpr": "-x_item_ids.filtered('x_is_tax').sum('x_amount')",
+    "label": "ภาษีมูลค่าเพิ่ม"
    }
   },
   {
@@ -1562,7 +1614,8 @@
     "name": "x_amount_total",
     "type": "float",
     "store": true,
-    "computeExpr": "x_amount_untaxed + x_amount_tax"
+    "computeExpr": "x_amount_untaxed + x_amount_tax",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -1637,7 +1690,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -1646,7 +1700,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -1655,7 +1710,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -1664,7 +1720,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -1672,7 +1729,8 @@
     "model": "x_ledger_move",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -1680,14 +1738,16 @@
     "model": "x_ledger_move",
     "name": "x_name",
     "type": "char",
-    "unique": true
+    "unique": true,
+    "label": "ชื่อรายการ"
    }
   },
   {
    "field": {
     "model": "x_ledger_move",
     "name": "x_ref",
-    "type": "char"
+    "type": "char",
+    "label": "อ้างอิง"
    }
   },
   {
@@ -1698,15 +1758,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1715,7 +1776,8 @@
     "name": "x_invoice_id",
     "type": "many2one",
     "comodel": "x_invoice",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
@@ -1792,15 +1854,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1810,7 +1873,8 @@
     "type": "many2one",
     "comodel": "x_ledger_move",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "รายการสมุดรายวัน"
    }
   },
   {
@@ -1821,7 +1885,8 @@
     "comodel": "x_ledger_account",
     "required": true,
     "ondelete": "restrict",
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -1830,7 +1895,8 @@
     "name": "x_invoice_id",
     "type": "many2one",
     "comodel": "x_invoice",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
@@ -1839,7 +1905,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -1848,7 +1915,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -1857,7 +1925,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -1866,7 +1935,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -1875,7 +1945,8 @@
     "name": "x_debit",
     "type": "monetary",
     "currencyField": "x_company_currency_id",
-    "default": 0
+    "default": 0,
+    "label": "เดบิต"
    }
   },
   {
@@ -1884,7 +1955,8 @@
     "name": "x_credit",
     "type": "monetary",
     "currencyField": "x_company_currency_id",
-    "default": 0
+    "default": 0,
+    "label": "เครดิต"
    }
   },
   {
@@ -1892,7 +1964,8 @@
     "model": "x_ledger_line",
     "name": "x_amount_currency",
     "type": "monetary",
-    "currencyField": "x_currency_id"
+    "currencyField": "x_currency_id",
+    "label": "จำนวนเงินตามสกุล"
    }
   },
   {
@@ -1901,7 +1974,8 @@
     "name": "x_balance",
     "type": "monetary",
     "store": true,
-    "computeExpr": "float_round(x_debit - x_credit, 0.01)"
+    "computeExpr": "float_round(x_debit - x_credit, 0.01)",
+    "label": "ยอดสุทธิ"
    }
   },
   {
@@ -1909,21 +1983,24 @@
     "model": "x_ledger_line",
     "name": "x_match_amount",
     "type": "monetary",
-    "currencyField": "x_company_currency_id"
+    "currencyField": "x_company_currency_id",
+    "label": "ยอดที่กระทบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_line",
     "name": "x_residual",
-    "type": "float"
+    "type": "float",
+    "label": "ยอดค้างชำระ"
    }
   },
   {
    "field": {
     "model": "x_ledger_line",
     "name": "x_residual_currency",
-    "type": "float"
+    "type": "float",
+    "label": "ยอดค้างชำระ (ตามสกุลเงิน)"
    }
   },
   {
@@ -1932,7 +2009,8 @@
     "name": "x_reconcilable",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_account_id.x_reconcile"
+    "computeExpr": "x_account_id.x_reconcile",
+    "label": "รอกระทบยอด"
    }
   },
   {
@@ -1941,7 +2019,8 @@
     "name": "x_full_id",
     "type": "many2one",
     "comodel": "x_ledger_full",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "การกระทบยอดครบ"
    }
   },
   {
@@ -1949,7 +2028,8 @@
     "model": "x_ledger_line",
     "name": "x_account_ok",
     "type": "boolean",
-    "computeExpr": "x_account_id.x_active && !x_account_id.x_deprecated && (!x_account_id.x_partner_required || x_partner_id != null)"
+    "computeExpr": "x_account_id.x_active && !x_account_id.x_deprecated && (!x_account_id.x_partner_required || x_partner_id != null)",
+    "label": "บัญชีถูกต้อง"
    }
   },
   {
@@ -1957,7 +2037,8 @@
     "model": "x_ledger_line",
     "name": "x_company_ok",
     "type": "boolean",
-    "computeExpr": "x_account_id.x_company_id == x_company_id && x_move_id.x_company_id == x_company_id"
+    "computeExpr": "x_account_id.x_company_id == x_company_id && x_move_id.x_company_id == x_company_id",
+    "label": "บริษัทตรงกัน"
    }
   },
   {
@@ -1965,7 +2046,8 @@
     "model": "x_ledger_line",
     "name": "x_currency_ok",
     "type": "boolean",
-    "computeExpr": "x_currency_id == x_move_id.x_currency_id && float_compare(x_balance, currency_convert(x_amount_currency, x_currency_id, x_company_currency_id, x_move_id.x_date, x_company_id), 0.01) == 0 && x_debit >= 0 && x_credit >= 0 && (x_debit == 0 || x_credit == 0)"
+    "computeExpr": "x_currency_id == x_move_id.x_currency_id && float_compare(x_balance, currency_convert(x_amount_currency, x_currency_id, x_company_currency_id, x_move_id.x_date, x_company_id), 0.01) == 0 && x_debit >= 0 && x_credit >= 0 && (x_debit == 0 || x_credit == 0)",
+    "label": "สกุลเงินตรงกัน"
    }
   },
   {
@@ -1974,7 +2056,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_move_id"
+    "inverseName": "x_move_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -1983,7 +2066,8 @@
     "name": "x_total",
     "type": "monetary",
     "store": true,
-    "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)"
+    "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -1992,7 +2076,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_full_id"
+    "inverseName": "x_full_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -2069,11 +2154,12 @@
     "selection": [
      [
       "locked",
-      "Locked"
+      "ล็อกแล้ว"
      ]
     ],
     "default": "locked",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -2083,7 +2169,8 @@
     "type": "many2one",
     "comodel": "x_ledger_line",
     "required": true,
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "รายการฝั่งบวก"
    }
   },
   {
@@ -2093,28 +2180,32 @@
     "type": "many2one",
     "comodel": "x_ledger_line",
     "required": true,
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "รายการฝั่งลบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_amount",
-    "type": "float"
+    "type": "float",
+    "label": "จำนวนเงินที่กระทบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_positive_currency",
-    "type": "float"
+    "type": "float",
+    "label": "ยอดฝั่งบวก (ตามสกุลเงิน)"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_negative_currency",
-    "type": "float"
+    "type": "float",
+    "label": "ยอดฝั่งลบ (ตามสกุลเงิน)"
    }
   },
   {
@@ -2123,7 +2214,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_invoice_id"
+    "inverseName": "x_invoice_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -2134,7 +2226,8 @@
     "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')",
     "groups": [
      "th_acc.accountant"
-    ]
+    ],
+    "label": "ยอดค้างชำระ"
    }
   },
   {
@@ -2143,7 +2236,8 @@
     "name": "x_payment_state",
     "type": "char",
     "computeExpr": "x_cancelled == true ? 'cancelled' : (x_state != 'posted' ? 'not_paid' : (float_is_zero(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency'), 0.01) ? 'paid' : (float_compare(abs(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid')))",
-    "store": true
+    "store": true,
+    "label": "สถานะการชำระ"
    }
   },
   {
@@ -2218,7 +2312,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -2227,7 +2322,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -2236,7 +2332,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -2245,7 +2342,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -2253,7 +2351,8 @@
     "model": "x_payment",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -2264,15 +2363,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -2280,7 +2380,8 @@
     "model": "x_payment",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "required": true,
+    "label": "จำนวนเงินที่รับ"
    }
   },
   {
@@ -2289,7 +2390,7 @@
     "name": "x_wht_amount",
     "type": "float",
     "default": 0,
-    "label": "Withholding tax"
+    "label": "ภาษีหัก ณ ที่จ่าย"
    }
   },
   {
@@ -2299,7 +2400,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีธนาคาร"
    }
   },
   {
@@ -2309,7 +2411,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -2385,7 +2488,8 @@
     "type": "many2one",
     "comodel": "x_payment",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "การรับชำระ"
    }
   },
   {
@@ -2394,7 +2498,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -2402,7 +2507,8 @@
     "model": "x_payment_item",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "required": true,
+    "label": "จำนวนเงิน"
    }
   },
   {
@@ -2411,7 +2517,8 @@
     "name": "x_item_ids",
     "type": "one2many",
     "comodel": "x_payment_item",
-    "inverseName": "x_payment_id"
+    "inverseName": "x_payment_id",
+    "label": "รายการรับชำระ"
    }
   },
   {
