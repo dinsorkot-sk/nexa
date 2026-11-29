@@ -38,9 +38,15 @@ watch([actionKey, idParam], () => form.load(actionKey.value, idParam.value), { i
 
 async function save() {
   const wasNew = form.isNew()
-  if (await form.save() && wasNew && form.id !== null) {
+  // a created record opens at its own address; when it could not be read back yet that waits for the retry
+  if (await form.save() && wasNew && form.id !== null && !form.reloadFailed) {
     await navigateTo(`${listPath.value}/${form.id}`, { replace: true })
   }
+}
+
+async function retryReload() {
+  await form.reloadNow()
+  if (!form.reloadFailed && idParam.value === 'new' && form.id !== null) await navigateTo(`${listPath.value}/${form.id}`, { replace: true })
 }
 
 function cancel() {
@@ -105,6 +111,15 @@ onBeforeRouteLeave(() => {
           </div>
         </div>
 
+        <UAlert
+          v-if="form.reloadFailed"
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-triangle-alert"
+          :title="form.reloadFailed"
+          description="การเปลี่ยนแปลงถูกบันทึกในระบบแล้ว ไม่ต้องกรอกซ้ำ"
+          :actions="[{ label: 'ลองโหลดใหม่', color: 'warning', variant: 'outline', onClick: retryReload }]"
+        />
         <UAlert v-if="form.saveError" color="error" variant="subtle" icon="i-lucide-circle-alert" title="ดำเนินการไม่สำเร็จ" :description="form.saveError" />
 
         <NxButtonBar
@@ -117,7 +132,7 @@ onBeforeRouteLeave(() => {
           @retry="form.loadButtons()"
         />
 
-        <NxFormNode v-if="form.root" :node="form.root" :form="form" />
+        <NxFormNode v-if="form.root && (form.isNew() || form.hasRecord())" :node="form.root" :form="form" />
       </div>
     </NxState>
 
