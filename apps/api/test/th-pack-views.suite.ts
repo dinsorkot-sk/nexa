@@ -459,6 +459,23 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect((await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
     });
 
+    it('lets a role create its documents with only what its form shows: company, currency and receivable come from stored defaults', async () => {
+      const line = { op: 'create', values: { x_name: 'Service', x_qty: 1, x_price_unit: 100, x_tax_id: ids.vat } };
+      const order = (await ok('POST', 'model/x_sale_order/create', { values: { x_partner_id: ids.buyer, x_date: '2026-04-01', x_line_ids: [line] } }, 'alice')).ids as number[];
+      const [row] = (await ok('POST', 'model/x_sale_order/read', { ids: order, fields: ['x_state', 'x_user_id', 'x_amount_total'] }, 'alice')).records as Json[];
+      expect(row).toMatchObject({ x_state: 'draft', x_user_id: ids.alice });
+      expect(await su.model('x_sale_order').browse(order).read(['x_company_id', 'x_currency_id', 'x_company_currency_id'])).toMatchObject([{ x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb }]);
+      const invoice = (await ok('POST', 'model/x_invoice/create', { values: { x_partner_id: ids.buyer, x_date: '2026-04-02', x_item_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_amount: -100, x_tax_id: ids.vat } }] } }, 'acct')).ids as number[];
+      expect(await su.model('x_invoice').browse(invoice).read(['x_company_id', 'x_currency_id', 'x_receivable_id'])).toMatchObject([{ x_company_id: ids.company, x_currency_id: ids.thb, x_receivable_id: ids.receivable }]);
+      const payment = (await ok('POST', 'model/x_payment/create', { values: { x_partner_id: ids.buyer, x_date: '2026-04-03', x_amount: 50, x_bank_account_id: ids.bank } }, 'acct')).ids as number[];
+      expect(await su.model('x_payment').browse(payment).read(['x_company_id', 'x_currency_id', 'x_receivable_id'])).toMatchObject([{ x_company_id: ids.company, x_currency_id: ids.thb, x_receivable_id: ids.receivable }]);
+      // an explicit value still wins, and applying again does not duplicate the defaults
+      const before = await su.model('ir.default').searchCount([['model_name', 'in', ['x_sale_order', 'x_invoice', 'x_payment']]]);
+      expect(before).toBe(11);
+      expect((await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
+      expect(await su.model('ir.default').searchCount([['model_name', 'in', ['x_sale_order', 'x_invoice', 'x_payment']]])).toBe(11);
+    });
+
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
       expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
       for (const f of ['x_title', 'x_qty']) {

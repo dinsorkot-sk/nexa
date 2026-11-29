@@ -6589,6 +6589,328 @@
     "model": "x_ledger_move",
     "field": "x_name"
    }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_receivable_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_receivable_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_1100"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_receivable_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_receivable_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_1100"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
   }
  ]
 }
