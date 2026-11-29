@@ -123,20 +123,24 @@ export function thPackRefundSuite(pgUrl?: string): void {
   describe(`Thai pack credit-note cap (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 60_000 }, () => {
     it('lets credit notes below the cap post and keeps the refunded total on the original invoice', async () => {
       const original = await invoice(1000);
-      expect(await read(original, ['x_amount_untaxed', 'x_refunded', 'x_refundable'])).toMatchObject({ x_amount_untaxed: 1000, x_refunded: 0, x_refundable: 1000 });
+      expect(await read(original, ['x_amount_untaxed', 'x_refunded', 'x_refundable'])).toMatchObject({ x_amount_untaxed: 1000, x_refunded: 0, x_refundable: 999.99 });
       const first = await note(original, 400);
       await mustPost(first);
       // credit notes are stored negative; the original shows the sum of its posted notes
       expect(await read(first, ['x_amount_untaxed', 'x_counted'])).toMatchObject({ x_amount_untaxed: -400, x_counted: true });
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -400, x_refundable: 600 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -400, x_refundable: 599.99 });
       // several notes may add up to just below the original
       const second = await note(original, 590);
       await mustPost(second);
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 10 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 9.99 });
       // the last 10 would make a full credit, which is a cancellation: the accounting manager's button, not a plain post
       const last = await postInvoice(await note(original, 10));
       expect(last.status, JSON.stringify(last.body)).toBe(422);
       expect(JSON.stringify(last.body)).toMatch(/ยกเลิกใบกำกับภาษี/);
+      expect(JSON.stringify(last.body)).toMatch(/x_refundable/);
+      // what x_refundable shows is what an ordinary credit note may still take: 9.99 posts, then nothing is left
+      await mustPost(await note(original, 9.99));
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -999.99, x_refundable: 0 });
     });
 
     it('refuses a credit note above the original with 422 and a Thai message, and leaves it a draft', async () => {
@@ -161,14 +165,14 @@ export function thPackRefundSuite(pgUrl?: string): void {
       const rest = await note(original, 290);
       await mustPost(rest);
       rejectedCap(await postInvoice(await note(original, 100)));
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 10 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -990, x_refundable: 9.99 });
     });
 
     it('does not count drafts: they neither reduce the room nor change x_refunded', async () => {
       const original = await invoice(1000);
       const draft = await note(original, 800);
       const other = await note(original, 900);
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: 0, x_refundable: 1000 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: 0, x_refundable: 999.99 });
       expect(await read(draft, ['x_counted'])).toMatchObject({ x_counted: false });
       await mustPost(other);
       expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -900 });
@@ -302,7 +306,7 @@ export function thPackRefundSuite(pgUrl?: string): void {
       const posted = ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original], ['x_state', '=', 'posted']], fields: ['x_amount_untaxed'] })).records as Json[])
         .reduce((sum, r) => sum + (r.x_amount_untaxed as number), 0);
       expect(posted).toBe(-750);
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: posted, x_refundable: 250 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: posted, x_refundable: 249.99 });
     });
 
     it('does not let a sales user post a credit note, even their own draft', async () => {
