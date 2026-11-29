@@ -263,5 +263,23 @@ export function thPackLockSuite(pgUrl?: string): void {
       const open = await post('model/x_payment/button', { ids: [await wht('2026-05-05')], action: 'th_acc.payment_post_wht' }, 'acct');
       expect(open.status, JSON.stringify(open.body)).toBe(200);
     });
+
+    it('cannot be moved to another company by the manager: the company rule judges the new value too', async () => {
+      // a manager could otherwise point the row away and let somebody who can create rows start a new, dateless one
+      const companyB = (await su.model('res.company').create({ name: 'Moved-to Co.', currency_id: ids.thb })).ids[0]!;
+      const draft = await draftInvoice('2026-03-20');
+      refusedLocked(await postInvoice(draft));
+      const moved = await post('model/x_period_lock/write', { ids: [ids.lock], values: { x_company_id: companyB } }, 'accmgr');
+      expect(moved.status, JSON.stringify(moved.body)).toBe(403);
+      expect(JSON.stringify(moved.body)).toMatch(/Record rules forbid write/);
+      // not even with the company among the manager's companies: only the active company counts, and the row of another company is not theirs to see
+      await su.model('res.users').browse([ids.accmgr!]).write({ company_ids: [ids.company, companyB] });
+      expect((await post('model/x_period_lock/write', { ids: [ids.lock], values: { x_company_id: companyB } }, 'accmgr')).status).toBe(403);
+      // nothing changed: the lock holds, the manager cannot create a row, and the administrator cannot write one
+      expect((await post('model/x_period_lock/create', { values: { x_company_id: companyB } }, 'accmgr')).status).toBe(403);
+      expect((await post('model/x_period_lock/write', { ids: [ids.lock], values: { x_company_id: companyB } }, 'admin')).status).toBe(403);
+      expect(await lockDate()).toBe('2026-03-31');
+      refusedLocked(await postInvoice(draft));
+    });
   });
 }
