@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ExternalIdService, ModuleService, ValidationError, type Env, type TenantHandle } from '@nexa/engine';
+import { ConfigParameterService, ExternalIdService, ModuleService, ValidationError, type Env, type EnvImpl, type TenantHandle } from '@nexa/engine';
 import { z } from 'zod';
 import { createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
 
@@ -20,15 +20,32 @@ const recordStep = z.strictObject({
   /** one record per target company (needs the `company` parameter) */
   perCompany: z.boolean().optional(),
 });
+/**
+ * A menu entry of the tenant, with the window action it opens when `model` is given. Stored as `nx_menu` / `nx_action`
+ * rows named `pack_<name>.menu_<id>` / `pack_<name>.action_<id>`; visible only to `groups` (empty: everybody) and
+ * only when the user may read the model (the engine checks that when the menu list is built).
+ */
+const menuStep = z.strictObject({
+  id: z.string().regex(RECORD_ID),
+  name: z.string().trim().min(1).max(120),
+  /** a menu id of this pack, or an external id such as base.menu_settings */
+  parent: z.string().regex(/^[a-z0-9_.]{1,150}$/).optional(),
+  model: modelName.optional(),
+  sequence: z.number().int().min(0).max(10_000).optional(),
+  groups: z.array(z.string().regex(/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/)).max(20).optional(),
+});
 const step = z.union([
   z.strictObject({ model: studioModel }),
   z.strictObject({ field: studioField }),
   z.strictObject({ record: recordStep }),
+  z.strictObject({ menu: menuStep }),
   z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
 const packSchema = z.strictObject({
   name: z.string().regex(PACK_NAME),
   version: z.string().max(40),
+  /** tenants that applied an older version than this cannot be upgraded in place: they are refused */
+  freshFrom: z.string().regex(/^[0-9]+(\.[0-9]+){0,3}$/).optional(),
   title: z.string().max(200),
   description: z.string().max(2000),
   modules: z.array(z.string().max(80)).max(50),
@@ -45,7 +62,7 @@ export const applyPackRequest = z.strictObject({
 export interface PackSummary { name: string; version: string; title: string; description: string; modules: string[]; params: StarterPack['params'] }
 export interface PackResult {
   pack: string; version: string;
-  created: { models: number; fields: number; records: number };
+  created: { models: number; fields: number; records: number; menus: number };
   updated: number; unchanged: number;
 }
 
@@ -122,7 +139,8 @@ export class PacksService {
     }
     const module = `pack_${pack.name}`;
     const companyModule = params.company !== undefined ? `pack_${pack.name}_c${params.company}` : undefined;
-    const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0 }, updated: 0, unchanged: 0 };
+    const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0, menus: 0 }, updated: 0, unchanged: 0 };
+    await this.checkVersion(env, pack);
     let stale = false;
     const current = async () => { if (stale) { env = await freshEnv(); stale = false; } return env; };
 
@@ -195,6 +213,8 @@ export class PacksService {
           await ids.bind(ns, r.id, r.model, created, r.noupdate ?? false);
           result.created.records++;
         });
+      } else if ('menu' in s) {
+        await this.applyMenu(await current(), handle, s.menu, module, result, where);
       } else {
         const e = await current();
         await e.transaction(async () => {
@@ -209,7 +229,78 @@ export class PacksService {
         });
       }
     }
+    await new ConfigParameterService(await current()).set(`pack.${pack.name}.version`, pack.version);
     return result;
+  }
+
+  /**
+   * A tenant that applied this pack before versions were recorded (it has pack records but no version parameter),
+   * or at a version older than `freshFrom`, is refused: re-applying would keep its old access rights. A fresh tenant
+   * gets the version recorded at once, so a first apply that fails half way can be repeated.
+   */
+  private async checkVersion(env: Env, pack: StarterPack): Promise<void> {
+    const config = new ConfigParameterService(env);
+    const key = `pack.${pack.name}.version`;
+    let stored = await config.get(key);
+    if (stored === null) {
+      const [row] = await (env as EnvImpl).db.query<{ n: number }>({
+        text: `SELECT count(*)::int AS n FROM nx_model_data WHERE module = $1 OR module LIKE $2`,
+        params: [`pack_${pack.name}`, `pack_${pack.name}_c%`],
+      });
+      if ((row?.n ?? 0) === 0) { await config.set(key, pack.version); return; }
+      stored = '0';
+    }
+    if (pack.freshFrom && compareVersions(stored, pack.freshFrom) < 0) {
+      throw new ValidationError(
+        `ไม่รองรับการอัปเกรด tenant ที่ติดตั้ง pack '${pack.name}' รุ่น ${stored === '0' ? 'เก่าที่ไม่ระบุรุ่น' : stored} เป็น ${pack.version}: ให้สร้าง tenant ใหม่ / ` +
+        `Pack '${pack.name}' ${pack.version} cannot be applied over an older install (${stored === '0' ? 'unversioned' : stored}); create a new tenant`,
+      );
+    }
+  }
+
+  private async applyMenu(env: Env, handle: TenantHandle, m: z.infer<typeof menuStep>, module: string, result: PackResult, where: string): Promise<void> {
+    if (m.model) {
+      const target = handle.registry.models.get(m.model);
+      if (!target || target.def.abstract || !target.table) throw new ValidationError(`${where}: menu '${m.id}' opens unknown model '${m.model}'`);
+    }
+    const db = (env as EnvImpl).db;
+    for (const code of m.groups ?? []) {
+      if ((await env.sudo().model('res.groups').search([['code', '=', code]])).ids.length !== 1) throw new ValidationError(`${where}: menu '${m.id}' names unknown group '${code}'`);
+    }
+    const menuId = `${module}.menu_${m.id}`;
+    const actionId = m.model ? `${module}.action_${m.id}` : null;
+    let parent: string | null = null;
+    if (m.parent) {
+      parent = m.parent.includes('.') ? m.parent : `${module}.menu_${m.parent}`;
+      if (!(await db.query({ text: 'SELECT 1 FROM nx_menu WHERE xml_id = $1', params: [parent] })).length) throw new ValidationError(`${where}: menu '${m.id}' has unknown parent '${m.parent}'`);
+    }
+    const groups = m.groups ?? [];
+    const sequence = m.sequence ?? 10;
+    const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[] }>({
+      text: 'SELECT name, parent, action, sequence, groups FROM nx_menu WHERE xml_id = $1', params: [menuId],
+    });
+    let actionChanged = false;
+    if (actionId) {
+      const [a] = await db.query<{ name: string; model: string | null }>({ text: 'SELECT name, model FROM nx_action WHERE xml_id = $1', params: [actionId] });
+      actionChanged = !a || a.name !== m.name || a.model !== m.model;
+      if (actionChanged) {
+        await db.query({
+          text: `INSERT INTO nx_action (module, xml_id, type, name, model, view_types) VALUES ($1, $2, 'window', $3, $4, ARRAY['list','form'])
+                 ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, model = EXCLUDED.model`,
+          params: [module, actionId, m.name, m.model],
+        });
+      }
+    }
+    const same = before && before.name === m.name && before.parent === parent && before.action === actionId && Number(before.sequence) === sequence
+      && JSON.stringify(before.groups) === JSON.stringify(groups);
+    if (same) { if (actionChanged) result.updated++; else result.unchanged++; return; }
+    await db.query({
+      text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups) VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, action = EXCLUDED.action,
+             sequence = EXCLUDED.sequence, groups = EXCLUDED.groups`,
+      params: [module, menuId, m.name, parent, actionId, sequence, groups],
+    });
+    if (before) result.updated++; else result.created.menus++;
   }
 
   private parse(text: string, file: string): StarterPack {
@@ -251,4 +342,15 @@ export class PacksService {
     if (found.ids.length !== 1) throw new ValidationError(`${path}: $search on '${spec.data.model}' must match exactly one record (found ${found.ids.length})`);
     return found.ids[0]!;
   }
+}
+
+/** Numeric dotted versions: '1.10.0' > '1.9'; missing parts count as 0. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
 }

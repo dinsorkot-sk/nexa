@@ -1,6 +1,7 @@
 {
  "name": "th_accounting",
  "version": "1.1.0",
+ "freshFrom": "1.1.0",
  "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
@@ -4136,6 +4137,114 @@
       "$ref": "acc_1157"
      }
     }
+   }
+  },
+  {
+   "menu": {
+    "id": "sales",
+    "name": "ขาย",
+    "sequence": 10,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "customers",
+    "name": "ลูกค้า",
+    "parent": "sales",
+    "model": "res.partner",
+    "sequence": 10,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "orders",
+    "name": "ใบสั่งขาย",
+    "parent": "sales",
+    "model": "x_sale_order",
+    "sequence": 20,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "invoices",
+    "name": "ใบแจ้งหนี้",
+    "parent": "sales",
+    "model": "x_invoice",
+    "sequence": 30,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "accounting",
+    "name": "บัญชี",
+    "sequence": 20,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "payments",
+    "name": "การรับชำระ",
+    "parent": "accounting",
+    "model": "x_payment",
+    "sequence": 10,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "reconcile",
+    "name": "กระทบยอด",
+    "parent": "accounting",
+    "model": "x_ledger_line",
+    "sequence": 20,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "journal",
+    "name": "สมุดรายวัน",
+    "parent": "accounting",
+    "model": "x_ledger_move",
+    "sequence": 30,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "accounts",
+    "name": "ผังบัญชี",
+    "parent": "accounting",
+    "model": "x_ledger_account",
+    "sequence": 40,
+    "groups": [
+     "th_acc.accountant"
+    ]
    }
   }
  ]
