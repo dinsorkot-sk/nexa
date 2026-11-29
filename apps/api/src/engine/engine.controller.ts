@@ -454,7 +454,7 @@ export class EngineController {
   @HttpCode(200)
   async write(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = writeRequestSchema.parse(body);
-    await (await this.model(c, model, req.context)).browse(req.ids).write(req.values);
+    await (await this.model(c, model, req.context)).browse(req.ids).write(req.values, req.check_write_date ? { checkWriteDate: req.check_write_date } : undefined);
     return { ok: true };
   }
 
