@@ -1129,6 +1129,15 @@
   {
    "field": {
     "model": "x_invoice",
+    "name": "x_cancel_counted",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_cancel == true && x_state == 'posted'"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
     "name": "x_reason",
     "type": "char"
    }
@@ -1340,9 +1349,19 @@
   {
    "field": {
     "model": "x_invoice",
+    "name": "x_cancelled",
+    "type": "boolean",
+    "store": true,
+    "label": "Cancelled",
+    "computeExpr": "x_refund_ids.filtered('x_cancel_counted').count() > 0"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
     "name": "x_refundable",
     "type": "float",
-    "computeExpr": "x_type == 'invoice' ? abs(x_amount_untaxed) - abs(x_refunded) : 0"
+    "computeExpr": "x_type == 'invoice' && abs(x_amount_untaxed) - abs(x_refunded) > 0.01 ? round(abs(x_amount_untaxed) - abs(x_refunded) - 0.01, 2) : 0"
    }
   },
   {
@@ -1940,7 +1959,7 @@
     "model": "x_invoice",
     "name": "x_payment_state",
     "type": "char",
-    "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency'), 0.01) ? 'paid' : (float_compare(abs(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))",
+    "computeExpr": "x_cancelled == true ? 'cancelled' : (x_state != 'posted' ? 'not_paid' : (float_is_zero(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency'), 0.01) ? 'paid' : (float_compare(abs(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid')))",
     "store": true
    }
   },
@@ -3227,8 +3246,8 @@
        "message": "ใบยกเลิกต้องลงบัญชีด้วยปุ่มยกเลิกใบ (เฉพาะผู้จัดการบัญชี)"
       },
       {
-       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) < 0",
-       "message": "ใบลดหนี้ที่ลดเต็มจำนวนคือการยกเลิกใบกำกับภาษี ให้ผู้จัดการบัญชียกเลิกด้วยปุ่มยกเลิกใบ"
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed) - 0.01, 0.005) <= 0",
+       "message": "ใบลดหนี้ที่ลดจนครบเต็มจำนวนคือการยกเลิกใบกำกับภาษี ซึ่งทำได้เฉพาะผู้จัดการบัญชีและเฉพาะใบที่ยังไม่เคยถูกลดหนี้ ใบนี้ลดได้ไม่เกินยอดที่ลดได้อีก (ฟิลด์ x_refundable ของใบเดิม)"
       }
      ],
      "effects": [
@@ -3306,6 +3325,10 @@
       {
        "expr": "float_compare(abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) == 0",
        "message": "ใบยกเลิกต้องมียอดเต็มจำนวนของใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "float_compare(abs(x_amount_tax), abs(x_origin_id.x_amount_tax), 0.01) == 0 && float_compare(abs(x_amount_total), abs(x_origin_id.x_amount_total), 0.01) == 0",
+       "message": "ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม (อย่าแก้รหัสภาษีหรือบรรทัดของร่างใบยกเลิก)"
       },
       {
        "expr": "x_origin_id.x_payment_state == 'not_paid'",
@@ -3756,7 +3779,7 @@
     "values": {
      "model_name": "x_invoice",
      "action": "th_acc.credit_note",
-     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state != 'paid'"
+     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state != 'paid' && x_cancelled != true"
     }
    }
   },

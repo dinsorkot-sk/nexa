@@ -152,7 +152,7 @@ export function thPackCancelSuite(pgUrl?: string): void {
       expect(receivable).toHaveLength(2);
       const rec = await post('model/x_ledger_line/button', { ids: receivable, action: 'th_acc.reconcile' }, 'accmgr');
       expect(rec.status, JSON.stringify(rec.body)).toBe(200);
-      expect(await read(original, ['x_residual', 'x_payment_state'])).toMatchObject({ x_residual: 0, x_payment_state: 'paid' });
+      expect(await read(original, ['x_residual', 'x_payment_state', 'x_cancelled'])).toMatchObject({ x_residual: 0, x_payment_state: 'cancelled', x_cancelled: true });
       for (const l of await rows('x_ledger_line', [['x_account_id', '=', ids.receivable], ['x_invoice_id', 'in', [original, note]]], ['x_residual'])) expect(l.x_residual).toBe(0);
     });
 
@@ -228,7 +228,7 @@ export function thPackCancelSuite(pgUrl?: string): void {
       const res = await postCancel(note);
       expect(res.status, JSON.stringify(res.body)).toBe(422);
       expect(JSON.stringify(res.body)).toMatch(/ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม \(คงเหลือลดได้/);
-      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -300, x_refundable: 700 });
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: -300, x_refundable: 699.99 });
     });
 
     it('cancels only tax invoices that are posted: not a draft, a credit note or a debit note', async () => {
@@ -244,6 +244,38 @@ export function thPackCancelSuite(pgUrl?: string): void {
       expect((await press('x_invoice', credit, 'th_acc.invoice_post', 'acct')).status).toBe(200);
       refused(await press('x_invoice', credit, 'th_acc.invoice_cancel', 'accmgr'));
       expect(await cancelNotes(credit)).toHaveLength(0);
+    });
+
+    it('marks a cancelled invoice as cancelled and takes its credit-note and cancel buttons away', async () => {
+      const original = await invoice(1000);
+      expect(await read(original, ['x_cancelled', 'x_payment_state'])).toMatchObject({ x_cancelled: false, x_payment_state: 'not_paid' });
+      const draft = await draftCancel(original);
+      // a draft does not cancel anything yet
+      expect(await read(original, ['x_cancelled'])).toMatchObject({ x_cancelled: false });
+      expect((await postCancel(draft)).status).toBe(200);
+      for (const who of ['acct', 'accmgr'] as const) {
+        expect(await read(original, ['x_cancelled', 'x_payment_state'], who)).toMatchObject({ x_cancelled: true, x_payment_state: 'cancelled' });
+      }
+      // sales read the state too (stored, so no ledger access is needed)
+      expect(await read(original, ['x_payment_state'], 'alice')).toMatchObject({ x_payment_state: 'cancelled' });
+      refused(await press('x_invoice', original, 'th_acc.credit_note', 'accmgr'));
+      refused(await press('x_invoice', original, 'th_acc.invoice_cancel', 'accmgr'));
+    });
+
+    it('refuses a cancellation note whose VAT or total was edited in the draft', async () => {
+      const original = await invoice(1000);
+      const note = await draftCancel(original);
+      const [item] = (await rows('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'], 'acct')).map((r) => r.id as number);
+      // an accountant removes the VAT code of the only line: the untaxed amount stays, the VAT does not
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: false } }, 'acct');
+      const res = await postCancel(note);
+      expect(res.status, JSON.stringify(res.body)).toBe(422);
+      expect(JSON.stringify(res.body)).toMatch(/ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม/);
+      expect(await read(note, ['x_state'])).toMatchObject({ x_state: 'draft' });
+      expect(await read(original, ['x_cancelled', 'x_refunded'])).toMatchObject({ x_cancelled: false, x_refunded: 0 });
+      // put the VAT code back and it posts
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: ids.vat } }, 'acct');
+      expect((await postCancel(note)).status).toBe(200);
     });
   });
 }
