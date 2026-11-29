@@ -11,6 +11,7 @@ import { NestFactory } from '@nestjs/core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
+import { ConfigParameterService } from '@nexa/engine';
 import { EngineService } from '../src/engine/engine.service';
 
 type Json = Record<string, unknown>;
@@ -429,6 +430,33 @@ export function thPackViewsSuite(pgUrl?: string): void {
       // the server action is still in the pack, ready to be switched on with an ir.button row
       const kept = await su.model('ir.actions.server').search([['key', '=', 'th_acc.payment_post_wht']]);
       expect(kept.ids).toHaveLength(1);
+    });
+
+    it('refuses to apply 1.3.0 over a 1.2.0 tenant that already holds data, and leaves every record, label and menu as they were', async () => {
+      const key = 'pack.th_accounting.version';
+      const model = su.model('ir.config_parameter');
+      const [row] = (await model.search([['key', '=', key]])).ids;
+      const recorded = ((await model.browse(row!).read(['value']))[0]!.value as string);
+      const snapshot = async () => JSON.stringify({
+        data: await Promise.all(['res.partner', 'x_sale_order', 'x_sale_order_line', 'x_invoice', 'x_invoice_item', 'x_ledger_move', 'x_ledger_line', 'x_payment', 'x_sales_team', 'x_ledger_account']
+          .map(async (m) => [m, await su.model(m).searchRead([], [], { order: 'id' })])),
+        labels: (await ok('POST', 'model/x_invoice/fields_get', {}, 'acct')).fields,
+        menus: await ok('GET', 'ui/menus', undefined, 'acct'),
+        views: await served('x_invoice', 'list', 'acct'),
+        version: await new ConfigParameterService(su).get(key),
+      });
+      await model.browse(row!).write({ value: '1.2.0' });
+      const before = (await snapshot()).replace('"version":"1.2.0"', '"version":"V"');
+      expect(before).toContain('"version":"V"');
+      const refused = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
+      expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+      expect(JSON.stringify(refused.body)).toMatch(/create a new tenant/);
+      const after = (await snapshot()).replace('"version":"1.2.0"', '"version":"V"');
+      expect(after).toBe(before);
+      expect(before.length).toBeGreaterThan(5000);
+      // put the recorded version back for the tests that follow
+      await model.browse(row!).write({ value: recorded });
+      expect((await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
     });
 
     it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
