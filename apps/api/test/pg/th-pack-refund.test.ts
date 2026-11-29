@@ -1,11 +1,12 @@
 /**
- * The Thai starter pack credit-note cap, invoice cancellation, ui/buttons and menus against real PostgreSQL (run with
+ * The Thai starter pack credit-note cap, invoice cancellation, ui/buttons, menus and lock date against real PostgreSQL (run with
  * vitest.pg.config.ts); skipped otherwise. The suites share this one file: every file applies the pack to a
  * fresh tenant, and one more parallel file starves the shared embedded server (the slow files then time out).
  */
 import { describe, inject, it } from 'vitest';
 import { packMenusSuite } from '../pack-menus.suite';
 import { thPackCancelSuite } from '../th-pack-cancel.suite';
+import { thPackLockSuite } from '../th-pack-lock.suite';
 import { thPackRefundSuite } from '../th-pack-refund.suite';
 import { uiButtonsSuite } from '../ui-buttons.suite';
 
@@ -16,8 +17,9 @@ if (url) {
   thPackCancelSuite(url);
   uiButtonsSuite(url);
   packMenusSuite(url);
+  thPackLockSuite(url);
 } else {
-  describe.skip('real PostgreSQL Thai pack credit-note cap, cancellation, ui/buttons and menus (run with vitest.pg.config.ts)', () => {
+  describe.skip('real PostgreSQL Thai pack credit-note cap, cancellation, ui/buttons, menus and lock date (run with vitest.pg.config.ts)', () => {
     it('needs a PostgreSQL server', () => undefined);
   });
 }
