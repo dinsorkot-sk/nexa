@@ -308,5 +308,55 @@ export function thPackRolesSuite(pgUrl?: string): void {
       // sales still cannot read the amount that is outstanding
       denied(await post('model/x_invoice/read', { ids: [ids.invAlice], fields: ['x_residual'] }, 'alice'));
     });
+
+    it('(T3) locks an order after confirmation: the state moves only by transition and nobody edits a confirmed order', async () => {
+      const lines = [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_qty: 2, x_price_unit: 100, x_tax_id: ids.vat } }];
+      const header = { x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-20', x_team_id: ids.team1, x_line_ids: lines };
+      const make = async () => ((await ok('model/x_sale_order/create', { values: header }, 'alice')).ids as number[])[0]!;
+      const stateOf = async (id: number) => (await searchRead('x_sale_order', 'acct', ['x_state'], [['id', '=', id]]))[0]!.x_state;
+      const lineIds = async (id: number) => (await searchRead('x_sale_order_line', 'acct', ['id'], [['x_order_id', '=', id]])).map((l) => l.id as number);
+      const draft = await make();
+      const draft2 = await make();
+
+      // the state is not a field to edit, in a draft or at creation
+      refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_state: 'sale' } }, 'alice'));
+      const forged = await post('model/x_sale_order/create', { values: { ...header, x_state: 'sale' } }, 'alice');
+      if (forged.status === 200) expect(await stateOf((forged.body.ids as number[])[0]!)).toBe('draft'); else refused(forged);
+      expect(await stateOf(draft)).toBe('draft');
+      // confirming needs a sales role and at least one line
+      denied(await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_confirm' }, 'acct'));
+      const empty = ((await ok('model/x_sale_order/create', { values: { ...header, x_line_ids: [] } }, 'alice')).ids as number[])[0]!;
+      refused(await post('model/x_sale_order/button', { ids: [empty], action: 'th_acc.order_confirm' }, 'alice'));
+      expect(await stateOf(empty)).toBe('draft');
+      // a draft is editable by its owner but not by an accountant (read only)
+      await ok('model/x_sale_order/write', { ids: [draft], values: { x_date: '2026-03-21' } }, 'alice');
+      refused(await post('model/x_sale_order/write', { ids: [draft2], values: { x_date: '2026-03-21' } }, 'acct'));
+      refused(await post('model/x_sale_order/write', { ids: [draft2], values: { x_date: '2026-03-21' } }, 'accmgr'));
+      // the invoice button needs a confirmed order
+      refused(await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_invoice' }, 'acct'));
+
+      expect((await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_confirm' }, 'alice')).status).toBe(200);
+      expect(await stateOf(draft)).toBe('sale');
+      const [line] = await lineIds(draft);
+      for (const who of ['alice', 'mgr1', 'acct', 'accmgr', 'admin'] as const) {
+        refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_date: '2026-04-01' } }, who));
+        refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_state: 'draft' } }, who));
+      }
+      refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_line_ids: [{ op: 'create', values: lines[0]!.values }] } }, 'alice'));
+      refused(await post('model/x_sale_order_line/write', { ids: [line], values: { x_qty: 9 } }, 'alice'));
+      refused(await post('model/x_sale_order_line/unlink', { ids: [line] }, 'alice'));
+      refused(await post('model/x_sale_order/unlink', { ids: [draft] }, 'admin'));
+      refused(await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_confirm' }, 'alice'));
+      expect(await lineIds(draft)).toEqual([line]);
+      // reading stays open to the accounting roles
+      expect(await visible('x_sale_order', 'accmgr')).toContain(draft);
+
+      // the accountant moves it to invoiced through the order_invoice button only
+      expect((await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_invoice' }, 'accmgr')).status).toBe(200);
+      expect(await stateOf(draft)).toBe('invoiced');
+      refused(await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_invoice' }, 'acct'));
+      expect(await searchRead('x_invoice', 'acct', ['id'], [['x_order_id', '=', draft]])).toHaveLength(1);
+      refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_date: '2026-04-02' } }, 'acct'));
+    });
   });
 }
