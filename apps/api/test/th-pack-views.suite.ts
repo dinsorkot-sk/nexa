@@ -253,5 +253,46 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect(drafts).toHaveLength(1);
       expect(drafts[0]).toMatchObject({ x_reason: 'ยกเลิกใบกำกับภาษี' });
     });
+
+    it('refuses to confirm an order whose line uses another account than the revenue account of the company', async () => {
+      const make = async (line: Json) => {
+        const res = await call('POST', 'model/x_sale_order/create', { values: {
+          x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-12',
+          x_line_ids: [{ op: 'create', values: { x_name: 'Consulting', x_qty: 1, x_price_unit: 500, ...line } }],
+        } }, 'alice');
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        return (res.body.ids as number[])[0]!;
+      };
+      const stateOf = async (id: number) => ((await ok('POST', 'model/x_sale_order/read', { ids: [id], fields: ['x_state'] }, 'acct')).records as Json[])[0]!.x_state;
+      // the API lets a salesperson name any account on a line (the engine does not check read access of a many2one it is given) ...
+      const forged = await make({ x_account_id: ids.bank });
+      // ... but the order cannot be confirmed with it, and so never reaches an invoice
+      const refused = await press('x_sale_order', forged, 'th_acc.order_confirm', 'alice');
+      expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+      expect(JSON.stringify(refused.body)).toMatch(/บัญชีรายได้ของทุกบรรทัดต้องเป็นบัญชีรายได้ที่บริษัทกำหนด/);
+      expect(await stateOf(forged)).toBe('draft');
+      // setting the revenue account back (the one id a clerk could learn from the accounting side) lets it through
+      const [line] = ((await ok('POST', 'model/x_sale_order_line/search_read', { domain: [['x_order_id', '=', forged]], fields: ['id'] }, 'alice')).records as Json[]);
+      await ok('POST', 'model/x_sale_order_line/write', { ids: [line!.id], values: { x_account_id: ids.revenue } }, 'alice');
+      expect((await press('x_sale_order', forged, 'th_acc.order_confirm', 'alice')).status).toBe(200);
+      expect(await stateOf(forged)).toBe('sale');
+      // the happy path stays free of choices: no account named, the company default (4000) is used and the order confirms
+      const plain = await make({});
+      expect((await press('x_sale_order', plain, 'th_acc.order_confirm', 'alice')).status).toBe(200);
+      expect(await stateOf(plain)).toBe('sale');
+    });
+
+    it('fails closed when the company has no revenue account set, and re-applying the pack sets it again', async () => {
+      const order = ((await ok('POST', 'model/x_sale_order/create', { values: {
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-13',
+        x_line_ids: [{ op: 'create', values: { x_name: 'Consulting', x_qty: 1, x_price_unit: 100 } }],
+      } }, 'alice')).ids as number[])[0]!;
+      await ok('POST', 'model/res.company/write', { ids: [ids.company], values: { x_revenue_account_id: false } }, 'admin');
+      const refused = await press('x_sale_order', order, 'th_acc.order_confirm', 'alice');
+      expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+      expect(JSON.stringify(refused.body)).toMatch(/บริษัทยังไม่ได้ตั้งบัญชีรายได้/);
+      expect((await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin')).status).toBe(200);
+      expect((await press('x_sale_order', order, 'th_acc.order_confirm', 'alice')).status).toBe(200);
+    });
   });
 }

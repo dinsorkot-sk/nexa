@@ -587,6 +587,16 @@
   },
   {
    "field": {
+    "model": "res.company",
+    "name": "x_revenue_account_id",
+    "type": "many2one",
+    "comodel": "x_ledger_account",
+    "ondelete": "set null",
+    "label": "Revenue account for sales orders"
+   }
+  },
+  {
+   "field": {
     "model": "res.partner",
     "name": "x_vat",
     "type": "char",
@@ -947,6 +957,14 @@
     "type": "many2one",
     "comodel": "account.tax",
     "ondelete": "restrict"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order_line",
+    "name": "x_account_ok",
+    "type": "boolean",
+    "computeExpr": "x_account_id == x_order_id.x_company_id.x_revenue_account_id"
    }
   },
   {
@@ -3775,6 +3793,10 @@
       {
        "expr": "x_line_ids.count() > 0",
        "message": "Add at least one line before confirming"
+      },
+      {
+       "expr": "x_line_ids.all('x_account_ok')",
+       "message": "บัญชีรายได้ของทุกบรรทัดต้องเป็นบัญชีรายได้ที่บริษัทกำหนด (หรือบริษัทยังไม่ได้ตั้งบัญชีรายได้) ห้ามเลือกบัญชีอื่น"
       }
      ],
      "groups": [
@@ -3799,6 +3821,12 @@
      "groups": [
       "th_acc.accountant",
       "th_acc.acc_manager"
+     ],
+     "checks": [
+      {
+       "expr": "x_line_ids.all('x_account_ok')",
+       "message": "บัญชีรายได้ของทุกบรรทัดต้องเป็นบัญชีรายได้ที่บริษัทกำหนด (หรือบริษัทยังไม่ได้ตั้งบัญชีรายได้) ห้ามเลือกบัญชีอื่น"
+      }
      ]
     }
    }
@@ -6313,6 +6341,19 @@
      },
      "company_id": {
       "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "update": {
+    "model": "res.company",
+    "target": {
+     "$param": "company"
+    },
+    "values": {
+     "x_revenue_account_id": {
+      "$ref": "acc_4000"
      }
     }
    }
