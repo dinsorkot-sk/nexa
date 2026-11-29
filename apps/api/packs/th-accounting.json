@@ -2722,7 +2722,11 @@
         }
        ]
       ]
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -2753,7 +2757,11 @@
         }
        ]
       ]
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -2776,7 +2784,71 @@
      ],
      "domain_force": {
       "$jsonText": []
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_accountant_edit",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_accountant_edit",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_is_cancel",
+        "!=",
+        true
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_acc_manager",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
     }
    }
   },
@@ -2892,7 +2964,11 @@
         }
        ]
       ]
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -2923,7 +2999,11 @@
         }
        ]
       ]
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
     }
    }
   },
@@ -2946,7 +3026,71 @@
      ],
      "domain_force": {
       "$jsonText": []
-     }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_accountant_edit",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_accountant_edit",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_is_cancel",
+        "!=",
+        true
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_acc_manager",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
     }
    }
   },
@@ -3446,6 +3590,14 @@
       {
        "expr": "float_compare(abs(x_amount_tax), abs(x_origin_id.x_amount_tax), 0.01) == 0 && float_compare(abs(x_amount_total), abs(x_origin_id.x_amount_total), 0.01) == 0",
        "message": "ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม (อย่าแก้รหัสภาษีหรือบรรทัดของร่างใบยกเลิก)"
+      },
+      {
+       "expr": "x_date >= x_origin_id.x_date",
+       "message": "วันที่ของใบยกเลิกต้องไม่ก่อนวันที่ของใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_receivable_id == x_origin_id.x_receivable_id",
+       "message": "บัญชีลูกหนี้ของใบยกเลิกต้องตรงกับใบกำกับภาษีเดิม"
       },
       {
        "expr": "x_origin_id.x_payment_state == 'not_paid'",

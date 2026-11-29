@@ -262,19 +262,67 @@ export function thPackCancelSuite(pgUrl?: string): void {
       refused(await press('x_invoice', original, 'th_acc.invoice_cancel', 'accmgr'));
     });
 
-    it('refuses a cancellation note whose VAT or total was edited in the draft', async () => {
+    it('lets only the accounting manager edit a draft cancellation note; ordinary drafts stay open to accountants', async () => {
       const original = await invoice(1000);
       const note = await draftCancel(original);
       const [item] = (await rows('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'], 'acct')).map((r) => r.id as number);
-      // an accountant removes the VAT code of the only line: the untaxed amount stays, the VAT does not
-      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: false } }, 'acct');
-      const res = await postCancel(note);
-      expect(res.status, JSON.stringify(res.body)).toBe(422);
-      expect(JSON.stringify(res.body)).toMatch(/ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม/);
-      expect(await read(note, ['x_state'])).toMatchObject({ x_state: 'draft' });
-      expect(await read(original, ['x_cancelled', 'x_refunded'])).toMatchObject({ x_cancelled: false, x_refunded: 0 });
-      // put the VAT code back and it posts
-      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: ids.vat } }, 'acct');
+      const items = async () => (await rows('x_invoice_item', [['x_invoice_id', '=', note]], ['id'], 'accmgr')).length;
+      const before = await items();
+      // an accountant can read the draft but not change its date, receivable, accounts or lines, nor split or drop a line
+      for (const res of [
+        await post('model/x_invoice/write', { ids: [note], values: { x_date: '2026-01-01' } }, 'acct'),
+        await post('model/x_invoice/write', { ids: [note], values: { x_receivable_id: ids.bank } }, 'acct'),
+        await post('model/x_invoice_item/write', { ids: [item!], values: { x_account_id: ids.bank } }, 'acct'),
+        await post('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: false } }, 'acct'),
+        await post('model/x_invoice_item/create', { values: { x_invoice_id: note, x_name: 'Split', x_account_id: ids.revenue, x_amount: 1 } }, 'acct'),
+        await post('model/x_invoice_item/unlink', { ids: [item!] }, 'acct'),
+        await post('model/x_invoice/unlink', { ids: [note] }, 'acct'),
+      ]) {
+        expect(res.status, JSON.stringify(res.body)).toBe(403);
+      }
+      expect(await items()).toBe(before);
+      expect(await read(note, ['x_date', 'x_state'], 'acct')).toMatchObject({ x_state: 'draft' });
+      // sales, even the owner of the document, cannot edit it either
+      denied(await post('model/x_invoice/write', { ids: [note], values: { x_reason: 'x' } }, 'alice'));
+      // an ordinary credit note draft is still editable by an accountant (T4 path unchanged)
+      const ordinary = (await su.model('x_invoice').create({
+        ...header(), x_type: 'refund', x_origin_id: original, x_reason: 'Price correction',
+        x_item_ids: [{ op: 'create', values: { x_name: 'Correction', x_account_id: ids.revenue, x_amount: 100, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      await ok('model/x_invoice/write', { ids: [ordinary], values: { x_reason: 'Edited by an accountant' } }, 'acct');
+    });
+
+    it('refuses a cancellation note whose VAT, total, date or receivable was changed in the draft', async () => {
+      const original = await invoice(1000);
+      const note = await draftCancel(original);
+      const [item] = (await rows('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'])).map((r) => r.id as number);
+      const refusedWith = async (pattern: RegExp) => {
+        const res = await postCancel(note);
+        expect(res.status, JSON.stringify(res.body)).toBe(422);
+        expect(JSON.stringify(res.body)).toMatch(pattern);
+        expect(await read(note, ['x_state'])).toMatchObject({ x_state: 'draft' });
+      };
+      // VAT code removed: the untaxed amount stays, the VAT does not
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: false } }, 'accmgr');
+      await refusedWith(/ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม/);
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_tax_id: ids.vat } }, 'accmgr');
+      // dated before the original
+      await ok('model/x_invoice/write', { ids: [note], values: { x_date: '2026-03-09' } }, 'accmgr');
+      await refusedWith(/วันที่ของใบยกเลิกต้องไม่ก่อนวันที่ของใบกำกับภาษีเดิม/);
+      // dated the same day as the original is fine for the check; another receivable is not
+      await ok('model/x_invoice/write', { ids: [note], values: { x_date: '2026-03-10', x_receivable_id: ids.bank } }, 'accmgr');
+      await refusedWith(/บัญชีลูกหนี้ของใบยกเลิกต้องตรงกับใบกำกับภาษีเดิม/);
+      await ok('model/x_invoice/write', { ids: [note], values: { x_receivable_id: ids.receivable } }, 'accmgr');
+      expect((await postCancel(note)).status).toBe(200);
+      expect(await read(original, ['x_cancelled', 'x_refunded'])).toMatchObject({ x_cancelled: true, x_refunded: -1000 });
+    });
+
+    it('trusts the accounting manager with the revenue account of the lines (documented): the totals still have to match', async () => {
+      const original = await invoice(1000);
+      const note = await draftCancel(original);
+      const [item] = (await rows('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'])).map((r) => r.id as number);
+      const other = (await su.model('x_ledger_account').create({ x_code: '4100', x_name: 'Other revenue', x_company_id: ids.company })).ids[0]!;
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_account_id: other } }, 'accmgr');
       expect((await postCancel(note)).status).toBe(200);
     });
   });
