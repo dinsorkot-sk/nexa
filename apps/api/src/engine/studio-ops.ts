@@ -12,6 +12,8 @@ export const studioModel = z.object({
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(63),
   description: z.string().max(200).optional(),
 });
+/** Choose (or clear, with null) the field that names the records of a Studio model: display name and `name_search`. */
+export const studioRecName = z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable() });
 export const studioExpression = z.string().trim().min(1).max(10_000);
 export const studioFieldName = z.string().regex(/^[a-z][a-z0-9_]*$/).max(63);
 export const studioExpressions = z.strictObject({
@@ -100,6 +102,7 @@ export function assertStudioTarget(handle: TenantHandle, model: string, opts: { 
 }
 
 export type StudioModelRequest = z.infer<typeof studioModel>;
+export type StudioRecNameRequest = z.infer<typeof studioRecName>;
 export type StudioFieldRequest = z.infer<typeof studioField>;
 
 /** Create a Studio model with its window action, Settings menu and Settings-only access. */
@@ -130,6 +133,13 @@ export async function createStudioModel(handle: TenantHandle, req: StudioModelRe
     throw err;
   }
   return { model: req.name };
+}
+
+/** Set the record name of a Studio model; the engine checks that the field exists and is a stored text field. */
+export async function setStudioRecName(handle: TenantHandle, req: StudioRecNameRequest): Promise<{ model: string; field: string | null }> {
+  assertStudioTarget(handle, req.model);
+  await MetadataStore.for(handle).setModelRecName(req.model, req.field);
+  return { model: req.model, field: req.field };
 }
 
 /** Add a Studio field after the Studio target, option and relation checks. */

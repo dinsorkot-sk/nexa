@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { applyPatches, compileDomain, ConfigParameterService, ExternalIdService, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { applyPatches, compileDomain, ConfigParameterService, ExternalIdService, MetadataStore, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
-import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
+import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel, studioRecName } from './studio-ops';
 
 /** Built-in starter packs shipped with the API (apps/api/packs/*.json). */
 const PACK_DIR = join(__dirname, '..', '..', 'packs');
@@ -126,6 +126,8 @@ const viewStep = z.strictObject({
 const step = z.union([
   z.strictObject({ model: studioModel }),
   z.strictObject({ field: studioField }),
+  // names the records of a model the pack created (put it after the model's fields)
+  z.strictObject({ recName: studioRecName }),
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
   z.strictObject({ view: viewStep }),
@@ -281,6 +283,16 @@ export class PacksService {
         } else {
           await createStudioField(await current(), handle, s.field);
           result.created.fields++; stale = true;
+        }
+      } else if ('recName' in s) {
+        const { model, field } = s.recName;
+        const target = handle.registry.models.get(model);
+        if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+        if ((target.def.recName ?? null) === field) {
+          result.unchanged++;
+        } else {
+          await MetadataStore.for(handle).setModelRecName(model, field);
+          result.updated++; stale = true;
         }
       } else if ('record' in s) {
         const r = s.record;

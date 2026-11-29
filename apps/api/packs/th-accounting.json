@@ -6373,6 +6373,42 @@
      }
     }
    }
+  },
+  {
+   "recName": {
+    "model": "x_sales_team",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_ledger_account",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_sale_order_line",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_invoice",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_invoice_item",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_ledger_move",
+    "field": "x_name"
+   }
   }
  ]
 }
