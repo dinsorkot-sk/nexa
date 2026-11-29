@@ -62,6 +62,8 @@ export function useRecordForm() {
     saving: false,
     errors: {} as Record<string, string>,
     saveError: '',
+    /** the change went through but reading the record again failed: what to tell the person */
+    reloadFailed: '',
     archButtons: [] as { name: string; string?: string; confirm?: string; flow?: string }[],
     buttonList: null as ButtonInfo[] | null,
     buttonsFailed: false,
@@ -229,6 +231,7 @@ export function useRecordForm() {
     s.editing = false
     s.errors = {}
     s.saveError = ''
+    s.reloadFailed = ''
     s.subs = {}
     s.chips = {}
     s.record = {}
@@ -360,6 +363,33 @@ export function useRecordForm() {
     return values
   }
 
+  /**
+   * Read the record and the buttons again after a change that already went through. If the read fails the change is
+   * not undone and not reported as failed: the person is told it was done and offered a new try (`reloadNow`).
+   */
+  async function refreshAfter(failedText: string) {
+    s.reloadFailed = ''
+    try {
+      await readRecord()
+      await loadButtons()
+    } catch {
+      s.reloadFailed = failedText
+    }
+  }
+
+  async function reloadNow() {
+    s.reloadFailed = ''
+    s.saveError = ''
+    try {
+      await readRecord()
+      await loadButtons()
+    } catch (error) {
+      s.reloadFailed = `ยังโหลดข้อมูลใหม่ไม่สำเร็จ: ${describeError(error).message}`
+    }
+  }
+
+  const hasRecord = () => Object.keys(s.record).length > 0
+
   /** Has the edit changed anything? */
   function dirty(): boolean {
     return Object.keys(payload()).length > 0
@@ -395,8 +425,7 @@ export function useRecordForm() {
         toast.add({ title: 'บันทึกแล้ว', color: 'success', icon: 'i-lucide-check' })
       }
       s.editing = false
-      await readRecord()
-      await loadButtons()
+      await refreshAfter('บันทึกแล้ว แต่โหลดข้อมูลใหม่ไม่สำเร็จ')
       return true
     } catch (error) {
       s.saveError = saveMessage(error)
@@ -428,8 +457,7 @@ export function useRecordForm() {
       const body: Record<string, unknown> = { ids: [s.id], ...(button.action ? { action: button.action } : { method: button.method }) }
       const answer = await api.call<{ result?: unknown }>(s.model, 'button', body)
       toast.add({ title: `ทำรายการ «${button.label}» สำเร็จ`, color: 'success', icon: 'i-lucide-check' })
-      await readRecord()
-      await loadButtons()
+      await refreshAfter(`ทำรายการ «${button.label}» สำเร็จ แต่โหลดข้อมูลใหม่ไม่สำเร็จ`)
       return { ok: true, result: answer.result }
     } catch (error) {
       const message = describeError(error).message
@@ -454,7 +482,7 @@ export function useRecordForm() {
 
   return Object.assign(s, {
     isNew, buttons, readonlyField, requiredField, invisibleField, labelOfField, nameOf, setLabel, load, startEdit, cancelEdit, save, remove,
-    setValue, dirty, press, confirmFor, addRow, removeRow, addChip, removeChip, loadButtons,
+    setValue, dirty, reloadNow, hasRecord, press, confirmFor, addRow, removeRow, addChip, removeChip, loadButtons,
   })
 }
 
