@@ -7,7 +7,7 @@ import {
 } from '@nexa/shared';
 import { z } from 'zod';
 import { EngineService } from './engine.service';
-import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioExpressions, studioField, studioModel } from './studio-ops';
+import { assertStudioTarget, createStudioField, createStudioModel, modelName, setStudioRecName, studioExpressions, studioField, studioModel, studioRecName } from './studio-ops';
 import { CallerParam, type Caller } from './request-env';
 import { authMe, uiButtons, uiButtonsRequest } from './ui-buttons';
 import { AuthService, type AuthenticatedToken } from './auth.service';
@@ -233,8 +233,8 @@ export class EngineController {
   @Get('studio/models')
   async studioModels(@CallerParam() c: Caller) {
     const { handle } = await this.studio(c);
-    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, fields, onchange, constraints }) => ({
-      name, description, onchange, constraints, fields: Object.entries(fields).map(([field, def]) => ({
+    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, fields, onchange, constraints }) => ({
+      name, description, recName, onchange, constraints, fields: Object.entries(fields).map(([field, def]) => ({
         name: field, type: def.type, string: def.string ?? field, comodel: def.comodel,
         required: !!def.required, translate: def.translate, digits: def.digits, copy: def.copy, aggregator: def.aggregator, currencyField: def.currencyField,
         computeExpr: def.computeExpr, defaultExpr: def.defaultExpr, store: def.store, depends: def.depends,
@@ -242,6 +242,15 @@ export class EngineController {
         checkCompany: def.checkCompany, writeGroups: def.writeGroups, ratchet: def.ratchet,
       })),
     })) };
+  }
+
+  /** Choose the field that names the records of a Studio model (display name, name_search); `field: null` restores the default. */
+  @Post('studio/rec-name')
+  @HttpCode(200)
+  async setStudioRecName(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = studioRecName.parse(body);
+    const { handle } = await this.studio(c);
+    return setStudioRecName(handle, req);
   }
 
   @Post('studio/field')

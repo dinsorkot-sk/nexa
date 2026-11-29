@@ -13,6 +13,7 @@ import { assertAdminRemains, beginAdminStateChange } from '../security/last-admi
 import { extractDependencies, type ExprValue } from '../expr/index.js';
 import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
+import { recNameField } from './rec-name.js';
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
 const MAX_ONCHANGE_ROUNDS = 10;
@@ -81,7 +82,7 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('read');
     compileDomain(this.env.registry, this.meta, domain, [], 't', undefined, this.env.context.lang);
     if (typeof name !== 'string') throw new ValidationError('Name search expects text');
-    const recName = this.meta.def.recName ?? (this.meta.fields.has('name') ? 'name' : 'id');
+    const recName = recNameField(this.meta) ?? 'id';
     const hidden = await hiddenFields(this.env, this.model);
     if (hidden.has(recName) && name) return [];
     if (recName === 'id' && name && (!/^[1-9][0-9]*$/.test(name) || Number(name) > 2_147_483_647)) return [];
@@ -313,7 +314,7 @@ export class RecordsetImpl implements Recordset {
       out.forEach((r) => (r[f.name] = values.get(r.id as number) ?? (f.type === 'one2many' || f.type === 'many2many' ? [] : null)));
     }
     if (requestedDisplayName) {
-      const displayField = this.meta.def.recName ?? (this.meta.fields.has('name') ? 'name' : null);
+      const displayField = recNameField(this.meta);
       if (displayField) {
         const labels = await this.read([displayField]);
         labels.forEach((row, index) => { out[index].display_name = row[displayField] ?? String(row.id); });

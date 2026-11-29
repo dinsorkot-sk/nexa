@@ -314,18 +314,18 @@ export function thPackViewsSuite(pgUrl?: string): void {
       expect((await press('x_sale_order', order, 'th_acc.order_confirm', 'alice')).status).toBe(200);
     });
 
-    it('looks values up by name per role: customers by name_search, ledger accounts and teams by search_read on x_name (name_search cannot)', async () => {
+    it('looks values up by name per role: name_search finds customers, ledger accounts and teams where the role may read them', async () => {
       // res.partner has a `name` field, so name_search works for sales and accountants
       for (const who of [...SALES_ROLES, ...ACCOUNTING_ROLES]) {
         const found = (await ok('POST', 'model/res.partner/name_search', { name: 'Buyer', limit: 5 }, who)).records as Json[] | undefined;
         const rows = found ?? ((await ok('POST', 'model/res.partner/name_search', { name: 'Buyer', limit: 5 }, who)).result as Json[]);
         expect(rows.map((r) => r.display_name), who).toContain('Buyer Co.');
       }
-      // Studio models only have x_ fields: the engine's name_search falls back to the id and finds nothing by name (even for accounting) ...
+      // Studio and pack models name their records by x_name (the pack sets recName, and x_name is the engine default): accounting finds 'Rev'
       const byName = (await call('POST', 'model/x_ledger_account/name_search', { name: 'Rev', limit: 5 }, 'acct'));
       expect(byName.status, JSON.stringify(byName.body)).toBe(200);
-      expect((byName.body.records ?? byName.body.result) as Json[]).toEqual([]);
-      // ... so a picker asks search_read for the name field (the account is theirs to read, the same call is refused for sales)
+      expect(((byName.body.records ?? byName.body.result) as Json[]).map((r) => r.display_name)).toEqual(['Revenue from sales and services']);
+      // search_read on the name field gives the same account (it is theirs to read, the same calls are refused for sales)
       const accounts = (await ok('POST', 'model/x_ledger_account/search_read', { domain: [['x_name', 'ilike', 'Rev']], fields: ['id', 'x_name'], limit: 5 }, 'acct')).records as Json[];
       expect(accounts.map((a) => a.x_name)).toEqual(['Revenue from sales and services']);
       for (const who of SALES_ROLES) {
@@ -335,6 +335,39 @@ export function thPackViewsSuite(pgUrl?: string): void {
       // sales teams: sales may read their names
       const teams = (await ok('POST', 'model/x_sales_team/search_read', { domain: [['x_name', 'ilike', 'Tea']], fields: ['id', 'x_name'] }, 'alice')).records as Json[];
       expect(teams.map((t) => t.x_name)).toEqual(['Team']);
+      const teamByName = (await call('POST', 'model/x_sales_team/name_search', { name: 'Tea', limit: 5 }, 'alice'));
+      expect(teamByName.status, JSON.stringify(teamByName.body)).toBe(200);
+      expect(((teamByName.body.records ?? teamByName.body.result) as Json[]).map((t) => t.display_name)).toEqual(['Team']);
+      // the many2one label of a read is the name too, not the id
+      const [team] = (await ok('POST', 'model/x_sales_team/read', { ids: [teams[0]!.id], fields: ['display_name'] }, 'alice')).records as Json[];
+      expect(team!.display_name).toBe('Team');
+    });
+
+    it('sets recName on the pack models that carry x_name, once, and applying again changes nothing', async () => {
+      const listed = (await ok('GET', 'studio/models', undefined, 'admin')).models as { name: string; recName?: string }[];
+      const named = listed.filter((m) => m.recName === 'x_name').map((m) => m.name).sort();
+      expect(named).toEqual(['x_invoice', 'x_invoice_item', 'x_ledger_account', 'x_ledger_move', 'x_sale_order_line', 'x_sales_team']);
+      const again = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+    });
+
+    it('lets an administrator choose the record name of a Studio model through the API, and refuses a bad one', async () => {
+      expect((await call('POST', 'studio/model', { name: 'x_rn_demo', description: 'Record name demo' }, 'admin')).status).toBe(200);
+      for (const f of ['x_title', 'x_qty']) {
+        const r = await call('POST', 'studio/field', { model: 'x_rn_demo', name: f, type: f === 'x_qty' ? 'integer' : 'char' }, 'admin');
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+      expect((await call('POST', 'studio/rec-name', { model: 'x_rn_demo', field: 'x_title' }, 'admin')).status).toBe(200);
+      const listed = (await ok('GET', 'studio/models', undefined, 'admin')).models as { name: string; recName?: string }[];
+      expect(listed.find((m) => m.name === 'x_rn_demo')!.recName).toBe('x_title');
+      // a field that is missing, not text, not x_-prefixed, a module model, and a non-administrator are all refused
+      for (const field of ['x_missing', 'x_qty']) {
+        expect((await call('POST', 'studio/rec-name', { model: 'x_rn_demo', field }, 'admin')).status, field).toBe(422);
+      }
+      expect((await call('POST', 'studio/rec-name', { model: 'x_rn_demo', field: 'name' }, 'admin')).status).toBeGreaterThanOrEqual(400);
+      expect((await call('POST', 'studio/rec-name', { model: 'res.partner', field: 'x_title' }, 'admin')).status).toBeGreaterThanOrEqual(400);
+      expect((await call('POST', 'studio/rec-name', { model: 'x_rn_demo', field: 'x_title' }, 'alice')).status).toBe(403);
+      expect((await call('POST', 'studio/rec-name', { model: 'x_rn_demo', field: null }, 'admin')).status).toBe(200);
     });
   });
 }

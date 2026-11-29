@@ -3,6 +3,7 @@ import {
   type Context, type Domain, type Env, type FieldDef, type ResolvedModel, type SqlDriver, type X2ManyCommand,
 } from '../contracts/index.js';
 import type { EnvImpl } from '../orm/env.js';
+import { recNameField } from '../orm/rec-name.js';
 import { hiddenFields } from '../security/access.js';
 import { positiveInt, requireModel, tenantDriver } from './common.js';
 
@@ -657,7 +658,7 @@ export class DataImportService {
   /** Exact (then case-insensitive) match on the comodel's record name, through the caller's rights. */
   private async byName(env: Env, comodel: string, name: string): Promise<number> {
     const meta = modelMeta(env, comodel);
-    const recName = meta.def.recName ?? (meta.fields.has('name') ? 'name' : null);
+    const recName = recNameField(meta);
     if (!recName) throw new ValidationError(`'${comodel}' records cannot be matched by name; use an id column`);
     if ((await hiddenFields(impl(env), comodel)).has(recName)) throw new AccessError(`Field '${comodel}.${recName}' is restricted`);
     const rs = env.model(comodel);
