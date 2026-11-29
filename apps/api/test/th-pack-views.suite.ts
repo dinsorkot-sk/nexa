@@ -233,5 +233,25 @@ export function thPackViewsSuite(pgUrl?: string): void {
       const account = ((await ok('POST', 'model/x_sale_order_line/read', { ids: [line.id], fields: ['x_account_id'] }, 'acct')).records as Json[])[0]!.x_account_id;
       expect(Array.isArray(account) ? account[0] : (account as { id?: number })?.id ?? account).toBe(ids.revenue);
     });
+
+    it('opens the reconciliation page through its action and lists the draft cancellation notes for the manager', async () => {
+      // the page is chosen by the action context, over the reconcilable ledger lines (accounting only)
+      const action = await ok('GET', 'ui/action/pack_th_accounting.action_reconcile', undefined, 'acct');
+      expect(action).toMatchObject({ model: 'x_ledger_line', viewTypes: ['list'], context: { nx_page: 'reconcile' }, domain: [['x_reconcilable', '=', true]] });
+      const lines = (await ok('POST', 'model/x_ledger_line/search_read', { domain: action.domain, fields: ['id', 'x_residual'] }, 'acct')).records as Json[];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const who of SALES_ROLES) {
+        expect((await call('GET', 'ui/action/pack_th_accounting.action_reconcile', undefined, who)).status, who).toBe(403);
+      }
+      // the cancellation helper: only the accounting manager's menu, and its domain finds exactly the draft cancellation notes
+      const cancelAction = await ok('GET', 'ui/action/pack_th_accounting.action_cancel_drafts', undefined, 'accmgr');
+      expect(cancelAction).toMatchObject({ model: 'x_invoice', context: { nx_flows: ['cancel_invoice'] }, domain: [['x_is_cancel', '=', true], ['x_state', '=', 'draft']] });
+      const before = ((await ok('POST', 'model/x_invoice/search_read', { domain: cancelAction.domain, fields: ['id'] }, 'accmgr')).records as Json[]).length;
+      expect(before).toBe(0);
+      expect((await press('x_invoice', ids.invoice!, 'th_acc.invoice_cancel', 'accmgr')).status).toBe(200);
+      const drafts = (await ok('POST', 'model/x_invoice/search_read', { domain: cancelAction.domain, fields: ['id', 'x_origin_id', 'x_reason'] }, 'accmgr')).records as Json[];
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatchObject({ x_reason: 'ยกเลิกใบกำกับภาษี' });
+    });
   });
 }
