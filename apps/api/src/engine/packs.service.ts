@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ConfigParameterService, ExternalIdService, ModuleService, ValidationError, type Env, type EnvImpl, type TenantHandle } from '@nexa/engine';
+import { applyPatches, ConfigParameterService, ExternalIdService, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
 import { createStudioField, createStudioModel, modelName, studioField, studioModel } from './studio-ops';
 
@@ -10,6 +10,11 @@ const PACK_DIR = join(__dirname, '..', '..', 'packs');
 const PACK_NAME = /^[a-z][a-z0-9_]{0,40}$/;
 const RECORD_ID = /^[a-z0-9][a-z0-9_]{0,150}$/;
 const MAX_STEPS = 2000;
+const VIEW_TYPES = ['list', 'form', 'search', 'kanban', 'calendar', 'pivot', 'graph'] as const;
+/** largest JSON (characters) of one stored domain, context or view arch */
+const MAX_UI_JSON = 60_000;
+const MAX_ARCH_NODES = 600;
+const MAX_ARCH_DEPTH = 16;
 
 const recordStep = z.strictObject({
   id: z.string().regex(RECORD_ID),
@@ -33,12 +38,59 @@ const menuStep = z.strictObject({
   model: modelName.optional(),
   sequence: z.number().int().min(0).max(10_000).optional(),
   groups: z.array(z.string().regex(/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/)).max(20).optional(),
+  /** view types the action offers (default: list and form) */
+  viewTypes: z.array(z.enum(VIEW_TYPES)).min(1).max(VIEW_TYPES.length).optional(),
+  /** a domain (JSON terms) applied by the action; only with `model` */
+  domain: z.array(z.unknown()).max(50).optional(),
+  /** `defaults` (field values for new records), `lang`, or `nx_*` keys the screen reads (for example `nx_page`) */
+  context: z.record(z.string(), z.unknown()).optional(),
+}).superRefine((m, ctx) => {
+  if ((m.domain || m.context || m.viewTypes) && !m.model) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain, context and viewTypes need a model` });
+  if (m.domain && JSON.stringify(m.domain).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': domain is too large` });
+  if (m.context) {
+    for (const key of Object.keys(m.context)) {
+      if (key !== 'defaults' && key !== 'lang' && !/^nx_[a-z0-9_]{1,40}$/.test(key)) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context key '${key}' is not allowed (defaults, lang or nx_*)` });
+    }
+    if (m.context.defaults !== undefined && (typeof m.context.defaults !== 'object' || m.context.defaults === null || Array.isArray(m.context.defaults))) {
+      ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context.defaults must be an object` });
+    }
+    if (JSON.stringify(m.context).length > MAX_UI_JSON) ctx.addIssue({ code: 'custom', message: `menu '${m.id}': context is too large` });
+  }
+});
+const viewNode: z.ZodType<ViewNode> = z.lazy(() => z.strictObject({
+  tag: z.string().regex(/^[a-z][a-z0-9_]{0,30}$/),
+  attrs: z.record(z.string(), z.unknown()).optional(),
+  children: z.array(viewNode).max(200).optional(),
+}));
+/**
+ * A view of a model (`nx_view` row `pack_<name>.view_<id>`): a primary `arch` tree, or an `inherit` of another view with
+ * patches. `groups` limits it to those groups (empty: everybody); the lowest `priority` the user qualifies for wins.
+ */
+const viewStep = z.strictObject({
+  id: z.string().regex(RECORD_ID),
+  model: modelName,
+  type: z.enum(VIEW_TYPES),
+  priority: z.number().int().min(0).max(1000).optional(),
+  groups: z.array(z.string().regex(/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/)).max(20).optional(),
+  arch: viewNode.optional(),
+  inherit: z.strictObject({
+    from: z.string().regex(/^[a-z0-9_.]{1,150}$/),
+    patches: z.array(z.strictObject({
+      target: z.string().min(1).max(200),
+      position: z.enum(['before', 'after', 'inside', 'replace', 'attributes']),
+      node: viewNode.optional(),
+      attrs: z.record(z.string(), z.unknown()).optional(),
+    })).min(1).max(100),
+  }).optional(),
+}).superRefine((v, ctx) => {
+  if (!!v.arch === !!v.inherit) ctx.addIssue({ code: 'custom', message: `view '${v.id}': needs exactly one of arch or inherit` });
 });
 const step = z.union([
   z.strictObject({ model: studioModel }),
   z.strictObject({ field: studioField }),
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
+  z.strictObject({ view: viewStep }),
   z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
 const packSchema = z.strictObject({
@@ -62,7 +114,7 @@ export const applyPackRequest = z.strictObject({
 export interface PackSummary { name: string; version: string; title: string; description: string; modules: string[]; params: StarterPack['params'] }
 export interface PackResult {
   pack: string; version: string;
-  created: { models: number; fields: number; records: number; menus: number };
+  created: { models: number; fields: number; records: number; menus: number; views: number };
   updated: number; unchanged: number;
 }
 
@@ -139,7 +191,7 @@ export class PacksService {
     }
     const module = `pack_${pack.name}`;
     const companyModule = params.company !== undefined ? `pack_${pack.name}_c${params.company}` : undefined;
-    const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0, menus: 0 }, updated: 0, unchanged: 0 };
+    const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0, menus: 0, views: 0 }, updated: 0, unchanged: 0 };
     await this.checkVersion(env, pack);
     let stale = false;
     const current = async () => { if (stale) { env = await freshEnv(); stale = false; } return env; };
@@ -214,7 +266,11 @@ export class PacksService {
           result.created.records++;
         });
       } else if ('menu' in s) {
-        await this.applyMenu(await current(), handle, s.menu, module, result, where);
+        const outcome = await upsertMenuEntry(await current(), handle, s.menu, module, where);
+        if (outcome === 'created') result.created.menus++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
+      } else if ('view' in s) {
+        const outcome = await upsertView(await current(), handle, s.view, module, where);
+        if (outcome === 'created') result.created.views++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
       } else {
         const e = await current();
         await e.transaction(async () => {
@@ -262,57 +318,8 @@ export class PacksService {
     }
   }
 
-  private async applyMenu(env: Env, handle: TenantHandle, m: z.infer<typeof menuStep>, module: string, result: PackResult, where: string): Promise<void> {
-    if (m.model) {
-      const target = handle.registry.models.get(m.model);
-      if (!target || target.def.abstract || !target.table) throw new ValidationError(`${where}: menu '${m.id}' opens unknown model '${m.model}'`);
-    }
-    const db = (env as EnvImpl).db;
-    for (const code of m.groups ?? []) {
-      if ((await env.sudo().model('res.groups').search([['code', '=', code]])).ids.length !== 1) throw new ValidationError(`${where}: menu '${m.id}' names unknown group '${code}'`);
-    }
-    const menuId = `${module}.menu_${m.id}`;
-    const actionId = m.model ? `${module}.action_${m.id}` : null;
-    let parent: string | null = null;
-    if (m.parent) {
-      parent = m.parent.includes('.') ? m.parent : `${module}.menu_${m.parent}`;
-      if (!(await db.query({ text: 'SELECT 1 FROM nx_menu WHERE xml_id = $1', params: [parent] })).length) throw new ValidationError(`${where}: menu '${m.id}' has unknown parent '${m.parent}'`);
-    }
-    const groups = m.groups ?? [];
-    const sequence = m.sequence ?? 10;
-    const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[] }>({
-      text: 'SELECT name, parent, action, sequence, groups FROM nx_menu WHERE xml_id = $1', params: [menuId],
-    });
-    let actionChanged = false;
-    if (actionId) {
-      const [a] = await db.query<{ name: string; model: string | null }>({ text: 'SELECT name, model FROM nx_action WHERE xml_id = $1', params: [actionId] });
-      actionChanged = !a || a.name !== m.name || a.model !== m.model;
-      if (actionChanged) {
-        await db.query({
-          text: `INSERT INTO nx_action (module, xml_id, type, name, model, view_types) VALUES ($1, $2, 'window', $3, $4, ARRAY['list','form'])
-                 ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, model = EXCLUDED.model`,
-          params: [module, actionId, m.name, m.model],
-        });
-      }
-    }
-    const same = before && before.name === m.name && before.parent === parent && before.action === actionId && Number(before.sequence) === sequence
-      && JSON.stringify(before.groups) === JSON.stringify(groups);
-    if (same) { if (actionChanged) result.updated++; else result.unchanged++; return; }
-    await db.query({
-      text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups) VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, action = EXCLUDED.action,
-             sequence = EXCLUDED.sequence, groups = EXCLUDED.groups`,
-      params: [module, menuId, m.name, parent, actionId, sequence, groups],
-    });
-    if (before) result.updated++; else result.created.menus++;
-  }
-
   private parse(text: string, file: string): StarterPack {
-    let raw: unknown;
-    try { raw = JSON.parse(text); } catch { throw new ValidationError(`Starter pack '${file}' is not valid JSON`); }
-    const parsed = packSchema.safeParse(raw);
-    if (!parsed.success) throw new ValidationError(`Starter pack '${file}' is invalid: ${parsed.error.issues[0]?.message ?? 'schema'}`);
-    return parsed.data;
+    return parseStarterPack(text, file);
   }
 
   private async checkModules(handle: TenantHandle, pack: StarterPack): Promise<void> {
@@ -357,4 +364,150 @@ function compareVersions(a: string, b: string): number {
     if (d !== 0) return d < 0 ? -1 : 1;
   }
   return 0;
+}
+
+type UiOutcome = 'created' | 'updated' | 'unchanged';
+type MenuSpec = z.infer<typeof menuStep>;
+type ViewSpec = z.infer<typeof viewStep>;
+/** JSON with object keys sorted: the database (jsonb) does not keep the key order we wrote. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v));
+}
+const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+async function assertGroupsExist(env: Env, codes: readonly string[], where: string): Promise<void> {
+  for (const code of new Set(codes)) {
+    if ((await env.sudo().model('res.groups').search([['code', '=', code]])).ids.length !== 1) throw new ValidationError(`${where}: ไม่พบกลุ่ม '${code}' / unknown group '${code}'`);
+  }
+}
+
+/**
+ * Creates or updates a menu entry (and the window action it opens when `model` is given) as `<module>.menu_<id>` /
+ * `<module>.action_<id>`. Used by the pack `menu` step and by `POST studio/menu`. Idempotent: an identical entry is left alone.
+ */
+export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpec, module: string, where: string): Promise<UiOutcome> {
+  if (m.model) {
+    const target = handle.registry.models.get(m.model);
+    if (!target || target.def.abstract || !target.table) throw new ValidationError(`${where}: เมนู '${m.id}' เปิดโมเดลที่ไม่รู้จัก '${m.model}' / menu '${m.id}' opens unknown model '${m.model}'`);
+  }
+  const db = (env as EnvImpl).db;
+  await assertGroupsExist(env, m.groups ?? [], `${where}: menu '${m.id}'`);
+  const menuId = `${module}.menu_${m.id}`;
+  const actionId = m.model ? `${module}.action_${m.id}` : null;
+  let parent: string | null = null;
+  if (m.parent) {
+    parent = m.parent.includes('.') ? m.parent : `${module}.menu_${m.parent}`;
+    if (!(await db.query({ text: 'SELECT 1 FROM nx_menu WHERE xml_id = $1', params: [parent] })).length) throw new ValidationError(`${where}: เมนู '${m.id}' ไม่พบเมนูแม่ '${m.parent}' / menu '${m.id}' has unknown parent '${m.parent}'`);
+  }
+  const groups = m.groups ?? [];
+  const sequence = m.sequence ?? 10;
+  const viewTypes = m.viewTypes ?? ['list', 'form'];
+  const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[] }>({
+    text: 'SELECT name, parent, action, sequence, groups FROM nx_menu WHERE xml_id = $1', params: [menuId],
+  });
+  let actionChanged = false;
+  if (actionId) {
+    const [a] = await db.query<{ name: string; model: string | null; view_types: string[] | null; domain: unknown; context: unknown }>({
+      text: 'SELECT name, model, view_types, domain, context FROM nx_action WHERE xml_id = $1', params: [actionId],
+    });
+    actionChanged = !a || a.name !== m.name || a.model !== m.model || !sameJson(a.view_types, viewTypes) || !sameJson(a.domain, m.domain) || !sameJson(a.context, m.context);
+    if (actionChanged) {
+      await db.query({
+        text: `INSERT INTO nx_action (module, xml_id, type, name, model, view_types, domain, context) VALUES ($1, $2, 'window', $3, $4, $5, $6::jsonb, $7::jsonb)
+               ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, model = EXCLUDED.model, view_types = EXCLUDED.view_types,
+               domain = EXCLUDED.domain, context = EXCLUDED.context`,
+        params: [module, actionId, m.name, m.model, viewTypes, m.domain ? JSON.stringify(m.domain) : null, m.context ? JSON.stringify(m.context) : null],
+      });
+    }
+  }
+  const same = before && before.name === m.name && before.parent === parent && before.action === actionId && Number(before.sequence) === sequence
+    && JSON.stringify(before.groups) === JSON.stringify(groups);
+  if (same) return actionChanged ? 'updated' : 'unchanged';
+  await db.query({
+    text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups) VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, action = EXCLUDED.action,
+           sequence = EXCLUDED.sequence, groups = EXCLUDED.groups`,
+    params: [module, menuId, m.name, parent, actionId, sequence, groups],
+  });
+  return before ? 'updated' : 'created';
+}
+
+/** Walks an arch: size and depth limits, every `field` node names a field of the model, `attrs.groups` are existing group codes. */
+async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<string>, model: string, where: string, budget: { nodes: number }, depth = 1): Promise<void> {
+  if (++budget.nodes > MAX_ARCH_NODES) throw new ValidationError(`${where}: view ใหญ่เกิน ${MAX_ARCH_NODES} node / view has more than ${MAX_ARCH_NODES} nodes`);
+  if (depth > MAX_ARCH_DEPTH) throw new ValidationError(`${where}: view ซ้อนลึกเกิน ${MAX_ARCH_DEPTH} ชั้น / view is nested deeper than ${MAX_ARCH_DEPTH}`);
+  if (node.tag === 'field') {
+    const name = node.attrs?.name;
+    if (typeof name !== 'string' || !fields.has(name)) throw new ValidationError(`${where}: ไม่พบฟิลด์ '${String(name)}' ในโมเดล '${model}' / unknown field '${String(name)}' on '${model}'`);
+  }
+  const groups = node.attrs?.groups;
+  if (groups !== undefined) {
+    if (!Array.isArray(groups) || !groups.every((g) => typeof g === 'string' && /^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/.test(g))) {
+      throw new ValidationError(`${where}: attrs.groups ต้องเป็นรายการรหัสกลุ่ม เช่น ['th_acc.accountant'] / attrs.groups must be a list of group codes`);
+    }
+    await assertGroupsExist(env, groups as string[], where);
+  }
+  for (const child of node.children ?? []) await checkViewTree(env, child, fields, model, where, budget, depth + 1);
+}
+
+/**
+ * Creates or updates a view as `<module>.view_<id>`. An arch is checked against the model (unknown fields, bad group codes) and
+ * an inheriting view against its parent (the patch targets must exist), with Thai and English messages. Idempotent.
+ */
+async function upsertView(env: Env, handle: TenantHandle, v: ViewSpec, module: string, where: string): Promise<UiOutcome> {
+  const here = `${where}: view '${v.id}'`;
+  const meta = handle.registry.models.get(v.model);
+  if (!meta || meta.def.abstract || !meta.table) throw new ValidationError(`${here} ใช้โมเดลที่ไม่รู้จัก '${v.model}' / unknown model '${v.model}'`);
+  const fieldNames = new Set(meta.fields.keys());
+  await assertGroupsExist(env, v.groups ?? [], here);
+  const db = (env as EnvImpl).db;
+  const budget = { nodes: 0 };
+  let inheritFrom: string | null = null;
+  if (v.arch) {
+    if (JSON.stringify(v.arch).length > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
+    await checkViewTree(env, v.arch, fieldNames, v.model, here, budget);
+  } else if (v.inherit) {
+    if (JSON.stringify(v.inherit).length > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
+    inheritFrom = v.inherit.from.includes('.') ? v.inherit.from : `${module}.view_${v.inherit.from}`;
+    const [parent] = await db.query<{ model: string; arch: ViewNode | null }>({ text: 'SELECT model, arch FROM nx_view WHERE xml_id = $1', params: [inheritFrom] });
+    if (!parent) throw new ValidationError(`${here}: ไม่พบ view แม่ '${v.inherit.from}' / unknown parent view '${v.inherit.from}'`);
+    if (parent.model !== v.model) throw new ValidationError(`${here}: view แม่เป็นของโมเดล '${parent.model}' / the parent view belongs to '${parent.model}'`);
+    for (const p of v.inherit.patches) {
+      parseSelector(p.target);
+      if (p.node) await checkViewTree(env, p.node, fieldNames, v.model, here, budget);
+      if (p.attrs?.groups !== undefined) await checkViewTree(env, { tag: 'x', attrs: { groups: p.attrs.groups } }, fieldNames, v.model, here, budget);
+    }
+    if (parent.arch) {
+      try { applyPatches(parent.arch, v.inherit.patches as ViewPatch[], here); } catch (err) {
+        throw new ValidationError(`${here}: ใช้ patch กับ view แม่ไม่ได้ / the patches do not apply: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+  const xmlId = `${module}.view_${v.id}`;
+  const row = {
+    model: v.model, type: v.type, priority: v.priority ?? 16, groups: v.groups ?? [],
+    arch: v.arch ?? null, inherit_from: inheritFrom, patches: v.inherit?.patches ?? null,
+  };
+  const [before] = await db.query<{ model: string; type: string; priority: number; groups: string[]; arch: unknown; inherit_from: string | null; patches: unknown }>({
+    text: 'SELECT model, type, priority, groups, arch, inherit_from, patches FROM nx_view WHERE xml_id = $1', params: [xmlId],
+  });
+  if (before && before.model === row.model && before.type === row.type && Number(before.priority) === row.priority && sameJson(before.groups, row.groups)
+    && sameJson(before.arch, row.arch) && before.inherit_from === row.inherit_from && sameJson(before.patches, row.patches)) return 'unchanged';
+  await db.query({
+    text: `INSERT INTO nx_view (module, xml_id, model, type, priority, arch, inherit_from, patches, groups) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9)
+           ON CONFLICT (xml_id) DO UPDATE SET model = EXCLUDED.model, type = EXCLUDED.type, priority = EXCLUDED.priority, arch = EXCLUDED.arch,
+           inherit_from = EXCLUDED.inherit_from, patches = EXCLUDED.patches, groups = EXCLUDED.groups`,
+    params: [module, xmlId, row.model, row.type, row.priority, row.arch ? JSON.stringify(row.arch) : null, row.inherit_from, row.patches ? JSON.stringify(row.patches) : null, row.groups],
+  });
+  return before ? 'updated' : 'created';
+}
+
+/** Parses and validates the text of a starter pack (the same checks as loading one from the packs folder). */
+export function parseStarterPack(text: string, file: string): StarterPack {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new ValidationError(`Starter pack '${file}' is not valid JSON`); }
+  const parsed = packSchema.safeParse(raw);
+  if (!parsed.success) throw new ValidationError(`Starter pack '${file}' is invalid: ${parsed.error.issues[0]?.message ?? 'schema'}`);
+  return parsed.data;
 }

@@ -73,6 +73,12 @@ Things to know:
 - Sales roles read `x_sales_team` (the names of all teams of the company). Only Settings administrators edit teams.
 - The sales manager cannot invoice an order: `th_acc.order_invoice` creates the invoice with the caller's rights, so it is refused (403) for every role without access to invoices. Buttons carry no groups, so the screen must hide it for sales roles.
 
+## Menus, actions and views (steps `menu` and `view`)
+
+`menu` makes an entry of the tenant's menu and, with `model`, the window action it opens (`pack_<name>.action_<id>`): `name`, `parent` (a menu id of this pack or an external id), `sequence`, `groups` (empty: everybody) and, new, `viewTypes` (default list and form), `domain` (JSON terms the action applies) and `context`. The context accepts only `defaults` (an object of field values for new records), `lang` and `nx_*` keys that a screen reads (for example `nx_page` to pick a special page); anything else is refused. `domain`, `context` and `viewTypes` need a `model`, and each is limited in size. `GET ui/action/<id>` returns them.
+
+`view` writes a view of a model (`pack_<name>.view_<id>`): `model`, `type` (list, form, search, kanban, calendar, pivot, graph), `priority` (lower wins, default 16), `groups` (empty: everybody) and either an `arch` tree `{tag, attrs, children}` or `inherit: {from, patches}` (patches as the engine understands them: `target` selector, `position`, `node` or `attrs`). The user gets the view with the lowest priority among those of the groups they belong to, so a view for a role has a lower priority than the view for everybody. At apply time the arch is checked against the model: an unknown `field` name, a bad `attrs.groups`, an unknown model or group, a missing or foreign parent view, patches that do not fit the parent, and size (600 nodes, 16 levels) are refused with a Thai and English message. The engine itself drops from a served view the fields a user may not see (`groups` on a field) and the nodes whose `attrs.groups` the user lacks, but it does not drop a many2one or one2many whose target model the user may not read, so a view for sales must not list such a field. Both steps are idempotent (an identical entry is left alone; objects are compared regardless of key order).
+
 ## Format
 
 ```jsonc
