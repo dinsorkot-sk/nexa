@@ -41,3 +41,19 @@ export function formatThaiDate(value: unknown): string {
   const [y, m, d] = day.split('-').map(Number) as [number, number, number]
   return new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)))
 }
+
+/**
+ * A moment (datetime) as 'YYYY-MM-DD HH:mm' in Bangkok time, or '' when it is not a moment.
+ *
+ *   formatDateTime('2026-03-10T05:30:00.000Z') -> '2026-03-10 12:30'
+ *   formatDateTime('nope')                      -> ''
+ */
+export function formatDateTime(value: unknown): string {
+  const time = typeof value === 'string' || value instanceof Date ? new Date(value) : null
+  if (!time || !Number.isFinite(time.getTime())) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(time)
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
+}

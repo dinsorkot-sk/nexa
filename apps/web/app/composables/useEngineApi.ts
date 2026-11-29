@@ -35,6 +35,9 @@ export interface FieldInfo {
   selection?: [string, string][]
   comodel?: string
   relatedOrComputed?: boolean
+  /** `fields_get` calls the target model `relation` and adds `digits` ([precision, scale]) */
+  relation?: string
+  digits?: unknown
 }
 
 /** `GET ui/view/:model/:type`: the arch has the fields the user may not see already removed. */
