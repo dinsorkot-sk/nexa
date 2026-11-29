@@ -132,5 +132,31 @@ export function studioMenuSuite(pgUrl?: string): void {
       client(await call('POST', 'studio/menu', { model: 'x_book', viewTypes: ['sheet'] }, admin));
       client(await call('POST', 'studio/menu', { model: 'x_book', extra: true }, admin));
     });
+
+    it('checks the domain of a menu against the model and refuses deeply nested context or domain without a server error', async () => {
+      // a domain that names a field the model does not have, or an operator that does not exist, is refused when the menu is made
+      const unknownField = await call('POST', 'studio/menu', { model: 'x_book', domain: [['x_nope', '=', 1]] }, admin);
+      client(unknownField);
+      expect(unknownField.status).toBe(422);
+      expect(JSON.stringify(unknownField.body)).toMatch(/domain ไม่ถูกต้อง/);
+      const badOperator = await call('POST', 'studio/menu', { model: 'x_book', domain: [['x_title', '~~', 'a']] }, admin);
+      client(badOperator);
+      expect(JSON.stringify(badOperator.body)).toMatch(/domain ไม่ถูกต้อง/);
+      // a good one still goes through
+      expect((await call('POST', 'studio/menu', { model: 'x_book', name: 'คลังหนังสือ', groups: ['base.group_user'], sequence: 7, domain: [['x_title', 'ilike', 'a']] }, admin)).status).toBe(200);
+      // nesting: a modest one is refused by the depth limit, a hostile one (thousands of levels) never becomes a 500
+      let modest: Record<string, unknown> = { leaf: 1 };
+      for (let i = 0; i < 30; i++) modest = { next: modest };
+      const deep = await call('POST', 'studio/menu', { model: 'x_book', context: { nx_deep: modest } }, admin);
+      client(deep);
+      expect(JSON.stringify(deep.body)).toMatch(/nested too deeply/);
+      client(await call('POST', 'studio/menu', { model: 'x_book', domain: [[[[[[[[[['x_title', '=', 1]]]]]]]]]] }, admin));
+      const hostile = await fetch(new URL('/api/studio/menu', base), {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${admin}` },
+        body: `{"model":"x_book","context":{"nx_deep":${'{"a":'.repeat(3000)}1${'}'.repeat(3000)}}}`,
+      });
+      expect(hostile.status).toBeGreaterThanOrEqual(400);
+      expect(hostile.status).toBeLessThan(500);
+    });
   });
 }
