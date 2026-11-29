@@ -3194,6 +3194,18 @@
        "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
       },
       {
+       "expr": "x_type != 'refund' || x_origin_id.x_state == 'posted'",
+       "message": "ใบกำกับภาษีเดิมต้องลงบัญชีแล้วจึงออกใบลดหนี้ได้"
+      },
+      {
+       "expr": "x_type != 'refund' || x_amount_untaxed < 0",
+       "message": "ใบลดหนี้ต้องมียอดก่อนภาษีติดลบ"
+      },
+      {
+       "expr": "x_type != 'refund' || (x_company_id == x_origin_id.x_company_id && x_partner_id == x_origin_id.x_partner_id && x_currency_id == x_origin_id.x_currency_id)",
+       "message": "ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินตรงกับใบกำกับภาษีเดิม"
+      },
+      {
        "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
        "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
       }

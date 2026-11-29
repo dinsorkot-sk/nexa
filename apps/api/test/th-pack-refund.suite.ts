@@ -23,6 +23,7 @@ export function thPackRefundSuite(pgUrl?: string): void {
   let su: SuEnv;
   let acct = '';
   let admin = '';
+  let alice = '';
   const ids: Record<string, number> = {};
   const CAP_MESSAGE = /ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม/;
 
@@ -59,10 +60,10 @@ export function thPackRefundSuite(pgUrl?: string): void {
     return id;
   }
   /** A draft credit (`refund`) or debit note of `amount` before tax against `origin`. */
-  async function note(origin: number | false, amount: number, type: 'refund' | 'debit' = 'refund'): Promise<number> {
-    const sign = type === 'refund' ? 1 : -1;
+  async function note(origin: number | false, amount: number, type: 'refund' | 'debit' = 'refund', opts: { sign?: number; user?: number; partner?: number; currency?: number } = {}): Promise<number> {
+    const sign = opts.sign ?? (type === 'refund' ? 1 : -1);
     return (await su.model('x_invoice').create({
-      ...header(), x_type: type, x_origin_id: origin, x_reason: 'Price correction',
+      ...header(), ...(opts.user ? { x_user_id: opts.user } : {}), ...(opts.partner ? { x_partner_id: opts.partner } : {}), ...(opts.currency ? { x_currency_id: opts.currency } : {}), x_type: type, x_origin_id: origin, x_reason: 'Price correction',
       x_item_ids: [{ op: 'create', values: { x_name: 'Correction', x_account_id: ids.revenue, x_amount: sign * amount, x_tax_id: ids.vat } }],
     })).ids[0]!;
   }
@@ -100,9 +101,17 @@ export function thPackRefundSuite(pgUrl?: string): void {
     })).ids[0]!;
     acct = await login('acct', 'acct-refund-password-unique');
     ids.receivable = await find('x_ledger_account', [['x_code', '=', '1100'], ['x_company_id', '=', ids.company]]);
+    ids.usd = await find('res.currency', [['name', '=', 'USD'], ['active', 'in', [true, false]]]);
+    await su.model('res.currency').browse([ids.usd]).write({ active: true });
+    ids.alice = (await su.model('res.users').create({
+      name: 'Sales', login: 'alice', company_id: ids.company, company_ids: [ids.company],
+      group_ids: [await find('res.groups', [['code', '=', 'th_acc.sales_user']])],
+    })).ids[0]!;
+    alice = await login('alice', 'alice-refund-password-unique');
     ids.revenue = await find('x_ledger_account', [['x_code', '=', '4000'], ['x_company_id', '=', ids.company]]);
     ids.vat = await find('account.tax', [['name', '=', 'VAT 7%']]);
     await su.model('res.company').browse([ids.company]).write({ x_vat: '0105500000002', x_branch: '00000' });
+    ids.buyer2 = (await su.model('res.partner').create({ name: 'Other Buyer Co.', x_vat: '0105500000003', x_branch: '00001', x_receivable_id: ids.receivable })).ids[0]!;
     ids.buyer = (await su.model('res.partner').create({ name: 'Buyer Co.', x_vat: '0105500000001', x_branch: '00001', x_receivable_id: ids.receivable })).ids[0]!;
   }, 240_000);
 
@@ -202,6 +211,95 @@ export function thPackRefundSuite(pgUrl?: string): void {
       const second = ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original]], fields: ['id'], order: 'id' })).records as Json[])[1]!.id as number;
       await ok('model/x_invoice/write', { ids: [second], values: { x_reason: 'Again' } });
       rejectedCap(await postInvoice(second));
+    });
+
+    it('refuses a credit note against an original that is not posted yet', async () => {
+      const draftOriginal = (await su.model('x_invoice').create({
+        ...header(), x_item_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_amount: -1000, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      const res = await postInvoice(await note(draftOriginal, 100));
+      expect(res.status, JSON.stringify(res.body)).toBe(422);
+      expect(JSON.stringify(res.body)).toMatch(/ต้องลงบัญชีแล้ว/);
+    });
+
+    it('refuses a credit note with the wrong sign, another customer or another currency than its original', async () => {
+      const original = await invoice(1000);
+      // items of the wrong sign give a positive untaxed amount: it would behave like an invoice and offset the others
+      const positive = await note(original, 500, 'refund', { sign: -1 });
+      const sign = await postInvoice(positive);
+      expect(sign.status, JSON.stringify(sign.body)).toBe(422);
+      expect(JSON.stringify(sign.body)).toMatch(/ติดลบ/);
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: 0 });
+      const customer = await postInvoice(await note(original, 100, 'refund', { partner: ids.buyer2 }));
+      expect(customer.status, JSON.stringify(customer.body)).toBe(422);
+      expect(JSON.stringify(customer.body)).toMatch(/ตรงกับใบกำกับภาษีเดิม/);
+      // another currency is refused too (by this check or by an earlier ledger check), never posted
+      const currency = await postInvoice(await note(original, 100, 'refund', { currency: ids.usd }));
+      expect(currency.status, JSON.stringify(currency.body)).toBeGreaterThanOrEqual(400);
+      expect(currency.status).toBeLessThan(500);
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: 0 });
+    });
+
+    it('rolls a refused post back completely and lets the same draft post once it is reduced', async () => {
+      const original = await invoice(1000);
+      await mustPost(await note(original, 700));
+      const draft = await note(original, 500);
+      const footprint = async () => ({
+        items: (await su.model('x_invoice_item').search([['x_invoice_id', '=', draft]])).ids.length,
+        moves: (await su.model('x_ledger_move').search([['x_invoice_id', '=', draft]])).ids.length,
+        lines: (await su.model('x_ledger_line').search([['x_invoice_id', '=', draft]])).ids.length,
+        state: (await read(draft, ['x_state'])).x_state,
+      });
+      const before = await footprint();
+      expect(before).toMatchObject({ items: 1, moves: 0, state: 'draft' });
+      rejectedCap(await postInvoice(draft));
+      expect(await footprint()).toEqual(before);
+      // reduce the only item to what is left (300) and post again
+      const [item] = (await su.model('x_invoice_item').search([['x_invoice_id', '=', draft]])).ids;
+      await ok('model/x_invoice_item/write', { ids: [item], values: { x_amount: 300 } });
+      await mustPost(draft);
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -1000 });
+    });
+
+    it('freezes a posted credit note: neither its original nor its amount can change', async () => {
+      const original = await invoice(1000);
+      const other = await invoice(1000);
+      const credit = await note(original, 200);
+      await mustPost(credit);
+      const [item] = (await su.model('x_invoice_item').search([['x_invoice_id', '=', credit], ['x_is_base', '=', true]])).ids;
+      for (const res of [
+        await post('model/x_invoice/write', { ids: [credit], values: { x_origin_id: other } }),
+        await post('model/x_invoice/write', { ids: [credit], values: { x_type: 'debit' } }),
+        await post('model/x_invoice_item/write', { ids: [item], values: { x_amount: 900 } }),
+        await post('model/x_invoice_item/unlink', { ids: [item] }),
+      ]) {
+        expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+        expect(res.status).toBeLessThan(500);
+      }
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: -200 });
+      expect(await read(other, ['x_refunded'])).toMatchObject({ x_refunded: 0 });
+    });
+
+    it('keeps x_refunded equal to the real sum of the posted credit notes after consecutive notes', async () => {
+      const original = await invoice(1000);
+      const first = await note(original, 300);
+      const second = await note(original, 450);
+      await note(original, 999); // a draft stays out of the sum
+      await mustPost(first);
+      await mustPost(second);
+      const posted = ((await ok('model/x_invoice/search_read', { domain: [['x_origin_id', '=', original], ['x_state', '=', 'posted']], fields: ['x_amount_untaxed'] })).records as Json[])
+        .reduce((sum, r) => sum + (r.x_amount_untaxed as number), 0);
+      expect(posted).toBe(-750);
+      expect(await read(original, ['x_refunded', 'x_refundable'])).toMatchObject({ x_refunded: posted, x_refundable: 250 });
+    });
+
+    it('does not let a sales user post a credit note, even their own draft', async () => {
+      const original = await invoice(1000);
+      const draft = await note(original, 100, 'refund', { user: ids.alice });
+      const res = await post('model/x_invoice/button', { ids: [draft], action: 'th_acc.invoice_post' }, alice);
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(await read(draft, ['x_state'])).toMatchObject({ x_state: 'draft' });
+      expect(await read(original, ['x_refunded'])).toMatchObject({ x_refunded: 0 });
     });
   });
 }
