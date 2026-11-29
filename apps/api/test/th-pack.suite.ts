@@ -161,6 +161,9 @@ export function thPackSuite(pgUrl?: string): void {
 
       const payment = await create('x_payment', { ...header, x_amount: 1170, x_wht_amount: 30, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable }, tokens.clerk);
       rejected(await button('x_payment', [payment], 'th_acc.payment_post'), /not allowed for record \d+ in its current state/);
+      // the withholding button is not part of v1 (no ir.button row): an administrator can switch it on, as a later version would
+      expect((await button('x_payment', [payment], 'th_acc.payment_post_wht')).status).toBe(403);
+      await create('ir.button', { model_name: 'x_payment', action: 'th_acc.payment_post_wht', guard: "x_state == 'draft' && x_wht_amount > 0" });
       expect((await button('x_payment', [payment], 'th_acc.payment_post_wht')).status).toBe(200);
       const ar = async (domain: unknown[]) => (await searchRead('x_ledger_line', [...domain, ['x_account_id', '=', ids.receivable]], ['id']))[0]!.id as number;
       const invoiceLine = await ar([['x_invoice_id', '=', ids.invoice]]);

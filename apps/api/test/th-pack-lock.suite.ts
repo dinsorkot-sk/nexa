@@ -259,6 +259,8 @@ export function thPackLockSuite(pgUrl?: string): void {
         x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: date,
         x_amount: 1000, x_wht_amount: 30, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable,
       } }, 'acct')).ids as number[])[0]!;
+      // the withholding button is not part of v1: switch it on to prove its lock check still holds
+      await ok('model/ir.button/create', { values: { model_name: 'x_payment', action: 'th_acc.payment_post_wht', guard: "x_state == 'draft' && x_wht_amount > 0" } }, 'admin');
       refusedLocked(await post('model/x_payment/button', { ids: [await wht('2026-03-05')], action: 'th_acc.payment_post_wht' }, 'acct'));
       const open = await post('model/x_payment/button', { ids: [await wht('2026-05-05')], action: 'th_acc.payment_post_wht' }, 'acct');
       expect(open.status, JSON.stringify(open.body)).toBe(200);

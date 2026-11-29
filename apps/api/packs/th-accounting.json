@@ -2,7 +2,7 @@
  "name": "th_accounting",
  "version": "1.3.0",
  "freshFrom": "1.3.0",
- "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
+ "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
   "base",
@@ -4549,17 +4549,6 @@
      "model_name": "x_payment",
      "type": "multi",
      "child_keys": "th_acc.payment_lock_check,th_acc.payment_bank,th_acc.payment_wht,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
-    }
-   }
-  },
-  {
-   "record": {
-    "id": "button_th_acc_payment_post_wht",
-    "model": "ir.button",
-    "values": {
-     "model_name": "x_payment",
-     "action": "th_acc.payment_post_wht",
-     "guard": "x_state == 'draft' && x_wht_amount > 0"
     }
    }
   },
