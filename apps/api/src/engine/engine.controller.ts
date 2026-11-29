@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { EngineService } from './engine.service';
 import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioExpressions, studioField, studioModel } from './studio-ops';
 import { CallerParam, type Caller } from './request-env';
+import { authMe, uiButtons, uiButtonsRequest } from './ui-buttons';
 import { AuthService, type AuthenticatedToken } from './auth.service';
 import { ReportPdfService } from './report-pdf.service';
 import { SmtpMailService } from './smtp-mail.service';
@@ -539,6 +540,24 @@ export class EngineController {
       ...(req.method !== undefined ? { method: req.method, args: req.args ?? [] } : {}),
     });
     return { result };
+  }
+
+  /** Who the caller is (uid, name, group codes, companies). Display help only: rights stay enforced per call. */
+  @Get('auth/me')
+  @Header('Cache-Control', 'no-store')
+  async me(@CallerParam() c: Caller) {
+    return authMe(await this.env(c));
+  }
+
+  /**
+   * The buttons of a model with their guards; with `ids`, whether each button can be pressed now by this caller
+   * on each record (a rolled-back run of the same code path as a real press).
+   */
+  @Post('ui/buttons/:model')
+  @HttpCode(200)
+  async buttons(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
+    const req = uiButtonsRequest.parse(body ?? {});
+    return uiButtons(await this.env(c), modelName.parse(model), req.ids);
   }
 
   @Get('ui/view/:model/:type')
