@@ -1,7 +1,7 @@
 # Nexa
 
 แพลตฟอร์ม ERP แบบ No-Code/Low-Code บน metadata-driven engine (`packages/engine`) ที่ออกแบบโดยศึกษาแนวคิดจาก Odoo
-(ดู `docs/adr/0001-engine-core.md`) ใช้ Nuxt, NestJS และ PGlite (Postgres แบบ embedded หนึ่งฐานต่อ tenant) ร่วมกับ pnpm workspaces และ Turborepo
+(ดู `docs/adr/0001-engine-core.md`) ใช้ Angular และ Spartan UI สำหรับเว็บ และ NestJS กับ PGlite (Postgres แบบ embedded หนึ่งฐานต่อ tenant) สำหรับระบบหลังบ้าน จัดการด้วย pnpm workspaces และ Nx
 
 ## เริ่มโปรเจกต์
 
@@ -16,6 +16,8 @@ pnpm dev
 ```
 
 เว็บเปิดที่ <http://localhost:3000> และ API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
+
+เว็บอยู่ที่ `apps/web` เป็นโครง Angular เปล่าที่ตั้งค่า Spartan UI และ Tailwind CSS แล้ว รันเฉพาะเว็บด้วย `pnpm --filter @nexa/web dev` ฝั่งเว็บใช้ TypeScript 6 ในแพ็กเกจของตัวเองตามข้อกำหนดของ Angular
 
 ฐานข้อมูลไม่ต้อง migrate เอง: engine สร้างและปรับ schema ของแต่ละ tenant จาก model ของ module ที่ติดตั้ง
 ข้อมูลอยู่ใน `NEXA_DATA_DIR` (ค่าเริ่มต้น `apps/api/data/<tenant>`) และเปิดได้เฉพาะ tenant ใน `NEXA_TENANTS`
@@ -112,14 +114,13 @@ Expression constraint ใช้ได้กับฟิลด์ scalar ที�
 
 | ส่วน | หน้าที่ |
 |---|---|
-| `apps/web` | หน้า Nuxt และ integration ฝั่งเว็บ ใช้ `@nexa/ui` กับ contracts ใน `@nexa/shared` |
+| `apps/web` | โครง Angular และชุดพื้นฐาน Spartan UI สำหรับหน้าบ้านใหม่ |
 | `apps/api` | NestJS: HTTP adapter บาง ๆ ของ engine (auth, validation, error mapping) |
 | `packages/engine` | ORM, domain, security, module system และ UI metadata ของ ERP (ทำงานบน PGlite) |
 | `packages/core` | กติกาธุรกิจและ use cases พร้อม interface ของ dependency ที่ use case ต้องใช้ |
 | `packages/shared` | Types, validation schemas และ API contracts ที่ใช้ข้ามแอป |
-| `packages/ui` | Nuxt layer สำหรับการตั้งค่าธีมและ Nuxt UI |
 
-เริ่มเพิ่มกติกาธุรกิจใน `core` แล้วให้ Nest ประกอบ implementation ที่ต้องติดต่อฐานข้อมูล หน้าเว็บใช้ Nuxt UI components โดยตรง และใช้ไฟล์ layer สำหรับกำหนดธีมเริ่มต้นของโปรเจกต์
+เริ่มเพิ่มกติกาธุรกิจใน `core` แล้วให้ Nest ประกอบ implementation ที่ต้องติดต่อฐานข้อมูล ธีมพื้นฐานของหน้าบ้านอยู่ที่ `apps/web/src/styles.css`
 
 ## ตรวจงาน
 
