@@ -5,7 +5,8 @@ import {
 import type { EnvImpl } from '../orm/env.js';
 import { isColumn } from '../orm/registry.js';
 import { checkModelAccess, hiddenFields, userSecurity } from '../security/access.js';
-import { applyPatches, archFields, filterArch } from './arch.js';
+import { applyPatches, archFields, filterArch, viewBindings } from './arch.js';
+import { menuSlug } from './tables.js';
 
 /** Field metadata the generic UI needs to render and validate inputs. */
 export interface FieldInfo {
@@ -17,6 +18,7 @@ export interface FieldInfo {
   selection?: ReadonlyArray<readonly [string, string]>;
   comodel?: string;
   relatedOrComputed?: boolean;
+  sourceLinks?: string[];
 }
 
 export interface ResolvedView {
@@ -87,9 +89,14 @@ async function finish(
   can: (g: readonly string[]) => boolean,
 ): Promise<ResolvedView> {
   const hidden = await hiddenFields(e, meta.name);
-  const arch = filterArch(raw, (g) => can(g), hidden) ?? { tag: type };
+  const bindings = viewBindings(type, raw, meta, `View for '${meta.name}'`);
+  const visible = filterArch(raw, (g) => can(g), hidden);
+  if (bindings.length && (!visible || bindings.some((name) => hidden.has(name)))) {
+    throw new AccessError(`The '${type}' view is unavailable for '${meta.name}'`);
+  }
+  const arch = visible ?? { tag: type };
   const fields: Record<string, FieldInfo> = {};
-  for (const name of archFields(arch)) {
+  for (const name of archFields(arch, new Set(bindings))) {
     const f = meta.fields.get(name);
     if (!f) throw new ValidationError(`View for '${meta.name}' references unknown field '${name}'`);
     fields[name] = {
@@ -98,6 +105,26 @@ async function finish(
       ...(f.help ? { help: f.help } : {}), ...(f.selection ? { selection: f.selection } : {}),
       ...(f.comodel ? { comodel: f.comodel } : {}), ...(f.compute || f.computeExpr || f.related ? { relatedOrComputed: true } : {}),
     };
+  }
+  // Only expose links available in this view, including links inherited from a parent.
+  if (type === 'list') {
+    const originOf = (name: string) => {
+      let field = meta.fields.get(name);
+      while (field?.delegated) field = e.registry.get(field.delegated.model).fields.get(field.delegated.field);
+      return field;
+    };
+    for (const [name, info] of Object.entries(fields)) {
+      const links: string[] = [];
+      let owner = meta;
+      let route = owner.fields.get(name)?.delegated;
+      while (route) {
+        // A local link may shadow a same-named link on an ancestor.
+        if (fields[route.via] && originOf(route.via) === owner.fields.get(route.via)) links.push(route.via);
+        owner = e.registry.get(route.model);
+        route = owner.fields.get(route.field)?.delegated;
+      }
+      if (links.length) info.sourceLinks = links;
+    }
   }
   return { xmlId, model: meta.name, type, arch, fields };
 }
@@ -165,6 +192,8 @@ export interface MenuNode {
   name: string;
   action?: string;
   sequence: number;
+  /** URL segment under the parent, unique among all its siblings */
+  slug: string;
   children: MenuNode[];
 }
 
@@ -175,8 +204,8 @@ export interface MenuNode {
 export async function getMenus(env: Env): Promise<MenuNode[]> {
   const e = env as EnvImpl;
   const can = await groupCheck(env);
-  const rows = await e.db.query<{ xml_id: string; name: string; parent: string | null; action: string | null; sequence: number; groups: string[] }>({
-    text: `SELECT xml_id, name, parent, action, sequence, groups FROM nx_menu ORDER BY sequence, id`, params: [],
+  const rows = await e.db.query<{ xml_id: string; name: string; parent: string | null; action: string | null; sequence: number; groups: string[]; slug: string | null }>({
+    text: `SELECT xml_id, name, parent, action, sequence, groups, slug FROM nx_menu ORDER BY sequence, id`, params: [],
   });
   const actions = new Map((await e.db.query<{ xml_id: string; model: string | null }>({
     text: `SELECT xml_id, model FROM nx_action`, params: [],
@@ -193,6 +222,19 @@ export async function getMenus(env: Env): Promise<MenuNode[]> {
   };
   const byParent = new Map<string | null, typeof rows>();
   for (const r of rows) (byParent.get(r.parent) ?? byParent.set(r.parent, []).get(r.parent)!).push(r);
+  // writers keep sibling slugs unique; a clash left by older data gets a suffix. Computed over every sibling, not only the
+  // visible ones, so a link means the same menu for every user.
+  const slugOf = new Map<string, string>();
+  for (const siblings of byParent.values()) {
+    const taken = new Set<string>();
+    for (const r of siblings) {
+      const base = menuSlug(r.xml_id, r.slug);
+      let slug = base;
+      for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
+      taken.add(slug);
+      slugOf.set(r.xml_id, slug);
+    }
+  }
   const build = async (parent: string | null, depth: number): Promise<MenuNode[]> => {
     if (depth > 16) throw new ValidationError('Menu tree too deep (cycle?)');
     const out: MenuNode[] = [];
@@ -201,7 +243,7 @@ export async function getMenus(env: Env): Promise<MenuNode[]> {
       if (r.action && (!actions.has(r.action) || !(await readable(actions.get(r.action))))) continue;
       const children = await build(r.xml_id, depth + 1);
       if (!r.action && !children.length) continue;
-      out.push({ xmlId: r.xml_id, name: r.name, ...(r.action ? { action: r.action } : {}), sequence: r.sequence, children });
+      out.push({ xmlId: r.xml_id, name: r.name, ...(r.action ? { action: r.action } : {}), sequence: r.sequence, slug: slugOf.get(r.xml_id)!, children });
     }
     return out;
   };
@@ -209,10 +251,11 @@ export async function getMenus(env: Env): Promise<MenuNode[]> {
 }
 
 /** Install-time check: every inheriting view resolves against its parent chain. */
-export async function validateViews(env: Env): Promise<void> {
+export async function validateViews(env: Env, scope?: { model: string; type: ViewType }): Promise<void> {
   const e = env as EnvImpl;
   const rows = await e.db.query<ViewRow>({
-    text: `SELECT xml_id, model, type, priority, arch, inherit_from, patches, groups FROM nx_view ORDER BY priority, id`, params: [],
+    text: `SELECT xml_id, model, type, priority, arch, inherit_from, patches, groups FROM nx_view${scope ? ' WHERE model = $1 AND type = $2' : ''} ORDER BY priority, id`,
+    params: scope ? [scope.model, scope.type] : [],
   });
   const byId = new Map(rows.map((r) => [r.xml_id, r]));
   for (const r of rows) {
@@ -230,6 +273,7 @@ export async function validateViews(env: Env): Promise<void> {
     // patches may rename/insert fields: the resolved arch must only name existing fields
     const meta = e.registry.models.get(r.model);
     if (!meta) throw new ValidationError(`View '${r.xml_id}' is for unknown model '${r.model}'`);
+    viewBindings(r.type, arch, meta, `View '${r.xml_id}' (resolved)`);
     for (const name of archFields(arch)) {
       if (!meta.fields.has(name)) throw new ValidationError(`View '${r.xml_id}' (resolved) references unknown field '${name}'`);
     }

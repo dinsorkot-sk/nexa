@@ -1,0 +1,354 @@
+<a class="skip-link" href="#main-content">ข้ามไปเนื้อหา</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><strong>Nexa</strong><span>งานขาย</span></div>
+    @if (profile(); as user) {
+      <div class="session">
+        <div class="session-meta">
+          <strong>{{ user.name || loginName }}</strong>
+          <span>{{ roles() || 'ผู้ใช้' }}{{ companyName() ? ' / ' + companyName() : '' }}</span>
+        </div>
+        <button type="button" class="secondary" [disabled]="!!busy()" (click)="logout()">ออกจากระบบ</button>
+      </div>
+    }
+  </div>
+</header>
+
+<main id="main-content" tabindex="-1" [class.sign-in]="view() === 'login'">
+  @if (alert(); as message) {
+    <div class="callout" [class.error]="message.kind === 'error'" [attr.role]="message.kind === 'error' ? 'alert' : 'status'"
+      id="sales-alert" tabindex="-1">{{ message.text }}</div>
+  }
+  <div class="live-status" role="status" aria-live="polite">
+    @if (busy()) {
+      <span class="progress-dot" aria-hidden="true"></span>{{ busy() }}
+    }
+  </div>
+
+  @switch (view()) {
+    @case ('login') {
+      <section class="login-sheet" aria-labelledby="page-title">
+        @if (challenge()) {
+          <h1 id="page-title" tabindex="-1">ยืนยันการเข้าสู่ระบบ</h1>
+          <p class="muted">กรอกรหัสจากแอปยืนยันตัวตนของบัญชีที่เข้าสู่ระบบ</p>
+          <form class="stack" ngNativeValidate (ngSubmit)="login()">
+            <label for="mfa-code">รหัสยืนยัน 6 หลัก</label>
+            <input id="mfa-code" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+              autocomplete="one-time-code" [(ngModel)]="code" [disabled]="!!busy()">
+            <div class="actions">
+              <button type="button" class="secondary" (click)="cancelChallenge()" [disabled]="!!busy()">กลับไปเข้าสู่ระบบ</button>
+              <button type="submit" class="primary" [disabled]="!!busy() || code.length !== 6">ยืนยันรหัส</button>
+            </div>
+          </form>
+        } @else {
+          <h1 id="page-title" tabindex="-1">เข้าสู่ระบบงานขาย</h1>
+          <form class="stack" ngNativeValidate (ngSubmit)="login()">
+            <label for="login-tenant">รหัสพื้นที่ทำงาน</label>
+            <input id="login-tenant" name="tenant" required maxlength="63" [(ngModel)]="tenant"
+              autocapitalize="none" spellcheck="false" [disabled]="!!busy()">
+            <label for="login-name">ชื่อผู้ใช้</label>
+            <input id="login-name" name="login" required maxlength="120" autocomplete="username" [(ngModel)]="loginName"
+              autocapitalize="none" spellcheck="false" [disabled]="!!busy()">
+            <label for="login-password">รหัสผ่าน</label>
+            <input id="login-password" name="password" type="password" required autocomplete="current-password"
+              [(ngModel)]="password" [disabled]="!!busy()">
+            <button type="submit" class="primary" [disabled]="!!busy() || !tenant.trim() || !loginName.trim() || !password">เข้าสู่ระบบ</button>
+          </form>
+        }
+      </section>
+    }
+
+    @case ('list') {
+      <div class="page-header">
+        <h1 id="page-title" tabindex="-1">รายการขาย</h1>
+        @if (canOfferDraft() && companyName()) {
+          @if (draftUncertain()) {
+            <div class="actions">
+              <button type="button" class="secondary" (click)="showDraft()" [disabled]="!!busy()">ดูร่างที่ยังยืนยันผลไม่ได้</button>
+              <button type="button" class="primary" (click)="showDraft(true)" [disabled]="!!busy()"
+                aria-describedby="uncertain-draft-next">เริ่มใบเสนอราคาใหม่</button>
+            </div>
+          } @else {
+            <button type="button" class="primary" (click)="showDraft()" [disabled]="!!busy()">
+              {{ draftStarted ? 'เปิดร่างที่กรอกค้างไว้' : 'สร้างใบเสนอราคา' }}
+            </button>
+          }
+        }
+      </div>
+      @if (draftUncertain()) {
+        <p class="callout" id="uncertain-draft-next">ตรวจรายการขายด้านล่างก่อนเริ่มใบเสนอราคาใหม่ การเริ่มใหม่จะล้างค่าที่กรอกค้างไว้ในฟอร์มเดิม</p>
+      }
+      @if (companyName()) {
+        <section class="surface" aria-label="ค้นหาและเปิดรายการขาย" [attr.aria-busy]="!!busy()">
+          <form class="filters" ngNativeValidate (ngSubmit)="showList()">
+            <div class="field">
+              <label for="order-search">ค้นหารหัสอ้างอิงหรือลูกค้า</label>
+              <input type="search" id="order-search" name="orderSearch" maxlength="120" [(ngModel)]="orderSearch" [disabled]="!!busy()">
+            </div>
+            <div class="field">
+              <label for="state-filter">สถานะ</label>
+              <select id="state-filter" name="orderState" [(ngModel)]="orderState" [disabled]="!!busy()">
+                <option value="">ทุกสถานะ</option>
+                <option value="draft">ใบเสนอราคา</option>
+                <option value="sale">ใบสั่งขาย</option>
+                <option value="invoiced">ออกใบแจ้งหนี้แล้ว</option>
+              </select>
+            </div>
+            <div class="actions">
+              <button type="submit" class="primary" [disabled]="!!busy()">ค้นหา</button>
+              <button type="button" class="secondary" [disabled]="!!busy()" (click)="resetFilters()">ล้างตัวกรอง</button>
+            </div>
+          </form>
+          @if (list(); as page) {
+            @if (page.records.length) {
+              <table class="data-table" aria-label="รายการขาย" role="table">
+                <thead role="rowgroup"><tr role="row">
+                  <th scope="col" role="columnheader">รหัสอ้างอิง</th>
+                  <th scope="col" role="columnheader">ลูกค้า</th>
+                  <th scope="col" role="columnheader">วันที่</th>
+                  <th scope="col" role="columnheader">สถานะ</th>
+                  <th scope="col" role="columnheader">ยอดก่อน VAT</th>
+                </tr></thead>
+                <tbody role="rowgroup">
+                  @for (order of page.records; track order.id) {
+                    <tr role="row">
+                      <td role="cell"><span class="mobile-label" aria-hidden="true">รหัสอ้างอิง</span>
+                        <button type="button" class="text-button ref" [attr.aria-label]="'เปิดรายการขาย #' + order.id"
+                          [disabled]="!!busy()" (click)="showOrder(order.id)">#{{ order.id }}</button>
+                      </td>
+                      <td role="cell"><span class="mobile-label" aria-hidden="true">ลูกค้า</span>{{ label('res.partner', order.x_partner_id) }}</td>
+                      <td role="cell"><span class="mobile-label" aria-hidden="true">วันที่</span>{{ date(order.x_date) }}</td>
+                      <td role="cell"><span class="mobile-label" aria-hidden="true">สถานะ</span>
+                        <span class="state" [attr.data-state]="order.x_state">{{ orderStatus(order.x_state) }}</span>
+                      </td>
+                      <td role="cell" class="amount"><span class="mobile-label" aria-hidden="true">ยอดก่อน VAT</span>{{ money(order.x_amount_total, order.x_currency_id) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+              <nav class="pager" aria-label="หน้ารายการขาย">
+                <span>{{ number(page.offset + 1) }}–{{ number(page.offset + page.records.length) }} จาก {{ number(page.length) }}</span>
+                <button type="button" class="secondary" (click)="showList(page.offset - pageSize)" [disabled]="!!busy() || !page.offset">ก่อนหน้า</button>
+                <button type="button" class="secondary" (click)="showList(page.offset + pageSize)" [disabled]="!!busy() || page.offset + pageSize >= page.length">ถัดไป</button>
+              </nav>
+            } @else {
+              <p class="empty">{{ orderSearch.trim() || orderState ? 'ไม่พบรายการที่ตรงกับตัวกรอง' : 'ยังไม่มีรายการขายที่บัญชีนี้อ่านได้' }}</p>
+            }
+          } @else if (busy()) {
+            <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+          }
+        </section>
+      }
+    }
+
+    @case ('draft') {
+      <nav class="breadcrumb" aria-label="ตำแหน่งปัจจุบัน">
+        <button type="button" class="text-button" [disabled]="!!busy()" (click)="showList()">‹ รายการขาย</button>
+      </nav>
+      <div class="page-header"><h1 id="page-title" tabindex="-1">ใบเสนอราคาฉบับร่าง</h1></div>
+      @if (draftUncertain()) {
+        <div class="callout error">
+          <p>ยังยืนยันผลการบันทึกร่างนี้ไม่ได้ ตรวจรายการขายก่อนเริ่มใบเสนอราคาใหม่</p>
+          <button type="button" class="text-button" [disabled]="!!busy()" (click)="resetFilters()">ตรวจรายการขาย</button>
+        </div>
+      }
+      <section class="surface draft-header" aria-label="เลือกลูกค้า">
+        <form class="filters customer-filters" ngNativeValidate (ngSubmit)="searchCustomers()">
+          <div class="field">
+            <label for="customer-search">ค้นหาลูกค้า</label>
+            <input type="search" name="customerSearch" id="customer-search" maxlength="120" [(ngModel)]="customerSearch" [disabled]="!!busy()">
+          </div>
+          <button type="submit" class="secondary" [disabled]="!!busy()">ค้นหาลูกค้า</button>
+        </form>
+        @if (customers(); as results) {
+          <div class="customer-results">
+            <label for="customer">ลูกค้า <span class="required">*</span></label>
+            <select id="customer" [ngModel]="partner" (ngModelChange)="partner = $event" [compareWith]="sameCustomer"
+              [disabled]="!!busy()" aria-describedby="customer-status">
+              <option [ngValue]="undefined">เลือกลูกค้า</option>
+              @for (customer of results; track customer.id) {
+                <option [ngValue]="customer">{{ customer.display_name }}</option>
+              }
+              @if (partner && !results.some(sameSelectedCustomer)) {
+                <option [ngValue]="partner">{{ partner.display_name }}</option>
+              }
+            </select>
+            <p id="customer-status" class="muted">
+              @if (!results.length) { ไม่พบลูกค้าที่ตรงกับคำค้น }
+              @else if (results.length === 30) { แสดงสูงสุด 30 รายการ ค้นหาเพื่อเจาะจงลูกค้า }
+            </p>
+          </div>
+        } @else if (!busy() && customerError()) {
+          <p class="empty">โหลดลูกค้าไม่สำเร็จ ลองค้นหาอีกครั้ง</p>
+        }
+      </section>
+      <form class="surface draft-form" ngNativeValidate (ngSubmit)="saveDraft()" [attr.aria-busy]="!!busy()">
+        <div class="form-heading">
+          <div class="field">
+            <label for="order-date">วันที่ <span class="required">*</span></label>
+            <input id="order-date" name="draftDate" type="date" [(ngModel)]="draftDate" required [disabled]="!!busy()">
+          </div>
+          <div class="field"><span class="input-label">บริษัท</span><span>{{ companyName() }}</span></div>
+        </div>
+        <h2>รายการสินค้าและบริการ</h2>
+        @for (item of draftItems(); track item; let i = $index) {
+          <fieldset class="draft-line" [disabled]="!!busy()">
+            <legend>รายการที่ {{ i + 1 }}</legend>
+            <div class="field">
+              <label [for]="'item-name-' + (i + 1)">รายละเอียด <span class="required">*</span></label>
+              <input [id]="'item-name-' + (i + 1)" [name]="'line-name-' + i" required maxlength="300" [(ngModel)]="item.name">
+            </div>
+            <div class="field">
+              <label [for]="'qty-' + i">จำนวน <span class="required">*</span></label>
+              <input [id]="'qty-' + i" [name]="'line-qty-' + i" type="number" min="0" step="any" required [(ngModel)]="item.qty">
+            </div>
+            <div class="field">
+              <label [for]="'price-' + i">ราคาต่อหน่วย <span class="required">*</span></label>
+              <input [id]="'price-' + i" [name]="'line-price-' + i" type="number" min="0" step="0.01" required [(ngModel)]="item.price">
+            </div>
+            <div class="line-control">
+              @if (vatChoice(); as tax) {
+                <label class="check"><input type="checkbox" [name]="'line-tax-' + i" [(ngModel)]="item.tax">{{ tax.display_name }}</label>
+              }
+              <button type="button" class="text-button remove" [attr.aria-label]="'ลบรายการที่ ' + (i + 1)" [disabled]="draftItems().length === 1"
+                (click)="removeLine(i)">ลบ</button>
+            </div>
+          </fieldset>
+        }
+        <div class="draft-footer">
+          <button type="button" class="secondary" (click)="addLine()" [disabled]="!!busy() || draftItems().length >= 100">เพิ่มรายการ</button>
+          <div class="draft-save">
+            <p class="muted">ระบบจะแสดงยอดก่อน VAT หลังบันทึกร่าง</p>
+            <button type="submit" class="primary" [disabled]="!!busy() || draftUncertain()">บันทึกร่าง</button>
+          </div>
+        </div>
+      </form>
+    }
+
+    @case ('order') {
+      <nav class="breadcrumb" aria-label="ตำแหน่งปัจจุบัน">
+        <button type="button" class="text-button" [disabled]="!!busy()" (click)="showList()">‹ รายการขาย</button>
+      </nav>
+      @if (detail(); as data) {
+        <div class="page-header">
+          <div><h1 id="page-title" tabindex="-1">{{ orderStatus(data.order.x_state) }} <span class="ref">#{{ data.order.id }}</span></h1>
+            <p class="muted">รหัสอ้างอิงในระบบ</p></div>
+          <button type="button" class="secondary" [disabled]="!!busy()" (click)="refreshOrder()">อ่านสถานะล่าสุด</button>
+        </div>
+        <section class="surface detail-sheet" aria-label="รายละเอียดรายการขาย" [attr.aria-busy]="!!busy()">
+          <dl class="facts">
+            <div><dt>ลูกค้า</dt><dd>{{ label('res.partner', data.order.x_partner_id) }}</dd></div>
+            <div><dt>วันที่</dt><dd>{{ date(data.order.x_date) }}</dd></div>
+            <div><dt>บริษัท</dt><dd>{{ companyName() }}</dd></div>
+            <div><dt>สกุลเงิน</dt><dd>{{ label('res.currency', data.order.x_currency_id) }}</dd></div>
+          </dl>
+          <h2 id="line-title" tabindex="-1">รายการสินค้าและบริการ</h2>
+          @if (data.linesUnavailable) {
+            <p class="empty">อ่านบรรทัดรายการไม่ได้ หรือบัญชีนี้ไม่มีสิทธิ์อ่าน</p>
+          } @else if (data.lines.length) {
+            <table class="data-table line-table" role="table" aria-label="รายการสินค้าและบริการ">
+              <thead role="rowgroup"><tr role="row">
+                <th scope="col" role="columnheader">รายละเอียด</th>
+                <th scope="col" role="columnheader">จำนวน</th>
+                <th scope="col" role="columnheader">ราคาต่อหน่วย</th>
+                <th scope="col" role="columnheader">ภาษีที่ระบุ</th>
+                <th scope="col" role="columnheader">ยอดก่อน VAT</th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                @for (line of data.lines; track line.id) {
+                  <tr role="row">
+                    <td role="cell"><span class="mobile-label" aria-hidden="true">รายละเอียด</span>{{ line.x_name }}</td>
+                    <td role="cell"><span class="mobile-label" aria-hidden="true">จำนวน</span>{{ number(line.x_qty) }}</td>
+                    <td role="cell"><span class="mobile-label" aria-hidden="true">ราคาต่อหน่วย</span>{{ money(line.x_price_unit, data.order.x_currency_id) }}</td>
+                    <td role="cell"><span class="mobile-label" aria-hidden="true">ภาษีที่ระบุ</span>{{ label('account.tax', line.x_tax_id) }}</td>
+                    <td role="cell" class="amount"><span class="mobile-label" aria-hidden="true">ยอดก่อน VAT</span>{{ money(line.x_subtotal, data.order.x_currency_id) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+            @if (data.lineCount > pageSize) {
+              <nav class="pager" aria-label="หน้าบรรทัดรายการ">
+                <span>{{ number(data.lineOffset + 1) }}–{{ number(data.lineOffset + data.lines.length) }} จาก {{ number(data.lineCount) }}</span>
+                <button type="button" class="secondary" [disabled]="!!busy() || !data.lineOffset" (click)="pageLines(data.lineOffset - pageSize)">ก่อนหน้า</button>
+                <button type="button" class="secondary" [disabled]="!!busy() || data.lineOffset + pageSize >= data.lineCount"
+                  (click)="pageLines(data.lineOffset + pageSize)">ถัดไป</button>
+              </nav>
+            }
+          } @else {
+            <p class="empty">ยังไม่มีบรรทัดรายการ</p>
+          }
+          <dl class="totals"><div><dt>ยอดก่อน VAT จากระบบ</dt><dd>{{ money(data.order.x_amount_total, data.order.x_currency_id) }}</dd></div></dl>
+        </section>
+
+        @if (data.order.x_state === 'draft' || data.order.x_state === 'sale') {
+          <section class="next-action" aria-label="ดำเนินการกับรายการขายนี้">
+            <div>
+              <h2>{{ data.order.x_state === 'draft' ? 'ยืนยันเป็นใบสั่งขาย' : 'สร้างใบแจ้งหนี้ฉบับร่าง' }}</h2>
+              @if (!data.button?.enabled || actionUncertain()) { <p id="action-reason">{{ buttonReason(data.button) }}</p> }
+              @else if (data.order.x_state === 'sale') { <p>ใบแจ้งหนี้ฉบับร่างยังไม่มียอด VAT</p> }
+            </div>
+            @if (data.order.x_state === 'draft') {
+              <button type="button" class="primary" (click)="askConfirm(confirmDialog)" [disabled]="!!busy() || actionUncertain() || !data.button?.enabled"
+                [attr.aria-describedby]="!data.button?.enabled || actionUncertain() ? 'action-reason' : null">ยืนยันเป็นใบสั่งขาย</button>
+              <dialog #confirmDialog aria-labelledby="confirm-title">
+                <h2 id="confirm-title">ยืนยันเป็นใบสั่งขาย</h2>
+                <p>ตรวจรายการ #{{ data.order.id }} ของ {{ label('res.partner', data.order.x_partner_id) }} ก่อนยืนยัน</p>
+                <p>ยอดก่อน VAT <strong>{{ money(data.order.x_amount_total, data.order.x_currency_id) }}</strong></p>
+                <div class="actions">
+                  <button type="button" class="secondary" autofocus (click)="confirmDialog.close()">กลับไปตรวจ</button>
+                  <button type="button" class="primary" (click)="execute('confirm', confirmDialog)" [disabled]="!!busy()">ยืนยันใบสั่งขาย</button>
+                </div>
+              </dialog>
+            } @else {
+              <button type="button" class="primary" (click)="execute('invoice')" [disabled]="!!busy() || actionUncertain() || !data.button?.enabled"
+                [attr.aria-describedby]="!data.button?.enabled || actionUncertain() ? 'action-reason' : null">สร้างใบแจ้งหนี้ฉบับร่าง</button>
+            }
+          </section>
+        }
+        @if (data.order.x_state === 'invoiced' && data.lookup; as lookup) {
+          <section class="next-action" aria-label="ใบแจ้งหนี้ของรายการขายนี้">
+            <div><h2>ใบแจ้งหนี้ฉบับร่าง</h2>
+              @if (lookup.reason) { <p>{{ invoiceMessage(lookup) }}</p> }
+            </div>
+            @if (lookup.invoice) {
+              <button type="button" class="primary" [disabled]="!!busy()" (click)="openInvoice()">เปิดใบแจ้งหนี้ฉบับร่าง</button>
+            }
+          </section>
+        }
+      } @else {
+        <div class="page-header">
+          <h1 id="page-title" tabindex="-1">รายละเอียดรายการขาย</h1>
+          <button type="button" class="secondary" [disabled]="!!busy()" (click)="refreshOrder()">อ่านสถานะล่าสุด</button>
+        </div>
+        @if (busy()) { <div class="skeleton surface" aria-hidden="true"><span></span><span></span><span></span></div> }
+      }
+    }
+
+    @case ('invoice') {
+      <nav class="breadcrumb" aria-label="ตำแหน่งปัจจุบัน">
+        <button type="button" class="text-button" [disabled]="!!busy()" (click)="refreshOrder()">‹ กลับรายการขายต้นทาง</button>
+      </nav>
+      @if (detail()?.lookup?.invoice; as invoice) {
+        <div class="page-header">
+          <div><h1 id="page-title" tabindex="-1">ใบแจ้งหนี้ฉบับร่าง</h1><p class="muted">จากรายการขาย #{{ invoice.x_order_id }}</p></div>
+          <button type="button" class="secondary" [disabled]="!!busy()" (click)="openInvoice()">อ่านสถานะล่าสุด</button>
+        </div>
+        <section class="surface detail-sheet" aria-label="รายละเอียดใบแจ้งหนี้ฉบับร่าง">
+          <dl class="facts">
+            <div><dt>รหัสอ้างอิงในระบบ</dt><dd>#{{ invoice.id }}</dd></div>
+            @if (invoice.x_name) { <div><dt>เลขที่ใบแจ้งหนี้</dt><dd>{{ invoice.x_name }}</dd></div> }
+            <div><dt>ลูกค้า</dt><dd>{{ label('res.partner', invoice.x_partner_id) }}</dd></div>
+            <div><dt>บริษัท</dt><dd>{{ companyName() }}</dd></div>
+            <div><dt>วันที่</dt><dd>{{ date(invoice.x_date) }}</dd></div>
+          </dl>
+          <dl class="totals invoice-totals">
+            <div><dt>ยอดก่อน VAT</dt><dd>{{ money(invoice.x_amount_untaxed, invoice.x_currency_id) }}</dd></div>
+            <div><dt>VAT ในฉบับร่าง</dt><dd>{{ money(invoice.x_amount_tax, invoice.x_currency_id) }}</dd></div>
+            <div><dt>ยอดรวมในฉบับร่าง</dt><dd>{{ money(invoice.x_amount_total, invoice.x_currency_id) }}</dd></div>
+          </dl>
+          <p class="muted invoice-note">ระบบจะสร้างยอด VAT เมื่อลงบัญชี ใบแจ้งหนี้ฉบับร่างจึงยังไม่รวม VAT ที่จะเกิดขึ้น</p>
+        </section>
+      }
+    }
+  }
+</main>

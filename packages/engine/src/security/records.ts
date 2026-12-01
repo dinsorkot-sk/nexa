@@ -1,5 +1,6 @@
 import { ValidationError, type AccessOperation, type Domain, type Recordset } from '../contracts/index.js';
 import type { EnvImpl } from '../orm/env.js';
+import { compileDomain } from '../domain/compile.js';
 import { assertSystem } from '../services/common.js';
 import { combine, resolveRuleDomain, userSecurity, type RuleIdentity } from './access.js';
 import { validateRuleExpression } from './rule-expression.js';
@@ -137,6 +138,7 @@ async function validateRuleDomain(
   try {
     if (typeof domain === 'string') validateRuleExpression(domain);
     const resolved = combine('&', [resolveRuleDomain(domain, identity)]);
+    compileDomain(env.registry, env.registry.get(model), resolved, []);
     await env.sudo().withContext({ activeTest: false }).transaction((tx) => tx.model(model).search(resolved, { limit: 1 }));
   } catch (error) {
     throw new ValidationError(`${label}: invalid domain (${error instanceof Error ? error.message : String(error)})`);

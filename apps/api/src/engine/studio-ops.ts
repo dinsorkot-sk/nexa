@@ -12,6 +12,8 @@ export const studioModel = z.object({
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(63),
   description: z.string().max(200).optional(),
 });
+/** Choose (or clear, with null) the field that names the records of a Studio model: display name and `name_search`. */
+export const studioRecName = z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable() });
 export const studioExpression = z.string().trim().min(1).max(10_000);
 export const studioFieldName = z.string().regex(/^[a-z][a-z0-9_]*$/).max(63);
 export const studioExpressions = z.strictObject({
@@ -31,6 +33,7 @@ export const studioField = z.object({
   label: z.string().max(120).optional(),
   required: z.boolean().optional(),
   translate: z.boolean().optional(),
+  companyDependent: z.boolean().optional(),
   // [precision, scale] or the name of a decimal.precision record (checked to exist)
   digits: z.union([
     z.tuple([z.number().int().min(1).max(1000), z.number().int().min(0).max(1000)]),
@@ -41,6 +44,8 @@ export const studioField = z.object({
   aggregator: z.enum(['sum', 'avg', 'min', 'max', 'count', 'count_distinct']).optional(),
   currencyField: z.string().regex(/^[a-z][a-z0-9_]*$/).max(63).optional(),
   computeExpr: studioExpression.optional(),
+  inverseExpr: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/).max(63), studioExpression).optional(),
+  searchExpr: z.partialRecord(z.enum(['=', '!=', '<', '<=', '>', '>=', 'in', 'not in']), studioExpression).optional(),
   defaultExpr: studioExpression.optional(),
   default: z.union([z.string().max(10_000), z.number().finite(), z.boolean()]).optional(),
   help: z.string().max(500).optional(),
@@ -51,6 +56,8 @@ export const studioField = z.object({
   checkCompany: z.boolean().optional(),
   writeGroups: z.array(z.string().min(1).max(200)).max(50).optional(),
   ratchet: z.literal('up').optional(),
+  // restricts a COMPUTED field to these groups (the engine refuses it on any other field)
+  groups: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
   store: z.boolean().optional(),
   depends: z.array(z.string().regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/).max(200)).max(100).optional(),
   comodel: modelName.optional(),
@@ -98,6 +105,7 @@ export function assertStudioTarget(handle: TenantHandle, model: string, opts: { 
 }
 
 export type StudioModelRequest = z.infer<typeof studioModel>;
+export type StudioRecNameRequest = z.infer<typeof studioRecName>;
 export type StudioFieldRequest = z.infer<typeof studioField>;
 
 /** Create a Studio model with its window action, Settings menu and Settings-only access. */
@@ -130,11 +138,18 @@ export async function createStudioModel(handle: TenantHandle, req: StudioModelRe
   return { model: req.name };
 }
 
+/** Set the record name of a Studio model; the engine checks that the field exists and is a stored text field. */
+export async function setStudioRecName(handle: TenantHandle, req: StudioRecNameRequest): Promise<{ model: string; field: string | null }> {
+  assertStudioTarget(handle, req.model);
+  await MetadataStore.for(handle).setModelRecName(req.model, req.field);
+  return { model: req.model, field: req.field };
+}
+
 /** Add a Studio field after the Studio target, option and relation checks. */
 export async function createStudioField(env: Env, handle: TenantHandle, req: StudioFieldRequest): Promise<{ model: string; field: string }> {
   assertStudioTarget(handle, req.model, { field: true });
   if (STUDIO_FIELD_ONLY_MODELS.has(req.model)
-    && (req.required || req.unique || req.computeExpr || req.defaultExpr || req.checkCompany || req.ondelete === 'restrict'
+    && (req.companyDependent || req.required || req.unique || req.computeExpr || req.defaultExpr || req.checkCompany || req.ondelete === 'restrict'
       || req.type === 'one2many' || req.type === 'many2many')) {
     // core code creates companies without knowing these fields; computed or relational lists would run on every
     // company read; checkCompany has no owning company_id here; restrict would block deleting the referenced records.
@@ -163,6 +178,7 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.label ? { string: req.label } : {}),
     ...(req.required ? { required: true } : {}),
     ...(req.translate !== undefined ? { translate: req.translate } : {}),
+    ...(req.companyDependent !== undefined ? { companyDependent: req.companyDependent } : {}),
     ...(req.digits !== undefined ? { digits: req.digits } : {}),
     ...(req.tracking !== undefined ? { tracking: req.tracking } : {}),
     // a unique value is never duplicated by copy() unless asked (the engine refuses copy: true with unique)
@@ -170,6 +186,8 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.aggregator ? { aggregator: req.aggregator } : {}),
     ...(req.currencyField ? { currencyField: req.currencyField } : {}),
     ...(req.computeExpr ? { computeExpr: req.computeExpr } : {}),
+    ...(req.inverseExpr ? { inverseExpr: req.inverseExpr } : {}),
+    ...(req.searchExpr ? { searchExpr: req.searchExpr } : {}),
     ...(req.defaultExpr ? { defaultExpr: req.defaultExpr } : {}),
     ...(req.default !== undefined ? { default: req.default } : {}),
     ...(req.help ? { help: req.help } : {}),
@@ -180,6 +198,7 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.checkCompany !== undefined ? { checkCompany: req.checkCompany } : {}),
     ...(req.writeGroups ? { writeGroups: req.writeGroups } : {}),
     ...(req.ratchet ? { ratchet: req.ratchet } : {}),
+    ...(req.groups ? { groups: req.groups } : {}),
     ...(req.store !== undefined ? { store: req.store } : {}),
     ...(req.depends ? { depends: req.depends } : {}),
     ...(req.comodel ? { comodel: req.comodel } : {}),

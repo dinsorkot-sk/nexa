@@ -3,13 +3,13 @@ import {
   type SqlDriver, type TenantHandle,
 } from '../contracts/index.js';
 import { compileOrder } from '../domain/compile.js';
+import { validateComputedRuleOptions } from '../domain/expand-computed.js';
 import { parseExpression } from '../expr/index.js';
 import { recompute } from '../orm/compute.js';
 import { EnvImpl, SUPERUSER_ID } from '../orm/env.js';
-import { ModelRegistry, tableName } from '../orm/registry.js';
-import { applyMigration, planMigration, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
+import { ModelRegistry, PRECISION_NAME_RE, tableName, validateCompanyDependentOptions } from '../orm/registry.js';
+import { applyMigration, companyValueTableName, planMigration, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
 import { withDriverLock } from '../modules/lock.js';
-import { PRECISION_NAME_RE } from '../orm/registry.js';
 import { userSecurity } from '../security/access.js';
 
 /** Custom (no-code) names must carry the `x_` prefix so they never clash with module names. */
@@ -30,6 +30,8 @@ export async function ensureMetadataTables(db: SqlDriver): Promise<void> {
         create_date TIMESTAMPTZ NOT NULL DEFAULT now())`, params: [],
     });
     await tx.query({ text: `ALTER TABLE nx_model ADD COLUMN IF NOT EXISTS expression_hooks JSONB NOT NULL DEFAULT '{}'::jsonb`, params: [] });
+    // the field that names a record (display name, name_search); NULL keeps the engine default (see orm/rec-name.ts)
+    await tx.query({ text: `ALTER TABLE nx_model ADD COLUMN IF NOT EXISTS rec_name TEXT`, params: [] });
     await tx.query({
       text: `CREATE TABLE IF NOT EXISTS nx_field (
         id SERIAL PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL, ttype TEXT NOT NULL, string TEXT, help TEXT,
@@ -51,13 +53,13 @@ export async function ensureMetadataTables(db: SqlDriver): Promise<void> {
   });
 }
 
-interface ModelRow { name: string; description: string | null; order: string | null; expression_hooks: CustomModelExpressions }
+interface ModelRow { name: string; description: string | null; order: string | null; rec_name: string | null; expression_hooks: CustomModelExpressions }
 interface FieldRow {
   model: string; name: string; ttype: FieldType; string: string | null; help: string | null;
   required: boolean; readonly: boolean; index: boolean; unique: boolean;
   default_value: unknown; selection: [string, string][] | null; comodel: string | null;
   inverse_name: string | null; relation_table: string | null; ondelete: OnDelete | null;
-  field_options: Pick<FieldDef, 'digits' | 'translate' | 'copy' | 'aggregator' | 'currencyField' | 'computeExpr' | 'defaultExpr' | 'depends' | 'store' | 'tracking' | 'checkCompany' | 'writeGroups' | 'ratchet' | 'groups'>;
+  field_options: Pick<FieldDef, 'digits' | 'translate' | 'companyDependent' | 'copy' | 'aggregator' | 'currencyField' | 'computeExpr' | 'inverseExpr' | 'searchExpr' | 'defaultExpr' | 'depends' | 'store' | 'tracking' | 'checkCompany' | 'writeGroups' | 'ratchet' | 'groups'>;
 }
 
 function rowToField(r: FieldRow): FieldDef {
@@ -65,9 +67,12 @@ function rowToField(r: FieldRow): FieldDef {
   if (r.field_options?.currencyField !== undefined) f.currencyField = r.field_options.currencyField;
   if (r.field_options?.digits !== undefined) f.digits = r.field_options.digits;
   if (r.field_options?.translate !== undefined) f.translate = r.field_options.translate;
+  if (r.field_options?.companyDependent !== undefined) f.companyDependent = r.field_options.companyDependent;
   if (r.field_options?.copy !== undefined) f.copy = r.field_options.copy;
   if (r.field_options?.aggregator !== undefined) f.aggregator = r.field_options.aggregator;
   if (r.field_options?.computeExpr !== undefined) f.computeExpr = r.field_options.computeExpr;
+  if (r.field_options?.inverseExpr !== undefined) f.inverseExpr = r.field_options.inverseExpr;
+  if (r.field_options?.searchExpr !== undefined) f.searchExpr = r.field_options.searchExpr;
   if (r.field_options?.defaultExpr !== undefined) f.defaultExpr = r.field_options.defaultExpr;
   if (r.field_options?.depends !== undefined) f.depends = r.field_options.depends;
   if (r.field_options?.store !== undefined) f.store = r.field_options.store;
@@ -98,7 +103,7 @@ function rowToField(r: FieldRow): FieldDef {
  * models not in nx_model become extensions (`extends: [name]`) appended after module defs.
  */
 export async function loadCustomDefs(db: SqlDriver): Promise<ModelDef[]> {
-  const models = await db.query<ModelRow>({ text: `SELECT name, description, "order", expression_hooks FROM nx_model ORDER BY id`, params: [] });
+  const models = await db.query<ModelRow>({ text: `SELECT name, description, "order", rec_name, expression_hooks FROM nx_model ORDER BY id`, params: [] });
   const mixinRows = await db.query<{ model: string; mixin: string }>({ text: `SELECT model, mixin FROM nx_model_mixin ORDER BY id`, params: [] });
   const mixins = new Map<string, string[]>();
   for (const r of mixinRows) mixins.set(r.model, [...(mixins.get(r.model) ?? []), r.mixin]);
@@ -118,6 +123,7 @@ export async function loadCustomDefs(db: SqlDriver): Promise<ModelDef[]> {
     ...(mixins.has(m.name) ? { extends: mixins.get(m.name)! } : {}),
     ...(m.description !== null ? { description: m.description } : {}),
     ...(m.order !== null ? { order: m.order } : {}),
+    ...(m.rec_name !== null && m.rec_name !== undefined ? { recName: m.rec_name } : {}),
     ...modelExpressions(m.expression_hooks ?? {}),
   }));
   // Extensions of module models: custom fields and/or attached mixins, one def per model.
@@ -175,8 +181,18 @@ export interface CustomModelInput {
   name: string;
   description?: string;
   order?: string;
+  /** Field that names a record (display name and `name_search`); must be one of `fields`. Default: `x_name` when present. */
+  recName?: string;
   fields?: Record<string, FieldDef>;
   expressions?: CustomModelExpressions;
+}
+
+/** A record name must be a stored text column the model owns, so it can be shown and searched. */
+function checkRecName(model: string, name: string, f: FieldDef | undefined): void {
+  if (!CUSTOM_FIELD_RE.test(name) || !f) throw new ValidationError(`Record name field '${model}.${name}' does not exist`);
+  if ((f.type !== 'char' && f.type !== 'text') || f.store === false || f.computeExpr || f.companyDependent) {
+    throw new ValidationError(`Record name field '${model}.${name}' must be a stored text (char or text) field`);
+  }
 }
 
 export interface CustomModelExpressions {
@@ -251,6 +267,7 @@ function checkLiteralDefault(model: string, name: string, f: FieldDef): void {
 function validateField(model: string, name: string, f: FieldDef): void {
   if (!CUSTOM_FIELD_RE.test(name)) throw new ValidationError(`Custom field '${model}.${name}' must match ${CUSTOM_FIELD_RE}`);
   if (!FIELD_TYPES.has(f.type)) throw new ValidationError(`Unknown field type '${String(f.type)}'`);
+  validateCompanyDependentOptions(model, name, f);
   if (f.relationTable !== undefined || f.column1 !== undefined || f.column2 !== undefined) {
     throw new ValidationError(`Custom field '${model}.${name}' cannot choose its relation table or columns`);
   }
@@ -258,6 +275,7 @@ function validateField(model: string, name: string, f: FieldDef): void {
     throw new ValidationError(`Custom field '${model}.${name}' cannot use code (default function, compute, related)`);
   }
   if (f.computeExpr !== undefined) checkExpression(f.computeExpr, `Compute '${model}.${name}'`);
+  validateComputedRuleOptions(model, name, f);
   if (f.defaultExpr !== undefined) {
     if (f.default !== undefined || f.computeExpr !== undefined) throw new ValidationError('A default expression cannot coexist with a literal default or compute expression');
     checkExpression(f.defaultExpr, `Default '${model}.${name}'`);
@@ -316,7 +334,7 @@ function validateField(model: string, name: string, f: FieldDef): void {
   if (f.ratchet !== undefined && (f.ratchet !== 'up' || !RATCHET_TYPES.has(f.type))) {
     throw new ValidationError(`ratchet 'up' on '${model}.${name}' requires a date, datetime, integer, float or monetary field`);
   }
-  if (f.default !== undefined) checkLiteralDefault(model, name, f);
+  if (f.default !== undefined && !f.companyDependent) checkLiteralDefault(model, name, f);
   if (f.selection && !f.selection.every((p) => Array.isArray(p) && p.length === 2 && p.every((s) => typeof s === 'string'))) {
     throw new ValidationError(`Invalid selection for '${model}.${name}'`);
   }
@@ -351,15 +369,30 @@ export class MetadataStore {
     const fields = input.fields ?? {};
     for (const [n, f] of Object.entries(fields)) validateField(input.name, n, f);
     const expressions = modelExpressions(input.expressions ?? {});
+    if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
     await this.change(async (tx) => {
       const dup = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [input.name] });
       if (dup.length || this.registry.models.has(input.name)) throw new ValidationError(`Model '${input.name}' already exists`);
       await tx.query({
-        text: `INSERT INTO nx_model (name, description, "order", expression_hooks) VALUES ($1, $2, $3, $4::jsonb)`,
-        params: [input.name, input.description ?? null, input.order ?? null, JSON.stringify(expressions)],
+        text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        params: [input.name, input.description ?? null, input.order ?? null, input.recName ?? null, JSON.stringify(expressions)],
       });
       for (const [n, f] of Object.entries(fields)) await this.insertField(tx, input.name, n, f);
       await afterInsert?.(tx);
+    });
+  }
+
+  /**
+   * Choose the field that names the records of a custom model (display name and `name_search`), or pass null to go back
+   * to the default. The field must already exist on the model and be a stored char/text field.
+   */
+  async setModelRecName(model: string, field: string | null): Promise<void> {
+    await this.change(async (tx) => {
+      const target = this.registry.models.get(model);
+      const rows = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [model] });
+      if (!target || !rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
+      if (field !== null) checkRecName(model, field, target.def.fields[field]);
+      await tx.query({ text: `UPDATE nx_model SET rec_name = $2 WHERE name = $1`, params: [model, field] });
     });
   }
 
@@ -378,9 +411,12 @@ export class MetadataStore {
     validateField(model, name, def);
     await this.change(async (tx) => {
       if (!this.registry.models.has(model)) throw new ValidationError(`Unknown model '${model}'`);
-      if (this.registry.get(model).fields.has(name)) throw new ValidationError(`Field '${model}.${name}' already exists`);
+      const target = this.registry.get(model);
+      if (target.fields.has(name) || target.companyDependentFields?.has(name)) {
+        throw new ValidationError(`Field '${model}.${name}' already exists`);
+      }
       // a DB-level cascade would delete module-owned rows around ACLs, rules, hooks and immutability
-      if (def.ondelete === 'cascade' && this.registry.get(model).def.origin !== 'custom') {
+      if (def.ondelete === 'cascade' && target.def.origin !== 'custom') {
         throw new ValidationError(`ondelete 'cascade' is only allowed on custom models; '${model}' is module-owned (use 'restrict' or 'set null')`);
       }
       await this.insertField(tx, model, name, def);
@@ -393,17 +429,27 @@ export class MetadataStore {
 
   async removeField(model: string, name: string, opts: DestructiveOptions): Promise<void> {
     let table: string | null = null;
+    const dropTables: string[] = [];
     await this.change(async (tx) => {
       // resolve the table inside the transaction, from the registry as it stands now
-      table = this.registry.models.get(model)?.table ?? null;
+      const target = this.registry.models.get(model);
+      table = target?.table ?? null;
+      if (table && target?.companyDependentFields?.has(name)) dropTables.push(companyValueTableName(table, name));
       const del = await tx.query({ text: `DELETE FROM nx_field WHERE model = $1 AND name = $2 RETURNING id`, params: [model, name] });
       if (!del.length) throw new ValidationError(`No custom field '${model}.${name}'`);
+      // the record name falls back to the default when its field goes away
+      await tx.query({ text: `UPDATE nx_model SET rec_name = NULL WHERE name = $1 AND rec_name = $2`, params: [model, name] });
       if (!table) throw new ValidationError(`Model '${model}' has no table`);
-    }, { destructive: opts, target: (op) => op.kind === 'drop_column' && op.table === table && op.column === name });
+    }, {
+      destructive: opts, dropTables,
+      target: (op) => dropTables.length ? op.kind === 'drop_table' && dropTables.includes(op.table)
+        : op.kind === 'drop_column' && op.table === table && op.column === name,
+    });
   }
 
   async removeModel(name: string, opts: DestructiveOptions): Promise<void> {
     const table = this.registry.models.get(name)?.table ?? tableName(name);
+    const dropTables: string[] = [];
     await this.change(async (tx) => {
       const del = await tx.query({ text: `DELETE FROM nx_model WHERE name = $1 RETURNING id`, params: [name] });
       if (!del.length) throw new ValidationError(`No custom model '${name}'`);
@@ -415,7 +461,11 @@ export class MetadataStore {
       }
       await tx.query({ text: `DELETE FROM nx_field WHERE model = $1`, params: [name] });
       await tx.query({ text: `DELETE FROM nx_model_mixin WHERE model = $1`, params: [name] });
-    }, { destructive: opts, target: (op) => op.kind === 'drop_table' && op.table === table, dropTables: [table] });
+      for (const field of this.registry.models.get(name)?.companyDependentFields?.keys() ?? []) {
+        dropTables.push(companyValueTableName(table, field));
+      }
+      dropTables.push(table);
+    }, { destructive: opts, target: (op) => op.kind === 'drop_table' && dropTables.includes(op.table), dropTables });
   }
 
   /**
@@ -490,7 +540,11 @@ export class MetadataStore {
   }
 
   async list(): Promise<ModelDef[]> {
-    return loadCustomDefs(this.db);
+    const defs = await loadCustomDefs(this.db);
+    // This inventory backs Studio; staged fields are only visible to the schema loader.
+    return defs.map((def) => ({
+      ...def, fields: Object.fromEntries(Object.entries(def.fields).filter(([, field]) => !field.companyDependent)),
+    }));
   }
 
   private async initializeStoredExpression(
@@ -533,8 +587,8 @@ export class MetadataStore {
         f.selection ? JSON.stringify(f.selection) : null,
         f.comodel ?? null, f.inverseName ?? null, f.relationTable ?? null, f.ondelete ?? null,
         JSON.stringify({
-          digits: f.digits, translate: f.translate, copy: f.copy, aggregator: f.aggregator, currencyField: f.currencyField,
-          computeExpr: f.computeExpr, defaultExpr: f.defaultExpr, depends: f.depends, store: f.store, tracking: f.tracking,
+          digits: f.digits, translate: f.translate, companyDependent: f.companyDependent, copy: f.copy, aggregator: f.aggregator, currencyField: f.currencyField,
+          computeExpr: f.computeExpr, inverseExpr: f.inverseExpr, searchExpr: f.searchExpr, defaultExpr: f.defaultExpr, depends: f.depends, store: f.store, tracking: f.tracking,
           checkCompany: f.checkCompany, writeGroups: f.writeGroups, ratchet: f.ratchet, groups: f.groups,
         }),
       ],

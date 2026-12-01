@@ -2,6 +2,7 @@ import { ValidationError, type AccessRule, type ModelDef, type ModuleManifest, t
 import type { EnvImpl } from '../orm/env.js';
 import { TEMPLATE_LIMITS, validateTemplate } from '../mail/template.js';
 import { ReportService } from './service.js';
+import { parsePdfLayout } from './layout.js';
 
 const SYSTEM = 'base.group_system';
 const USER = 'base.group_user';
@@ -9,7 +10,7 @@ const all = { read: true, write: true, create: true, unlink: true };
 const readOnly = { read: true, write: false, create: false, unlink: false };
 
 async function validateReports(records: Recordset): Promise<void> {
-  const rows = await records.env.sudo().model('ir.actions.report').browse([...records.ids]).read(['name', 'model_name', 'body_html']);
+  const rows = await records.env.sudo().model('ir.actions.report').browse([...records.ids]).read(['name', 'model_name', 'body_html', 'paper_format']);
   const registry = (records.env as EnvImpl).registry;
   for (const row of rows) {
     if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 200) throw new ValidationError('Report name is required');
@@ -18,6 +19,7 @@ async function validateReports(records: Recordset): Promise<void> {
     }
     if (typeof row.body_html !== 'string') throw new ValidationError('Report template must be text');
     validateTemplate({ body_html: row.body_html });
+    parsePdfLayout(row.paper_format);
   }
 }
 
@@ -42,9 +44,10 @@ export const reportModels: ModelDef[] = [{
     name: { type: 'char' as const, required: true, string: 'Report Name' },
     model_name: { type: 'char' as const, required: true, string: 'Model' },
     body_html: { type: 'html' as const, required: true, string: 'HTML Template' },
+    paper_format: { type: 'json' as const, string: 'Paper Format' },
     active: { type: 'boolean' as const, default: true },
   },
-  constraints: [{ name: 'report_template_valid', check: validateReports, fields: ['name', 'model_name', 'body_html'] }],
+  constraints: [{ name: 'report_template_valid', check: validateReports, fields: ['name', 'model_name', 'body_html', 'paper_format'] }],
   methods: { render_html: renderHtml },
 }];
 

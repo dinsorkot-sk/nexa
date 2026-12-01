@@ -1,7 +1,8 @@
 {
  "name": "th_accounting",
- "version": "1.0.0",
- "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes, WHT)",
+ "version": "1.3.0",
+ "freshFrom": "1.3.0",
+ "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes)",
  "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
  "modules": [
   "base",
@@ -20,6 +21,224 @@
  },
  "steps": [
   {
+   "record": {
+    "id": "group_sales_user",
+    "model": "res.groups",
+    "values": {
+     "name": "Sales User",
+     "code": "th_acc.sales_user",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_user"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_sales_manager",
+    "model": "res.groups",
+    "values": {
+     "name": "Sales Manager",
+     "code": "th_acc.sales_manager",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_accountant",
+    "model": "res.groups",
+    "values": {
+     "name": "Accountant",
+     "code": "th_acc.accountant",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_user"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "group_acc_manager",
+    "model": "res.groups",
+    "values": {
+     "name": "Accounting Manager",
+     "code": "th_acc.acc_manager",
+     "implied_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "model": {
+    "name": "x_sales_team",
+    "description": "Sales teams"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_name",
+    "type": "char",
+    "label": "ชื่อทีม",
+    "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_manager_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "ผู้จัดการทีม"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sales_team",
+    "name": "x_member_ids",
+    "type": "many2many",
+    "comodel": "res.users",
+    "label": "สมาชิกทีม"
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_sales",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team sales user",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team accountant",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team accounting manager",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sales_team_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sales_team settings admin",
+     "model_name": "x_sales_team",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
    "model": {
     "name": "x_ledger_account",
     "description": "Ledger accounts"
@@ -27,10 +246,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_account",
+    "id": "access_x_ledger_account_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_account users",
+     "name": "x_ledger_account accountant",
+     "model_name": "x_ledger_account",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_account_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_account accounting manager",
+     "model_name": "x_ledger_account",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_account_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_account settings admin",
      "model_name": "x_ledger_account",
      "group_id": {
       "$search": {
@@ -39,7 +292,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -57,7 +310,7 @@
     "name": "x_code",
     "type": "char",
     "required": true,
-    "label": "Code"
+    "label": "รหัสบัญชี"
    }
   },
   {
@@ -65,7 +318,7 @@
     "model": "x_ledger_account",
     "name": "x_name",
     "type": "char",
-    "label": "Name"
+    "label": "ชื่อบัญชี"
    }
   },
   {
@@ -74,7 +327,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -84,7 +338,8 @@
     "type": "char",
     "unique": true,
     "store": true,
-    "computeExpr": "x_code + ':' + x_company_id"
+    "computeExpr": "x_code + ':' + x_company_id",
+    "label": "รหัสอ้างอิง"
    }
   },
   {
@@ -92,7 +347,8 @@
     "model": "x_ledger_account",
     "name": "x_active",
     "type": "boolean",
-    "default": true
+    "default": true,
+    "label": "ใช้งานอยู่"
    }
   },
   {
@@ -100,7 +356,8 @@
     "model": "x_ledger_account",
     "name": "x_deprecated",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "เลิกใช้"
    }
   },
   {
@@ -108,7 +365,8 @@
     "model": "x_ledger_account",
     "name": "x_reconcile",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "กระทบยอดได้"
    }
   },
   {
@@ -116,7 +374,8 @@
     "model": "x_ledger_account",
     "name": "x_partner_required",
     "type": "boolean",
-    "default": false
+    "default": false,
+    "label": "ต้องระบุลูกค้า"
    }
   },
   {
@@ -126,7 +385,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "restrict",
-    "label": "Receivable account"
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -134,7 +393,7 @@
     "model": "res.company",
     "name": "x_vat",
     "type": "char",
-    "label": "Tax ID"
+    "label": "เลขประจำตัวผู้เสียภาษี"
    }
   },
   {
@@ -142,7 +401,206 @@
     "model": "res.company",
     "name": "x_branch",
     "type": "char",
-    "label": "Branch (00000 = head office)"
+    "label": "สาขา (00000 = สำนักงานใหญ่)"
+   }
+  },
+  {
+   "model": {
+    "name": "x_period_lock",
+    "description": "Accounting lock date"
+   }
+  },
+  {
+   "field": {
+    "model": "x_period_lock",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "unique": true,
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_period_lock",
+    "name": "x_lock_date",
+    "type": "date",
+    "ratchet": "up",
+    "writeGroups": [
+     "th_acc.acc_manager"
+    ],
+    "label": "ล็อกถึงวันที่ (รวมวันนั้น)"
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock accountant",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock accounting manager",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_period_lock_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_period_lock settings admin",
+     "model_name": "x_period_lock",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": true,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock companies",
+     "model_name": "x_period_lock",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock_system",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock settings admin cannot change rows",
+     "model_name": "x_period_lock",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_system"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "id",
+        "=",
+        0
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_period_lock_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_period_lock accounting manager changes rows",
+     "model_name": "x_period_lock",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "field": {
+    "model": "res.company",
+    "name": "x_lock_id",
+    "type": "many2one",
+    "comodel": "x_period_lock",
+    "ondelete": "set null",
+    "label": "รายการล็อกงวดบัญชี"
+   }
+  },
+  {
+   "field": {
+    "model": "res.company",
+    "name": "x_revenue_account_id",
+    "type": "many2one",
+    "comodel": "x_ledger_account",
+    "ondelete": "set null",
+    "label": "บัญชีรายได้ของใบสั่งขาย"
    }
   },
   {
@@ -150,7 +608,7 @@
     "model": "res.partner",
     "name": "x_vat",
     "type": "char",
-    "label": "Tax ID"
+    "label": "เลขประจำตัวผู้เสียภาษี"
    }
   },
   {
@@ -158,31 +616,7 @@
     "model": "res.partner",
     "name": "x_branch",
     "type": "char",
-    "label": "Branch (00000 = head office)"
-   }
-  },
-  {
-   "field": {
-    "model": "res.company",
-    "name": "x_hard_lock",
-    "type": "date",
-    "ratchet": "up",
-    "writeGroups": [
-     "base.group_system"
-    ],
-    "label": "Hard lock date"
-   }
-  },
-  {
-   "field": {
-    "model": "res.company",
-    "name": "x_soft_lock",
-    "type": "date",
-    "ratchet": "up",
-    "writeGroups": [
-     "base.group_system"
-    ],
-    "label": "Soft lock date"
+    "label": "สาขา (00000 = สำนักงานใหญ่)"
    }
   },
   {
@@ -192,7 +626,7 @@
     "type": "many2one",
     "comodel": "account.tax",
     "ondelete": "set null",
-    "label": "Output VAT tax"
+    "label": "ภาษีขาย"
    }
   },
   {
@@ -202,7 +636,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "set null",
-    "label": "Output VAT account"
+    "label": "บัญชีภาษีขาย"
    }
   },
   {
@@ -212,7 +646,7 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "ondelete": "set null",
-    "label": "Withholding tax receivable account"
+    "label": "บัญชีภาษีหัก ณ ที่จ่ายรอรับ"
    }
   },
   {
@@ -223,10 +657,61 @@
   },
   {
    "record": {
-    "id": "access_x_sale_order",
+    "id": "access_x_sale_order_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_sale_order users",
+     "name": "x_sale_order sales user",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order accountant",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order accounting manager",
+     "model_name": "x_sale_order",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order settings admin",
      "model_name": "x_sale_order",
      "group_id": {
       "$search": {
@@ -235,7 +720,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -253,7 +738,32 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order",
+    "name": "x_user_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "พนักงานขาย",
+    "defaultExpr": "user.id",
+    "writeGroups": [
+     "th_acc.sales_manager",
+     "th_acc.accountant",
+     "base.group_system"
+    ]
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order",
+    "name": "x_team_id",
+    "type": "many2one",
+    "comodel": "x_sales_team",
+    "label": "ทีมขาย"
    }
   },
   {
@@ -262,7 +772,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -271,7 +782,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -280,7 +792,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -288,7 +801,8 @@
     "model": "x_sale_order",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -299,19 +813,20 @@
     "selection": [
      [
       "draft",
-      "Quotation"
+      "ใบเสนอราคา"
      ],
      [
       "sale",
-      "Sales order"
+      "ใบสั่งขาย"
      ],
      [
       "invoiced",
-      "Invoiced"
+      "ออกใบแจ้งหนี้แล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -322,10 +837,61 @@
   },
   {
    "record": {
-    "id": "access_x_sale_order_line",
+    "id": "access_x_sale_order_line_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_sale_order_line users",
+     "name": "x_sale_order_line sales user",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line accountant",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line accounting manager",
+     "model_name": "x_sale_order_line",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_sale_order_line_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_sale_order_line settings admin",
      "model_name": "x_sale_order_line",
      "group_id": {
       "$search": {
@@ -334,7 +900,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -353,7 +919,8 @@
     "type": "many2one",
     "comodel": "x_sale_order",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "ใบสั่งขาย"
    }
   },
   {
@@ -361,7 +928,8 @@
     "model": "x_sale_order_line",
     "name": "x_name",
     "type": "char",
-    "required": true
+    "required": true,
+    "label": "รายละเอียด"
    }
   },
   {
@@ -370,7 +938,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -378,7 +947,8 @@
     "model": "x_sale_order_line",
     "name": "x_qty",
     "type": "float",
-    "default": 1
+    "default": 1,
+    "label": "จำนวน"
    }
   },
   {
@@ -386,7 +956,12 @@
     "model": "x_sale_order_line",
     "name": "x_price_unit",
     "type": "float",
-    "default": 0
+    "digits": [
+     16,
+     2
+    ],
+    "default": 0,
+    "label": "ราคาต่อหน่วย"
    }
   },
   {
@@ -394,8 +969,13 @@
     "model": "x_sale_order_line",
     "name": "x_subtotal",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
-    "computeExpr": "round(x_qty * x_price_unit, 2)"
+    "computeExpr": "round(x_qty * x_price_unit, 2)",
+    "label": "ยอดก่อนภาษี"
    }
   },
   {
@@ -404,7 +984,17 @@
     "name": "x_tax_id",
     "type": "many2one",
     "comodel": "account.tax",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_sale_order_line",
+    "name": "x_account_ok",
+    "type": "boolean",
+    "computeExpr": "x_account_id == x_order_id.x_company_id.x_revenue_account_id",
+    "label": "บัญชีถูกต้อง"
    }
   },
   {
@@ -413,7 +1003,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_sale_order_line",
-    "inverseName": "x_order_id"
+    "inverseName": "x_order_id",
+    "label": "รายการสินค้าและบริการ"
    }
   },
   {
@@ -421,8 +1012,13 @@
     "model": "x_sale_order",
     "name": "x_amount_total",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
-    "computeExpr": "x_line_ids.sum('x_subtotal')"
+    "computeExpr": "x_line_ids.sum('x_subtotal')",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -433,10 +1029,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_full",
+    "id": "access_x_ledger_full_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_full users",
+     "name": "x_ledger_full accountant",
+     "model_name": "x_ledger_full",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_full_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_full accounting manager",
+     "model_name": "x_ledger_full",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_full_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_full settings admin",
      "model_name": "x_ledger_full",
      "group_id": {
       "$search": {
@@ -445,7 +1075,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -465,11 +1095,12 @@
     "selection": [
      [
       "locked",
-      "Locked"
+      "ล็อกแล้ว"
      ]
     ],
     "default": "locked",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -480,10 +1111,61 @@
   },
   {
    "record": {
-    "id": "access_x_invoice",
+    "id": "access_x_invoice_sales",
     "model": "ir.model.access",
     "values": {
-     "name": "x_invoice users",
+     "name": "x_invoice sales user",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_sales_user"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice accountant",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice accounting manager",
+     "model_name": "x_invoice",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice settings admin",
      "model_name": "x_invoice",
      "group_id": {
       "$search": {
@@ -492,7 +1174,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -510,7 +1192,32 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_user_id",
+    "type": "many2one",
+    "comodel": "res.users",
+    "label": "พนักงานขาย",
+    "defaultExpr": "user.id",
+    "writeGroups": [
+     "th_acc.sales_manager",
+     "th_acc.accountant",
+     "base.group_system"
+    ]
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_team_id",
+    "type": "many2one",
+    "comodel": "x_sales_team",
+    "label": "ทีมขาย"
    }
   },
   {
@@ -519,7 +1226,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -528,7 +1236,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -537,7 +1246,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -545,7 +1255,8 @@
     "model": "x_invoice",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -556,15 +1267,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -575,19 +1287,20 @@
     "selection": [
      [
       "invoice",
-      "Tax invoice"
+      "ใบกำกับภาษี"
      ],
      [
       "refund",
-      "Credit note"
+      "ใบลดหนี้"
      ],
      [
       "debit",
-      "Debit note"
+      "ใบเพิ่มหนี้"
      ]
     ],
     "default": "invoice",
-    "required": true
+    "required": true,
+    "label": "ประเภท"
    }
   },
   {
@@ -596,7 +1309,7 @@
     "name": "x_name",
     "type": "char",
     "unique": true,
-    "label": "Number"
+    "label": "เลขที่"
    }
   },
   {
@@ -605,7 +1318,8 @@
     "name": "x_order_id",
     "type": "many2one",
     "comodel": "x_sale_order",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบสั่งขาย"
    }
   },
   {
@@ -615,14 +1329,48 @@
     "type": "many2one",
     "comodel": "x_invoice",
     "ondelete": "restrict",
-    "label": "Original invoice"
+    "label": "ใบแจ้งหนี้ต้นฉบับ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_refund_ids",
+    "type": "one2many",
+    "comodel": "x_invoice",
+    "inverseName": "x_origin_id",
+    "label": "ใบลดหนี้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_is_cancel",
+    "type": "boolean",
+    "default": false,
+    "copy": false,
+    "label": "เป็นใบยกเลิกใบแจ้งหนี้ต้นฉบับ",
+    "writeGroups": [
+     "th_acc.acc_manager"
+    ]
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_cancel_counted",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_cancel == true && x_state == 'posted'",
+    "label": "นับการยกเลิกแล้ว"
    }
   },
   {
    "field": {
     "model": "x_invoice",
     "name": "x_reason",
-    "type": "char"
+    "type": "char",
+    "label": "เหตุผล"
    }
   },
   {
@@ -632,7 +1380,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -643,10 +1392,44 @@
   },
   {
    "record": {
-    "id": "access_x_invoice_item",
+    "id": "access_x_invoice_item_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_invoice_item users",
+     "name": "x_invoice_item accountant",
+     "model_name": "x_invoice_item",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_item_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice_item accounting manager",
+     "model_name": "x_invoice_item",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_invoice_item_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_invoice_item settings admin",
      "model_name": "x_invoice_item",
      "group_id": {
       "$search": {
@@ -655,7 +1438,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -674,14 +1457,16 @@
     "type": "many2one",
     "comodel": "x_invoice",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
    "field": {
     "model": "x_invoice_item",
     "name": "x_name",
-    "type": "char"
+    "type": "char",
+    "label": "รายละเอียด"
    }
   },
   {
@@ -690,7 +1475,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -698,7 +1484,12 @@
     "model": "x_invoice_item",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "digits": [
+     16,
+     2
+    ],
+    "required": true,
+    "label": "จำนวนเงิน"
    }
   },
   {
@@ -707,7 +1498,8 @@
     "name": "x_tax_id",
     "type": "many2one",
     "comodel": "account.tax",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ภาษี"
    }
   },
   {
@@ -718,19 +1510,20 @@
     "selection": [
      [
       "base",
-      "Base"
+      "มูลค่าก่อนภาษี"
      ],
      [
       "tax",
-      "Tax"
+      "ภาษี"
      ],
      [
       "receivable",
-      "Receivable"
+      "ลูกหนี้"
      ]
     ],
     "default": "base",
-    "required": true
+    "required": true,
+    "label": "บทบาทของรายการ"
    }
   },
   {
@@ -739,7 +1532,8 @@
     "name": "x_is_base",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_role == 'base'"
+    "computeExpr": "x_role == 'base'",
+    "label": "เป็นมูลค่าก่อนภาษี"
    }
   },
   {
@@ -748,7 +1542,8 @@
     "name": "x_is_tax",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_role == 'tax'"
+    "computeExpr": "x_role == 'tax'",
+    "label": "เป็นภาษี"
    }
   },
   {
@@ -756,7 +1551,8 @@
     "model": "x_invoice_item",
     "name": "x_vat_taxed",
     "type": "boolean",
-    "computeExpr": "x_tax_id != null && x_tax_id == x_invoice_id.x_company_id.x_vat_tax_id"
+    "computeExpr": "x_tax_id != null && x_tax_id == x_invoice_id.x_company_id.x_vat_tax_id",
+    "label": "คิดภาษีมูลค่าเพิ่ม"
    }
   },
   {
@@ -765,7 +1561,8 @@
     "name": "x_item_ids",
     "type": "one2many",
     "comodel": "x_invoice_item",
-    "inverseName": "x_invoice_id"
+    "inverseName": "x_invoice_id",
+    "label": "รายการในใบแจ้งหนี้"
    }
   },
   {
@@ -773,8 +1570,60 @@
     "model": "x_invoice",
     "name": "x_amount_untaxed",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
-    "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')"
+    "computeExpr": "-x_item_ids.filtered('x_is_base').sum('x_amount')",
+    "label": "ยอดก่อนภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_counted",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_type == 'refund' && x_state == 'posted'",
+    "label": "นับแล้ว"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_refunded",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "store": true,
+    "computeExpr": "x_refund_ids.filtered('x_counted').sum('x_amount_untaxed')",
+    "label": "ลดหนี้แล้ว"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_cancelled",
+    "type": "boolean",
+    "store": true,
+    "label": "ยกเลิกแล้ว",
+    "computeExpr": "x_refund_ids.filtered('x_cancel_counted').count() > 0"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_refundable",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "computeExpr": "x_type == 'invoice' && abs(x_amount_untaxed) - abs(x_refunded) > 0.01 ? round(abs(x_amount_untaxed) - abs(x_refunded) - 0.01, 2) : 0",
+    "label": "ลดหนี้ได้อีก"
    }
   },
   {
@@ -782,8 +1631,13 @@
     "model": "x_invoice",
     "name": "x_amount_tax",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
-    "computeExpr": "-x_item_ids.filtered('x_is_tax').sum('x_amount')"
+    "computeExpr": "-x_item_ids.filtered('x_is_tax').sum('x_amount')",
+    "label": "ภาษีมูลค่าเพิ่ม"
    }
   },
   {
@@ -791,8 +1645,13 @@
     "model": "x_invoice",
     "name": "x_amount_total",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "store": true,
-    "computeExpr": "x_amount_untaxed + x_amount_tax"
+    "computeExpr": "x_amount_untaxed + x_amount_tax",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -803,10 +1662,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_move",
+    "id": "access_x_ledger_move_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_move users",
+     "name": "x_ledger_move accountant",
+     "model_name": "x_ledger_move",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_move_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_move accounting manager",
+     "model_name": "x_ledger_move",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_move_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_move settings admin",
      "model_name": "x_ledger_move",
      "group_id": {
       "$search": {
@@ -815,7 +1708,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -833,7 +1726,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -842,7 +1736,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -851,7 +1746,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -860,7 +1756,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -868,7 +1765,8 @@
     "model": "x_ledger_move",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -876,14 +1774,16 @@
     "model": "x_ledger_move",
     "name": "x_name",
     "type": "char",
-    "unique": true
+    "unique": true,
+    "label": "ชื่อรายการ"
    }
   },
   {
    "field": {
     "model": "x_ledger_move",
     "name": "x_ref",
-    "type": "char"
+    "type": "char",
+    "label": "อ้างอิง"
    }
   },
   {
@@ -894,15 +1794,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -911,7 +1812,8 @@
     "name": "x_invoice_id",
     "type": "many2one",
     "comodel": "x_invoice",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
@@ -922,10 +1824,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_line",
+    "id": "access_x_ledger_line_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_line users",
+     "name": "x_ledger_line accountant",
+     "model_name": "x_ledger_line",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_line_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_line accounting manager",
+     "model_name": "x_ledger_line",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_line_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_line settings admin",
      "model_name": "x_ledger_line",
      "group_id": {
       "$search": {
@@ -934,7 +1870,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -954,15 +1890,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -972,7 +1909,8 @@
     "type": "many2one",
     "comodel": "x_ledger_move",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "รายการสมุดรายวัน"
    }
   },
   {
@@ -983,7 +1921,8 @@
     "comodel": "x_ledger_account",
     "required": true,
     "ondelete": "restrict",
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -992,7 +1931,8 @@
     "name": "x_invoice_id",
     "type": "many2one",
     "comodel": "x_invoice",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ใบแจ้งหนี้"
    }
   },
   {
@@ -1001,7 +1941,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -1010,7 +1951,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -1019,7 +1961,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -1028,7 +1971,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -1037,7 +1981,8 @@
     "name": "x_debit",
     "type": "monetary",
     "currencyField": "x_company_currency_id",
-    "default": 0
+    "default": 0,
+    "label": "เดบิต"
    }
   },
   {
@@ -1046,7 +1991,8 @@
     "name": "x_credit",
     "type": "monetary",
     "currencyField": "x_company_currency_id",
-    "default": 0
+    "default": 0,
+    "label": "เครดิต"
    }
   },
   {
@@ -1054,7 +2000,8 @@
     "model": "x_ledger_line",
     "name": "x_amount_currency",
     "type": "monetary",
-    "currencyField": "x_currency_id"
+    "currencyField": "x_currency_id",
+    "label": "จำนวนเงินตามสกุล"
    }
   },
   {
@@ -1063,7 +2010,8 @@
     "name": "x_balance",
     "type": "monetary",
     "store": true,
-    "computeExpr": "float_round(x_debit - x_credit, 0.01)"
+    "computeExpr": "float_round(x_debit - x_credit, 0.01)",
+    "label": "ยอดสุทธิ"
    }
   },
   {
@@ -1071,21 +2019,32 @@
     "model": "x_ledger_line",
     "name": "x_match_amount",
     "type": "monetary",
-    "currencyField": "x_company_currency_id"
+    "currencyField": "x_company_currency_id",
+    "label": "ยอดที่กระทบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_line",
     "name": "x_residual",
-    "type": "float"
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดค้างชำระ"
    }
   },
   {
    "field": {
     "model": "x_ledger_line",
     "name": "x_residual_currency",
-    "type": "float"
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดค้างชำระ (ตามสกุลเงิน)"
    }
   },
   {
@@ -1094,7 +2053,8 @@
     "name": "x_reconcilable",
     "type": "boolean",
     "store": true,
-    "computeExpr": "x_account_id.x_reconcile"
+    "computeExpr": "x_account_id.x_reconcile",
+    "label": "รอกระทบยอด"
    }
   },
   {
@@ -1103,7 +2063,8 @@
     "name": "x_full_id",
     "type": "many2one",
     "comodel": "x_ledger_full",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "การกระทบยอดครบ"
    }
   },
   {
@@ -1111,7 +2072,8 @@
     "model": "x_ledger_line",
     "name": "x_account_ok",
     "type": "boolean",
-    "computeExpr": "x_account_id.x_active && !x_account_id.x_deprecated && (!x_account_id.x_partner_required || x_partner_id != null)"
+    "computeExpr": "x_account_id.x_active && !x_account_id.x_deprecated && (!x_account_id.x_partner_required || x_partner_id != null)",
+    "label": "บัญชีถูกต้อง"
    }
   },
   {
@@ -1119,7 +2081,8 @@
     "model": "x_ledger_line",
     "name": "x_company_ok",
     "type": "boolean",
-    "computeExpr": "x_account_id.x_company_id == x_company_id && x_move_id.x_company_id == x_company_id"
+    "computeExpr": "x_account_id.x_company_id == x_company_id && x_move_id.x_company_id == x_company_id",
+    "label": "บริษัทตรงกัน"
    }
   },
   {
@@ -1127,7 +2090,8 @@
     "model": "x_ledger_line",
     "name": "x_currency_ok",
     "type": "boolean",
-    "computeExpr": "x_currency_id == x_move_id.x_currency_id && float_compare(x_balance, currency_convert(x_amount_currency, x_currency_id, x_company_currency_id, x_move_id.x_date, x_company_id), 0.01) == 0 && x_debit >= 0 && x_credit >= 0 && (x_debit == 0 || x_credit == 0)"
+    "computeExpr": "x_currency_id == x_move_id.x_currency_id && float_compare(x_balance, currency_convert(x_amount_currency, x_currency_id, x_company_currency_id, x_move_id.x_date, x_company_id), 0.01) == 0 && x_debit >= 0 && x_credit >= 0 && (x_debit == 0 || x_credit == 0)",
+    "label": "สกุลเงินตรงกัน"
    }
   },
   {
@@ -1136,7 +2100,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_move_id"
+    "inverseName": "x_move_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -1145,7 +2110,8 @@
     "name": "x_total",
     "type": "monetary",
     "store": true,
-    "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)"
+    "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)",
+    "label": "ยอดรวม"
    }
   },
   {
@@ -1154,7 +2120,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_full_id"
+    "inverseName": "x_full_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -1165,10 +2132,44 @@
   },
   {
    "record": {
-    "id": "access_x_ledger_link",
+    "id": "access_x_ledger_link_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_ledger_link users",
+     "name": "x_ledger_link accountant",
+     "model_name": "x_ledger_link",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_link_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_link accounting manager",
+     "model_name": "x_ledger_link",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_ledger_link_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_ledger_link settings admin",
      "model_name": "x_ledger_link",
      "group_id": {
       "$search": {
@@ -1177,7 +2178,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1197,11 +2198,12 @@
     "selection": [
      [
       "locked",
-      "Locked"
+      "ล็อกแล้ว"
      ]
     ],
     "default": "locked",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1211,7 +2213,8 @@
     "type": "many2one",
     "comodel": "x_ledger_line",
     "required": true,
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "รายการฝั่งบวก"
    }
   },
   {
@@ -1221,28 +2224,44 @@
     "type": "many2one",
     "comodel": "x_ledger_line",
     "required": true,
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "รายการฝั่งลบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_amount",
-    "type": "float"
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "จำนวนเงินที่กระทบ"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_positive_currency",
-    "type": "float"
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดฝั่งบวก (ตามสกุลเงิน)"
    }
   },
   {
    "field": {
     "model": "x_ledger_link",
     "name": "x_negative_currency",
-    "type": "float"
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดฝั่งลบ (ตามสกุลเงิน)"
    }
   },
   {
@@ -1251,7 +2270,8 @@
     "name": "x_line_ids",
     "type": "one2many",
     "comodel": "x_ledger_line",
-    "inverseName": "x_invoice_id"
+    "inverseName": "x_invoice_id",
+    "label": "รายการบัญชี"
    }
   },
   {
@@ -1259,7 +2279,15 @@
     "model": "x_invoice",
     "name": "x_residual",
     "type": "float",
-    "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')"
+    "digits": [
+     16,
+     2
+    ],
+    "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "label": "ยอดค้างชำระ"
    }
   },
   {
@@ -1267,7 +2295,9 @@
     "model": "x_invoice",
     "name": "x_payment_state",
     "type": "char",
-    "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))"
+    "computeExpr": "x_cancelled == true ? 'cancelled' : (x_state != 'posted' ? 'not_paid' : (float_is_zero(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency'), 0.01) ? 'paid' : (float_compare(abs(x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid')))",
+    "store": true,
+    "label": "สถานะการชำระ"
    }
   },
   {
@@ -1278,10 +2308,44 @@
   },
   {
    "record": {
-    "id": "access_x_payment",
+    "id": "access_x_payment_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_payment users",
+     "name": "x_payment accountant",
+     "model_name": "x_payment",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment accounting manager",
+     "model_name": "x_payment",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment settings admin",
      "model_name": "x_payment",
      "group_id": {
       "$search": {
@@ -1290,7 +2354,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1308,7 +2372,8 @@
     "name": "x_company_id",
     "type": "many2one",
     "comodel": "res.company",
-    "required": true
+    "required": true,
+    "label": "บริษัท"
    }
   },
   {
@@ -1317,7 +2382,8 @@
     "name": "x_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงิน"
    }
   },
   {
@@ -1326,7 +2392,8 @@
     "name": "x_company_currency_id",
     "type": "many2one",
     "comodel": "res.currency",
-    "required": true
+    "required": true,
+    "label": "สกุลเงินของบริษัท"
    }
   },
   {
@@ -1335,7 +2402,8 @@
     "name": "x_partner_id",
     "type": "many2one",
     "comodel": "res.partner",
-    "ondelete": "restrict"
+    "ondelete": "restrict",
+    "label": "ลูกค้า"
    }
   },
   {
@@ -1343,7 +2411,8 @@
     "model": "x_payment",
     "name": "x_date",
     "type": "date",
-    "required": true
+    "required": true,
+    "label": "วันที่"
    }
   },
   {
@@ -1354,15 +2423,16 @@
     "selection": [
      [
       "draft",
-      "Draft"
+      "ร่าง"
      ],
      [
       "posted",
-      "Posted"
+      "ลงบัญชีแล้ว"
      ]
     ],
     "default": "draft",
-    "required": true
+    "required": true,
+    "label": "สถานะ"
    }
   },
   {
@@ -1370,7 +2440,12 @@
     "model": "x_payment",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "digits": [
+     16,
+     2
+    ],
+    "required": true,
+    "label": "จำนวนเงินที่รับ"
    }
   },
   {
@@ -1378,8 +2453,12 @@
     "model": "x_payment",
     "name": "x_wht_amount",
     "type": "float",
+    "digits": [
+     16,
+     2
+    ],
     "default": 0,
-    "label": "Withholding tax"
+    "label": "ภาษีหัก ณ ที่จ่าย"
    }
   },
   {
@@ -1389,7 +2468,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีธนาคาร"
    }
   },
   {
@@ -1399,7 +2479,8 @@
     "type": "many2one",
     "comodel": "x_ledger_account",
     "required": true,
-    "checkCompany": true
+    "checkCompany": true,
+    "label": "บัญชีลูกหนี้"
    }
   },
   {
@@ -1410,10 +2491,44 @@
   },
   {
    "record": {
-    "id": "access_x_payment_item",
+    "id": "access_x_payment_item_accountant",
     "model": "ir.model.access",
     "values": {
-     "name": "x_payment_item users",
+     "name": "x_payment_item accountant",
+     "model_name": "x_payment_item",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_item_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment_item accounting manager",
+     "model_name": "x_payment_item",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_x_payment_item_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_payment_item settings admin",
      "model_name": "x_payment_item",
      "group_id": {
       "$search": {
@@ -1422,7 +2537,7 @@
         [
          "code",
          "=",
-         "base.group_user"
+         "base.group_system"
         ]
        ]
       }
@@ -1441,7 +2556,8 @@
     "type": "many2one",
     "comodel": "x_payment",
     "required": true,
-    "ondelete": "cascade"
+    "ondelete": "cascade",
+    "label": "การรับชำระ"
    }
   },
   {
@@ -1450,7 +2566,8 @@
     "name": "x_account_id",
     "type": "many2one",
     "comodel": "x_ledger_account",
-    "required": true
+    "required": true,
+    "label": "บัญชี"
    }
   },
   {
@@ -1458,7 +2575,12 @@
     "model": "x_payment_item",
     "name": "x_amount",
     "type": "float",
-    "required": true
+    "digits": [
+     16,
+     2
+    ],
+    "required": true,
+    "label": "จำนวนเงิน"
    }
   },
   {
@@ -1467,7 +2589,8 @@
     "name": "x_item_ids",
     "type": "one2many",
     "comodel": "x_payment_item",
-    "inverseName": "x_payment_id"
+    "inverseName": "x_payment_id",
+    "label": "รายการรับชำระ"
    }
   },
   {
@@ -1716,6 +2839,550 @@
   },
   {
    "record": {
+    "id": "rule_x_sale_order_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_own",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_team",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order x_sale_order_accountant",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_accountant_invoice",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order accountant invoices confirmed orders",
+     "model_name": "x_sale_order",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_state",
+        "in",
+        [
+         "sale",
+         "invoiced"
+        ]
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_own",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_team",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_accountant",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_accountant_edit",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_accountant_edit",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_is_cancel",
+        "!=",
+        true
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice x_invoice_acc_manager",
+     "model_name": "x_invoice",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_own",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_order_id.x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_team",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_order_id.x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sale_order_line_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sale_order_line x_sale_order_line_accountant",
+     "model_name": "x_sale_order_line",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_own",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_own",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_user"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_user_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_team",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_sales_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_team_id.x_manager_id",
+        "=",
+        {
+         "$ctx": "uid"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_accountant",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_accountant_edit",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_accountant_edit",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_invoice_id.x_is_cancel",
+        "!=",
+        true
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_invoice_item_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_invoice_item x_invoice_item_acc_manager",
+     "model_name": "x_invoice_item",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_x_sales_team",
+    "model": "ir.rule",
+    "values": {
+     "name": "x_sales_team companies",
+     "model_name": "x_sales_team",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     }
+    }
+   }
+  },
+  {
+   "record": {
     "id": "lifecycle_move",
     "model": "ir.lifecycle",
     "values": {
@@ -1843,6 +3510,30 @@
   },
   {
    "record": {
+    "id": "lifecycle_order",
+    "model": "ir.lifecycle",
+    "values": {
+     "model": "x_sale_order",
+     "state_field": "x_state",
+     "initial_state": "draft",
+     "locks": [
+      {
+       "states": [
+        "sale",
+        "invoiced"
+       ],
+       "writable": [],
+       "unlink": false,
+       "frozen_children": [
+        "x_line_ids"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
     "id": "lifecycle_payment",
     "model": "ir.lifecycle",
     "values": {
@@ -1872,11 +3563,8 @@
      "model": "x_ledger_move",
      "date": "x_date",
      "when": "x_state == 'posted'",
-     "hard": "x_company_id.x_hard_lock",
-     "soft": "x_company_id.x_soft_lock",
-     "bypass_groups": [
-      "base.group_system"
-     ]
+     "hard": "x_company_id.x_lock_id.x_lock_date",
+     "bypass_groups": []
     }
    }
   },
@@ -2000,6 +3688,10 @@
         "x_residual_currency": "x_amount_currency"
        }
       }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
      ]
     }
    }
@@ -2031,6 +3723,42 @@
       {
        "expr": "x_type == 'invoice' || (x_origin_id != null && x_reason != null)",
        "message": "Credit and debit notes need the original invoice and a reason"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_type == 'invoice'",
+       "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_state == 'posted'",
+       "message": "ใบกำกับภาษีเดิมต้องลงบัญชีแล้วจึงออกใบลดหนี้ได้"
+      },
+      {
+       "expr": "x_type != 'refund' || x_amount_untaxed < 0",
+       "message": "ใบลดหนี้ต้องมียอดก่อนภาษีติดลบ"
+      },
+      {
+       "expr": "x_type != 'refund' || (x_company_id == x_origin_id.x_company_id && x_partner_id == x_origin_id.x_partner_id && x_currency_id == x_origin_id.x_currency_id)",
+       "message": "ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินตรงกับใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
+       "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_is_cancel != true",
+       "message": "ใบยกเลิกต้องลงบัญชีด้วยปุ่มยกเลิกใบ (เฉพาะผู้จัดการบัญชี)"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed) - 0.01, 0.005) <= 0",
+       "message": "ใบลดหนี้ที่ลดจนครบเต็มจำนวนคือการยกเลิกใบกำกับภาษี ซึ่งทำได้เฉพาะผู้จัดการบัญชีและเฉพาะใบที่ยังไม่เคยถูกลดหนี้ ใบนี้ลดได้ไม่เกินยอดที่ลดได้อีก (ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
       }
      ],
      "effects": [
@@ -2041,6 +3769,134 @@
        "company": "x_company_id",
        "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
       }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_lock_check",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "lock_check",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_cancel_post",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "cancel_post",
+     "from": [
+      "draft"
+     ],
+     "to": "posted",
+     "checks": [
+      {
+       "expr": "x_is_cancel == true",
+       "message": "ใช้ได้เฉพาะใบยกเลิกใบกำกับภาษี"
+      },
+      {
+       "expr": "x_item_ids.count() >= 2",
+       "message": "Nothing to post"
+      },
+      {
+       "expr": "is_digits(x_company_id.x_vat, 13) && x_company_id.x_branch != null",
+       "message": "Seller tax ID (13 digits) and branch are required"
+      },
+      {
+       "expr": "is_digits(x_partner_id.x_vat, 13) && x_partner_id.x_branch != null",
+       "message": "Buyer tax ID (13 digits) and branch are required"
+      },
+      {
+       "expr": "x_type == 'invoice' || (x_origin_id != null && x_reason != null)",
+       "message": "Credit and debit notes need the original invoice and a reason"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_type == 'invoice'",
+       "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_state == 'posted'",
+       "message": "ใบกำกับภาษีเดิมต้องลงบัญชีแล้วจึงออกใบลดหนี้ได้"
+      },
+      {
+       "expr": "x_type != 'refund' || x_amount_untaxed < 0",
+       "message": "ใบลดหนี้ต้องมียอดก่อนภาษีติดลบ"
+      },
+      {
+       "expr": "x_type != 'refund' || (x_company_id == x_origin_id.x_company_id && x_partner_id == x_origin_id.x_partner_id && x_currency_id == x_origin_id.x_currency_id)",
+       "message": "ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินตรงกับใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || float_compare(abs(x_origin_id.x_refunded) + abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) <= 0",
+       "message": "ยอดใบลดหนี้รวมต้องไม่เกินใบกำกับภาษีเดิม (คงเหลือลดได้ ดูที่ฟิลด์ x_refundable ของใบเดิม)"
+      },
+      {
+       "expr": "x_type == 'refund'",
+       "message": "ใบยกเลิกต้องเป็นใบลดหนี้"
+      },
+      {
+       "expr": "float_compare(abs(x_amount_untaxed), abs(x_origin_id.x_amount_untaxed), 0.01) == 0",
+       "message": "ใบยกเลิกต้องมียอดเต็มจำนวนของใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "float_compare(abs(x_amount_tax), abs(x_origin_id.x_amount_tax), 0.01) == 0 && float_compare(abs(x_amount_total), abs(x_origin_id.x_amount_total), 0.01) == 0",
+       "message": "ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม (อย่าแก้รหัสภาษีหรือบรรทัดของร่างใบยกเลิก)"
+      },
+      {
+       "expr": "x_date >= x_origin_id.x_date",
+       "message": "วันที่ของใบยกเลิกต้องไม่ก่อนวันที่ของใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_receivable_id == x_origin_id.x_receivable_id",
+       "message": "บัญชีลูกหนี้ของใบยกเลิกต้องตรงกับใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_origin_id.x_payment_state == 'not_paid'",
+       "message": "ใบกำกับภาษีเดิมมีการรับชำระหรือกระทบยอดแล้ว ให้ยกเลิกการกระทบยอดก่อนจึงยกเลิกใบได้"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
+     ],
+     "effects": [
+      {
+       "type": "sequence",
+       "field": "x_name",
+       "date": "x_date",
+       "company": "x_company_id",
+       "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
+      }
+     ],
+     "groups": [
+      "th_acc.acc_manager"
      ]
     }
    }
@@ -2060,6 +3916,95 @@
       {
        "expr": "x_item_ids.count() >= 2",
        "message": "Nothing to post"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_payment_lock_check",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_payment",
+     "key": "lock_check",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_order_confirm",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_sale_order",
+     "key": "confirm",
+     "from": [
+      "draft"
+     ],
+     "to": "sale",
+     "checks": [
+      {
+       "expr": "x_line_ids.count() > 0",
+       "message": "Add at least one line before confirming"
+      },
+      {
+       "expr": "x_line_ids.all('x_account_ok')",
+       "message": "บัญชีรายได้ของทุกบรรทัดต้องเป็นบัญชีรายได้ที่บริษัทกำหนด (หรือบริษัทยังไม่ได้ตั้งบัญชีรายได้) ห้ามเลือกบัญชีอื่น"
+      }
+     ],
+     "groups": [
+      "th_acc.sales_user",
+      "th_acc.sales_manager",
+      "base.group_system"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_order_invoiced",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_sale_order",
+     "key": "invoiced",
+     "from": [
+      "sale"
+     ],
+     "to": "invoiced",
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ],
+     "checks": [
+      {
+       "expr": "x_line_ids.all('x_account_ok')",
+       "message": "บัญชีรายได้ของทุกบรรทัดต้องเป็นบัญชีรายได้ที่บริษัทกำหนด (หรือบริษัทยังไม่ได้ตั้งบัญชีรายได้) ห้ามเลือกบัญชีอื่น"
       }
      ]
     }
@@ -2110,12 +4055,8 @@
     "values": {
      "key": "th_acc.order_confirm",
      "model_name": "x_sale_order",
-     "type": "update_record",
-     "values_json": {
-      "$jsonText": {
-       "x_state": "'sale'"
-      }
-     }
+     "type": "transition",
+     "transition": "confirm"
     }
    }
   },
@@ -2149,7 +4090,9 @@
        "x_partner_id": "record.x_partner_id",
        "x_date": "record.x_date",
        "x_order_id": "record.id",
-       "x_receivable_id": "record.x_partner_id.x_receivable_id"
+       "x_receivable_id": "record.x_partner_id.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id"
       }
      },
      "lines_values_json": {
@@ -2170,12 +4113,8 @@
     "values": {
      "key": "th_acc.order_mark_invoiced",
      "model_name": "x_sale_order",
-     "type": "update_record",
-     "values_json": {
-      "$jsonText": {
-       "x_state": "'invoiced'"
-      }
-     }
+     "type": "transition",
+     "transition": "invoiced"
     }
    }
   },
@@ -2296,13 +4235,49 @@
   },
   {
    "record": {
+    "id": "action_th_acc_invoice_lock_check",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_lock_check",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "lock_check"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_th_acc_invoice_cancel_state",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_cancel_state",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "cancel_post"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_invoice_post",
     "model": "ir.actions.server",
     "values": {
      "key": "th_acc.invoice_post",
      "model_name": "x_invoice",
      "type": "multi",
-     "child_keys": "th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_state"
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_state"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_th_acc_invoice_post_cancel",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_post_cancel",
+     "model_name": "x_invoice",
+     "type": "multi",
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_cancel_state"
     }
    }
   },
@@ -2313,7 +4288,18 @@
     "values": {
      "model_name": "x_invoice",
      "action": "th_acc.invoice_post",
-     "guard": "x_state == 'draft'"
+     "guard": "x_state == 'draft' && x_is_cancel != true"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_th_acc_invoice_post_cancel",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_invoice",
+     "action": "th_acc.invoice_post_cancel",
+     "guard": "x_state == 'draft' && x_is_cancel == true"
     }
    }
   },
@@ -2337,7 +4323,47 @@
        "x_date": "today",
        "x_type": "'refund'",
        "x_origin_id": "record.id",
-       "x_receivable_id": "record.x_receivable_id"
+       "x_receivable_id": "record.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id"
+      }
+     },
+     "lines_values_json": {
+      "$jsonText": {
+       "x_name": "line.x_name",
+       "x_account_id": "line.x_account_id",
+       "x_tax_id": "line.x_tax_id",
+       "x_amount": "-line.x_amount"
+      }
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_th_acc_invoice_cancel",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_cancel",
+     "model_name": "x_invoice",
+     "type": "create_record",
+     "target_model": "x_invoice",
+     "lines_field": "x_item_ids",
+     "lines_source": "record.x_item_ids.filtered('x_is_base')",
+     "values_json": {
+      "$jsonText": {
+       "x_company_id": "record.x_company_id",
+       "x_currency_id": "record.x_currency_id",
+       "x_company_currency_id": "record.x_company_currency_id",
+       "x_partner_id": "record.x_partner_id",
+       "x_date": "today",
+       "x_type": "'refund'",
+       "x_origin_id": "record.id",
+       "x_receivable_id": "record.x_receivable_id",
+       "x_user_id": "record.x_user_id",
+       "x_team_id": "record.x_team_id",
+       "x_is_cancel": "true",
+       "x_reason": "'ยกเลิกใบกำกับภาษี'"
       }
      },
      "lines_values_json": {
@@ -2358,7 +4384,18 @@
     "values": {
      "model_name": "x_invoice",
      "action": "th_acc.credit_note",
-     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state != 'paid'"
+     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state != 'paid' && x_cancelled != true"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_th_acc_invoice_cancel",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_invoice",
+     "action": "th_acc.invoice_cancel",
+     "guard": "x_state == 'posted' && x_type == 'invoice' && x_payment_state == 'not_paid' && x_refunded == 0"
     }
    }
   },
@@ -2470,13 +4507,25 @@
   },
   {
    "record": {
+    "id": "action_th_acc_payment_lock_check",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.payment_lock_check",
+     "model_name": "x_payment",
+     "type": "transition",
+     "transition": "lock_check"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_payment_post",
     "model": "ir.actions.server",
     "values": {
      "key": "th_acc.payment_post",
      "model_name": "x_payment",
      "type": "multi",
-     "child_keys": "th_acc.payment_bank,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
+     "child_keys": "th_acc.payment_lock_check,th_acc.payment_bank,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
     }
    }
   },
@@ -2499,18 +4548,7 @@
      "key": "th_acc.payment_post_wht",
      "model_name": "x_payment",
      "type": "multi",
-     "child_keys": "th_acc.payment_bank,th_acc.payment_wht,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
-    }
-   }
-  },
-  {
-   "record": {
-    "id": "button_th_acc_payment_post_wht",
-    "model": "ir.button",
-    "values": {
-     "model_name": "x_payment",
-     "action": "th_acc.payment_post_wht",
-     "guard": "x_state == 'draft' && x_wht_amount > 0"
+     "child_keys": "th_acc.payment_lock_check,th_acc.payment_bank,th_acc.payment_wht,th_acc.payment_receivable,th_acc.payment_entry,th_acc.payment_state"
     }
    }
   },
@@ -2702,6 +4740,2178 @@
      },
      "x_wht_account_id": {
       "$ref": "acc_1157"
+     }
+    }
+   }
+  },
+  {
+   "menu": {
+    "id": "sales",
+    "name": "ขาย",
+    "sequence": 10,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "customers",
+    "name": "ลูกค้า",
+    "parent": "sales",
+    "model": "res.partner",
+    "sequence": 10,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ],
+    "domain": [
+     [
+      "user_ids",
+      "=",
+      false
+     ],
+     [
+      "owner_company_ids",
+      "=",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "orders",
+    "name": "ใบสั่งขาย",
+    "parent": "sales",
+    "model": "x_sale_order",
+    "sequence": 20,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "invoices",
+    "name": "ใบแจ้งหนี้",
+    "parent": "sales",
+    "model": "x_invoice",
+    "sequence": 30,
+    "groups": [
+     "th_acc.sales_user",
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "accounting",
+    "name": "บัญชี",
+    "sequence": 20,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "payments",
+    "name": "การรับชำระ",
+    "parent": "accounting",
+    "model": "x_payment",
+    "sequence": 10,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "reconcile",
+    "name": "กระทบยอด",
+    "parent": "accounting",
+    "model": "x_ledger_line",
+    "sequence": 20,
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "domain": [
+     [
+      "x_reconcilable",
+      "=",
+      true
+     ]
+    ],
+    "context": {
+     "nx_page": "reconcile"
+    },
+    "viewTypes": [
+     "list"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "journal",
+    "name": "สมุดรายวัน",
+    "parent": "accounting",
+    "model": "x_ledger_move",
+    "sequence": 30,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "accounts",
+    "name": "ผังบัญชี",
+    "parent": "accounting",
+    "model": "x_ledger_account",
+    "sequence": 40,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "cancel_drafts",
+    "name": "ใบยกเลิกรอลงบัญชี",
+    "parent": "accounting",
+    "model": "x_invoice",
+    "sequence": 50,
+    "groups": [
+     "th_acc.acc_manager"
+    ],
+    "domain": [
+     [
+      "x_is_cancel",
+      "=",
+      true
+     ],
+     [
+      "x_state",
+      "=",
+      "draft"
+     ]
+    ],
+    "context": {
+     "nx_flows": [
+      "cancel_invoice"
+     ]
+    },
+    "viewTypes": [
+     "list",
+     "form"
+    ]
+   }
+  },
+  {
+   "record": {
+    "id": "period_lock",
+    "model": "x_period_lock",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "update": {
+    "model": "res.company",
+    "target": {
+     "$param": "company"
+    },
+    "values": {
+     "x_lock_id": {
+      "$ref": "period_lock"
+     }
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_list",
+    "model": "res.partner",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "email"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "phone"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "city"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_search",
+    "model": "res.partner",
+    "type": "search",
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "email"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_form_sales",
+    "model": "res.partner",
+    "type": "form",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ลูกค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "email"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "phone"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "street"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "city"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "zip"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษี"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "partner_form_accounting",
+    "model": "res.partner",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ลูกค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "email"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "phone"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "street"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "city"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "zip"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษีและบัญชี"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_list",
+    "model": "x_sale_order",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_user_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_team_id"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_search",
+    "model": "x_sale_order",
+    "type": "search",
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "sale",
+        "string": "ยืนยันแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "sale"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "invoiced",
+        "string": "ออกใบแจ้งหนี้แล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "invoiced"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_form",
+    "model": "x_sale_order",
+    "type": "form",
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.order_confirm",
+          "string": "ยืนยันใบสั่งขาย",
+          "confirm": "ยืนยันใบสั่งขายนี้? หลังยืนยันแล้วจะแก้ไขไม่ได้"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.order_invoice",
+          "string": "สร้างใบแจ้งหนี้",
+          "confirm": "สร้างใบแจ้งหนี้จากใบสั่งขายนี้?"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบสั่งขาย"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "รายการสินค้า"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_line_ids"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดรวม"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_line_list",
+    "model": "x_sale_order_line",
+    "type": "list",
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_qty"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_price_unit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_subtotal"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_tax_id"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "order_line_form",
+    "model": "x_sale_order_line",
+    "type": "form",
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_qty"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_price_unit"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_tax_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_list_sales",
+    "model": "x_invoice",
+    "type": "list",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_type"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_payment_state",
+        "widget": "nx_payment_state"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_search_sales",
+    "model": "x_invoice",
+    "type": "search",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "cancelled",
+        "string": "ยกเลิกแล้ว",
+        "domain": [
+         [
+          "x_payment_state",
+          "=",
+          "cancelled"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_sales",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.sales_user"
+    ],
+    "priority": 20,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบแจ้งหนี้"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_type"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_order_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดเงิน"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_untaxed"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_tax"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_payment_state",
+            "widget": "nx_payment_state"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_list_accounting",
+    "model": "x_invoice",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_type"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount_total"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_payment_state",
+        "widget": "nx_payment_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_residual"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_search_accounting",
+    "model": "x_invoice",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "cancelled",
+        "string": "ยกเลิกแล้ว",
+        "domain": [
+         [
+          "x_payment_state",
+          "=",
+          "cancelled"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "unpaid",
+        "string": "ค้างชำระ",
+        "domain": [
+         [
+          "x_payment_state",
+          "in",
+          [
+           "not_paid",
+           "partial"
+          ]
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "credit_notes",
+        "string": "ใบลดหนี้/ยกเลิก",
+        "domain": [
+         [
+          "x_type",
+          "=",
+          "refund"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_accounting",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "priority": 10,
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.invoice_post",
+          "string": "ลงบัญชี",
+          "confirm": "ลงบัญชีใบแจ้งหนี้นี้? หลังลงบัญชีแล้วจะแก้ไขไม่ได้"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.credit_note",
+          "string": "ออกใบลดหนี้",
+          "confirm": "สร้างใบลดหนี้ร่างจากใบกำกับภาษีนี้?"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบแจ้งหนี้"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_type"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_order_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_origin_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_is_cancel"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_reason"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_user_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_team_id"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ยอดเงิน"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_untaxed"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_tax"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount_total"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_payment_state",
+            "widget": "nx_payment_state"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_residual"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_refunded"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_refundable",
+            "widget": "nx_refundable"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_cancelled"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "รายการ"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_item_ids"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_form_acc_manager",
+    "model": "x_invoice",
+    "type": "form",
+    "groups": [
+     "th_acc.acc_manager"
+    ],
+    "priority": 5,
+    "inherit": {
+     "from": "invoice_form_accounting",
+     "patches": [
+      {
+       "target": "header",
+       "position": "inside",
+       "node": {
+        "tag": "button",
+        "attrs": {
+         "name": "th_acc.invoice_post_cancel",
+         "string": "ลงบัญชีใบยกเลิก",
+         "confirm": "ลงบัญชีใบยกเลิกนี้ ซึ่งจะยกเลิกใบกำกับภาษีเดิมทั้งใบ?"
+        }
+       }
+      },
+      {
+       "target": "header",
+       "position": "inside",
+       "node": {
+        "tag": "button",
+        "attrs": {
+         "name": "th_acc.invoice_cancel",
+         "string": "ยกเลิกใบกำกับภาษี",
+         "confirm": "สร้างใบยกเลิกร่างสำหรับใบกำกับภาษีนี้? ต้องลงบัญชีใบยกเลิกอีกครั้งจึงจะมีผล",
+         "flow": "cancel_invoice"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_item_list",
+    "model": "x_invoice_item",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_tax_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_role"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "invoice_item_form",
+    "model": "x_invoice_item",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_account_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_tax_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_list",
+    "model": "x_payment",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_amount"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_search",
+    "model": "x_payment",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "posted",
+        "string": "ลงบัญชีแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "posted"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "payment_form",
+    "model": "x_payment",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.payment_post",
+          "string": "ลงบัญชีการรับชำระ",
+          "confirm": "ลงบัญชีการรับชำระนี้? หลังลงบัญชีแล้วจะแก้ไขไม่ได้"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "การรับชำระ"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_partner_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_currency_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_amount"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_bank_account_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_receivable_id"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "ledger_line_list",
+    "model": "x_ledger_line",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_move_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_invoice_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_debit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_credit"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_residual"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "ledger_line_search",
+    "model": "x_ledger_line",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_partner_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_account_id"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "open",
+        "string": "ยังไม่กระทบยอด",
+        "domain": [
+         [
+          "x_reconcilable",
+          "=",
+          true
+         ],
+         [
+          "x_residual",
+          "!=",
+          0
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_order_line_account",
+    "model": "ir.default",
+    "perCompany": true,
+    "values": {
+     "model_name": "x_sale_order_line",
+     "field_name": "x_account_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_4000"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "update": {
+    "model": "res.company",
+    "target": {
+     "$param": "company"
+    },
+    "values": {
+     "x_revenue_account_id": {
+      "$ref": "acc_4000"
+     }
+    }
+   }
+  },
+  {
+   "recName": {
+    "model": "x_sales_team",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_ledger_account",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_sale_order_line",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_invoice",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_invoice_item",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_ledger_move",
+    "field": "x_name"
+   }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_sale_order_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_sale_order",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_invoice_receivable_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_invoice",
+     "field_name": "x_receivable_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_1100"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_company_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_company_id",
+     "value_json": {
+      "$jsonText": {
+       "$param": "company"
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_company_currency_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_company_currency_id",
+     "value_json": {
+      "$jsonText": {
+       "$search": {
+        "model": "res.currency",
+        "domain": [
+         [
+          "name",
+          "=",
+          "THB"
+         ],
+         [
+          "active",
+          "in",
+          [
+           true,
+           false
+          ]
+         ]
+        ]
+       }
+      }
+     },
+     "company_id": {
+      "$param": "company"
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "default_payment_receivable_id",
+    "model": "ir.default",
+    "perCompany": true,
+    "noupdate": true,
+    "values": {
+     "model_name": "x_payment",
+     "field_name": "x_receivable_id",
+     "value_json": {
+      "$jsonText": {
+       "$ref": "acc_1100"
+      }
+     },
+     "company_id": {
+      "$param": "company"
      }
     }
    }

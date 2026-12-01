@@ -1,5 +1,7 @@
-import { EngineError, type FieldDef, type ModelDef, type Registry, type ResolvedModel } from '../contracts/index.js';
+import { EngineError, ValidationError, type FieldDef, type FieldType, type ModelDef, type Registry, type ResolvedModel } from '../contracts/index.js';
 import { extractDependencies, isImpureHelper, parseExpression, type ExprNode } from '../expr/index.js';
+
+import { validateComputedRuleOptions, isComputedRuleScalar } from '../domain/expand-computed.js';
 
 export type ResolvedField = FieldDef & { name: string; model: string };
 
@@ -16,6 +18,49 @@ const MAGIC_FIELDS: Record<string, FieldDef> = {
 export const PRECISION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 _.\-/]{0,63}$/;
 const NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 const FIELD_RE = /^[a-z][a-z0-9_]*$/;
+export const COMPANY_VALUES_PREFIX = 'nx_company_value_';
+const COMPANY_VALUE_TYPES = new Set<FieldType>([
+  'char', 'text', 'html', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one',
+]);
+const COMPANY_VALUE_SYSTEM_FIELDS = new Set(['name', 'display_name', 'active', 'company_id', 'parent_id', 'parent_path']);
+
+/** Used before metadata is serialized as JSON, and again for persisted and module definitions. */
+export function validateCompanyDependentOptions(model: string, name: string, f: FieldDef): void {
+  const label = `${model}.${name}`;
+  if (f.companyDependent !== undefined && typeof f.companyDependent !== 'boolean') {
+    throw new ValidationError(`Invalid companyDependent flag on '${label}'`);
+  }
+  if (!f.companyDependent) return;
+  if (!COMPANY_VALUE_TYPES.has(f.type) || Object.hasOwn(MAGIC_FIELDS, name) || COMPANY_VALUE_SYSTEM_FIELDS.has(name)) {
+    throw new ValidationError(`'${label}' is not eligible for company-dependent storage`);
+  }
+  if (f.required || f.unique || f.translate || f.compute || f.computeExpr !== undefined || f.related
+    || f.store === false || f.depends?.length || f.defaultExpr !== undefined || f.currencyField
+    || typeof f.digits === 'string' || f.tracking || f.ratchet || f.aggregator) {
+    throw new ValidationError(`Unsupported options on company-dependent field '${label}'`);
+  }
+  if (f.ondelete !== undefined && (f.type !== 'many2one' || !['set null', 'restrict'].includes(f.ondelete))) {
+    throw new ValidationError(`Company-dependent field '${label}' supports only many2one ondelete 'set null' or 'restrict'`);
+  }
+  const value = f.default;
+  if (value == null) return;
+  const text = typeof value === 'string';
+  let valid = false;
+  switch (f.type) {
+    case 'char': case 'text': case 'html': valid = text; break;
+    case 'integer': valid = typeof value === 'number' && Number.isInteger(value) && value >= -2_147_483_648 && value <= 2_147_483_647; break;
+    case 'float': case 'monetary': valid = typeof value === 'number' && Number.isFinite(value); break;
+    case 'boolean': valid = typeof value === 'boolean'; break;
+    case 'date': valid = text && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
+      && new Date(value).toISOString().slice(0, 10) === value; break;
+    case 'datetime': valid = text && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+      && !Number.isNaN(Date.parse(value)); break;
+    case 'selection': valid = text && (f.selection ?? []).some(([key]) => key === value); break;
+    // Raw target IDs are tenant-local and cannot be verified as literal fallbacks across companies.
+    case 'many2one': break;
+  }
+  if (!valid) throw new ValidationError(`Company-dependent field '${label}' requires a supported literal default`);
+}
 
 function mergeFields(base: Record<string, FieldDef>, additions: Record<string, FieldDef>): Record<string, FieldDef> {
   const result = { ...base };
@@ -115,8 +160,10 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
   const out = new Map<string, ResolvedModel>();
   for (const [name, def] of merged) {
     const fields = new Map<string, ResolvedField>();
+    const companyDependentFields = new Map<string, ResolvedField>();
     const all = def.abstract ? def.fields : { ...MAGIC_FIELDS, ...def.fields };
     for (const [fname, f] of Object.entries(all)) {
+      validateCompanyDependentOptions(name, fname, f);
       if (f.computeExpr !== undefined && typeof f.computeExpr !== 'string') throw new EngineError(`Invalid compute expression on '${name}.${fname}'`);
       if (f.defaultExpr !== undefined && typeof f.defaultExpr !== 'string') throw new EngineError(`Invalid default expression on '${name}.${fname}'`);
       if (f.defaultExpr !== undefined && f.default !== undefined) throw new EngineError(`Field '${name}.${fname}' cannot have both default and defaultExpr`);
@@ -138,10 +185,21 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
       if ((f.type === 'many2one' || f.type === 'one2many' || f.type === 'many2many') && !f.comodel) {
         throw new EngineError(`Field '${name}.${fname}' needs a comodel`);
       }
-      fields.set(fname, { ...f, name: fname, model: name });
+      const resolved = { ...f, name: fname, model: name };
+      if (f.companyDependent) {
+        if (def.abstract || def.transient || def.recName === fname || (def.origin === 'custom' && fname === 'x_name')
+          || def.nameSearchFields?.includes(fname) || def.order?.split(',').some((part) => part.trim().split(/\s+/)[0] === fname)) {
+          throw new ValidationError(`'${name}.${fname}' cannot use company-dependent storage on this model or naming/order field`);
+        }
+        companyDependentFields.set(fname, resolved);
+      } else {
+        fields.set(fname, resolved);
+      }
     }
     if (def.table !== undefined && !FIELD_RE.test(def.table)) throw new EngineError(`Invalid table name '${def.table}'`);
-    out.set(name, { name, table: def.abstract ? null : (def.table ?? tableName(name)), fields, def });
+    const table = def.abstract ? null : (def.table ?? tableName(name));
+    if (table?.startsWith(COMPANY_VALUES_PREFIX)) throw new EngineError(`Table '${table}' uses a reserved company-value prefix`);
+    out.set(name, { name, table, fields, def, ...(companyDependentFields.size ? { companyDependentFields } : {}) });
   }
   // Import delegated fields only after every model is known. Local fields take precedence.
   const delegationDone = new Set<string>();
@@ -165,6 +223,8 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
         const attrs = { ...source };
         delete attrs.compute;
         delete attrs.computeExpr;
+        delete attrs.inverseExpr;
+        delete attrs.searchExpr;
         delete attrs.related;
         delete attrs.store;
         delete attrs.default;
@@ -177,6 +237,17 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
   for (const model of out.values()) addDelegated(model);
 
   for (const m of out.values()) {
+    if (m.companyDependentFields) {
+      if (!out.get('res.company')?.table) throw new ValidationError('Company-dependent fields require res.company');
+      for (const f of m.companyDependentFields.values()) {
+        if (f.type === 'many2one' && !out.get(f.comodel!)?.table) {
+          throw new ValidationError(`Company-dependent relation '${m.name}.${f.name}' requires a concrete target`);
+        }
+        if (f.checkCompany && f.type !== 'many2one') {
+          throw new ValidationError(`checkCompany on '${m.name}.${f.name}' requires a many2one field`);
+        }
+      }
+    }
     for (const f of m.fields.values()) {
       if (f.comodel && !out.has(f.comodel)) {
         throw new EngineError(`Field '${m.name}.${f.name}' references unknown model '${f.comodel}'`);
@@ -222,22 +293,28 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
         throw new EngineError(`Invalid onchange expression on '${m.name}.${key}': ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    for (const constraint of m.def.constraints ?? []) if (constraint.expression) try {
-      const ast = parseExpression(constraint.expression);
-      if (containsBareRecord(ast)) throw new Error('constraint expressions must select explicit local fields');
-      for (const dep of extractDependencies(constraint.expression)) {
-        if (dep.includes('.')) throw new Error(`constraint dependency '${dep}' must be a local field`);
-        const field = m.fields.get(dep);
-        if (!field || field.delegated || field.related || ['write_uid', 'write_date', 'parent_path'].includes(dep) ||
-            ['many2one', 'one2many', 'many2many'].includes(field.type) ||
-            field.compute && !field.computeExpr || field.computeExpr && !field.store) {
-          throw new Error(`constraint dependency '${dep}' must be a local stored scalar column`);
-        }
-        // Stored expression fields are permitted only after the stored-compute validator
-        // below has proved their inputs are unrestricted, stored (so triggers keep them fresh) and deterministic.
+    for (const constraint of m.def.constraints ?? []) {
+      if (constraint.fields?.some(field => m.companyDependentFields?.has(field))) {
+        throw new ValidationError(`Constraint '${m.name}.${constraint.name}' cannot depend on company-dependent fields`);
       }
-    } catch (err) {
-      throw new EngineError(`Invalid constraint expression '${constraint.name}' on '${m.name}': ${err instanceof Error ? err.message : String(err)}`);
+      if (!constraint.expression) continue;
+      try {
+        const ast = parseExpression(constraint.expression);
+        if (containsBareRecord(ast)) throw new Error('constraint expressions must select explicit local fields');
+        for (const dep of extractDependencies(constraint.expression)) {
+          if (dep.includes('.')) throw new Error(`constraint dependency '${dep}' must be a local field`);
+          const field = m.fields.get(dep);
+          if (!field || field.delegated || field.related || ['write_uid', 'write_date', 'parent_path'].includes(dep) ||
+              ['many2one', 'one2many', 'many2many'].includes(field.type) ||
+              field.compute && !field.computeExpr || field.computeExpr && !field.store) {
+            throw new Error(`constraint dependency '${dep}' must be a local stored scalar column`);
+          }
+          // Stored expression fields are permitted only after the stored-compute validator
+          // below has proved their inputs are unrestricted, stored (so triggers keep them fresh) and deterministic.
+        }
+      } catch (err) {
+        throw new EngineError(`Invalid constraint expression '${constraint.name}' on '${m.name}': ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   }
   // A relation table may be shared only by the two sides of one relation (same tables and columns).
@@ -263,6 +340,7 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
   for (const m of out.values()) {
     for (const f of m.fields.values() as Iterable<ResolvedField>) {
       if (f.delegated) continue;
+      validateComputedRuleOptions(m.name, f.name, f);
       if (f.related) {
         if (f.compute || f.computeExpr) throw new EngineError(`Field '${m.name}.${f.name}' cannot be both related and computed`);
         const end = walkPath(out, m, f.related, `${m.name}.${f.name} related`);
@@ -286,6 +364,22 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
           if (f.store) for (const dep of f.depends) checkStoredExpressionDependency(out, m, dep);
         } catch (err) {
           throw new EngineError(`Invalid expression or dependency on '${m.name}.${f.name}': ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      if (f.inverseExpr || f.searchExpr) {
+        const localScalar = (name: string) => {
+          const source = m.fields.get(name);
+          return source && isColumn(source) && !source.delegated && !source.related && !source.compute
+            && !source.computeExpr && !source.translate && isComputedRuleScalar(source);
+        };
+        if (f.depends?.some((name) => !localScalar(name))) {
+          throw new ValidationError(`Computed rules on '${m.name}.${f.name}' require local scalar dependencies`);
+        }
+        for (const name of Object.keys(f.inverseExpr ?? {})) {
+          if (!f.depends?.includes(name) || !localScalar(name) || m.fields.get(name)?.readonly
+            || Object.hasOwn(MAGIC_FIELDS, name) || COMPANY_VALUE_SYSTEM_FIELDS.has(name)) {
+            throw new ValidationError(`Invalid inverse target '${name}' on '${m.name}.${f.name}'`);
+          }
         }
       }
       if (f.currencyField && f.store && (f.compute || f.computeExpr || f.related)) checkStoredExpressionDependency(out, m, `${f.currencyField}.rounding`);
@@ -450,6 +544,9 @@ export function walkPath(
   let cur = model;
   let f: ResolvedField | undefined;
   for (let i = 0; i < parts.length; i++) {
+    if (cur.companyDependentFields?.has(parts[i])) {
+      throw new EngineError(`${what}: dependency on company-dependent field '${cur.name}.${parts[i]}' is not supported`);
+    }
     f = cur.fields.get(parts[i]) as ResolvedField | undefined;
     if (!f) throw new EngineError(`${what}: unknown field '${cur.name}.${parts[i]}' in '${path}'`);
     if (f.delegated) throw new EngineError(`${what}: dependencies through delegated fields are not supported`);
@@ -495,7 +592,7 @@ export function translationLanguage(lang: unknown): string {
 
 /** A field is a real column when stored and not x2many. */
 export function isColumn(f: FieldDef): boolean {
-  if (f.delegated) return false;
+  if (f.delegated || f.companyDependent) return false;
   if (f.type === 'one2many' || f.type === 'many2many') return false;
   if ((f.compute || f.computeExpr || f.related) && !f.store) return false;
   return true;

@@ -6,6 +6,8 @@ import { DataTransferController } from './data-transfer.controller';
 import { EngineErrorFilter } from './errors.filter';
 import { EngineService } from './engine.service';
 import { AuthService } from './auth.service';
+import { AuthController } from './auth.controller';
+import { AuthInviteWorker } from './auth-invite-worker';
 import { PortalController } from './portal.controller';
 import { BusController } from './bus.controller';
 import { ReportPdfService } from './report-pdf.service';
@@ -13,8 +15,8 @@ import { SmtpMailService } from './smtp-mail.service';
 import { SchedulerWorker } from './scheduler.worker';
 
 @Module({
-  controllers: [EngineController, DataTransferController, PortalController, BusController],
-  providers: [EngineService, AuthService, ReportPdfService, SmtpMailService, PacksService, SchedulerWorker, { provide: APP_FILTER, useClass: EngineErrorFilter }],
+  controllers: [AuthController, EngineController, DataTransferController, PortalController, BusController],
+  providers: [EngineService, AuthService, AuthInviteWorker, ReportPdfService, SmtpMailService, PacksService, SchedulerWorker, { provide: APP_FILTER, useClass: EngineErrorFilter }],
   exports: [EngineService],
 })
 export class EngineModule {}

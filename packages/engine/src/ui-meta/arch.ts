@@ -1,4 +1,27 @@
-import { ValidationError, type ViewNode, type ViewPatch } from '../contracts/index.js';
+import { ValidationError, type ResolvedModel, type ViewNode, type ViewPatch, type ViewType } from '../contracts/index.js';
+
+/** Resolve the required field bindings of views that use root attributes instead of field nodes. */
+export function viewBindings(type: ViewType, arch: ViewNode, model: ResolvedModel, where: string): string[] {
+  if (type !== 'gantt' && type !== 'map') return [];
+  if (arch.tag !== type) throw new ValidationError(`${where}: expected a '${type}' root`);
+  const binding = (key: string) => {
+    const name = arch.attrs?.[key];
+    return typeof name === 'string' ? model.fields.get(name) : undefined;
+  };
+  if (type === 'map') {
+    const partner = binding('res_partner');
+    if (partner?.type !== 'many2one' || partner.comodel !== 'res.partner') {
+      throw new ValidationError(`${where}: res_partner must name a many2one field to res.partner`);
+    }
+    return [partner.name];
+  }
+  const start = binding('date_start');
+  const stop = binding('date_stop');
+  if (!start || !stop || (start.type !== 'date' && start.type !== 'datetime') || stop.type !== start.type) {
+    throw new ValidationError(`${where}: date_start and date_stop must name fields of the same date or datetime type`);
+  }
+  return [start.name, stop.name];
+}
 
 /**
  * View inheritance with JSON patches (ADR 0001 §10) instead of Odoo's XPath.

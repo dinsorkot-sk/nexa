@@ -20,6 +20,7 @@ const models: ModelDef[] = [
     qty: { type: 'integer' },
     ok: { type: 'boolean' },
     day: { type: 'date' },
+    stamp: { type: 'datetime' },
     owner_id: { type: 'many2one', comodel: 'res.users' },
     product_id: { type: 'many2one', comodel: 'dt.product' },
     tag_ids: { type: 'many2many', comodel: 'dt.tag' },
@@ -61,7 +62,8 @@ beforeAll(async () => {
     { model: 'dt.tag', group: 'test.user', perms: all },
     { model: 'res.users', group: 'test.user', perms: { read: true, write: false, create: false, unlink: false } },
   ], [
-    { name: 'own_orders', model: 'dt.order', groups: [], perms: all, domain: "[['owner_id', '=', user.id]]" },
+    // Keep the ownership check independent of the expression evaluator's wall-clock budget.
+    { name: 'own_orders', model: 'dt.order', groups: [], perms: all, domain: [['owner_id', '=', { $ctx: 'uid' }]] },
   ]);
   alice = tenant.env({ uid: aliceUid! });
   admin = tenant.env({ uid: adminUid! });
@@ -73,6 +75,26 @@ beforeAll(async () => {
 afterAll(() => mgr.closeAll());
 
 describe('import', () => {
+  it('maps worksheet row numbers only for XLSX and converts calendar cells by field type', async () => {
+    const service = new DataImportService(alice);
+    const calendar = { xlsxDate: '2025-12-31T12:01:02.123456Z', calendarDay: '2026-01-01' };
+    const fields = ['name', 'day', 'stamp', 'owner_id/.id'];
+    const rows = [['Calendar', calendar, calendar, aliceUid]];
+    await expect(service.load('dt.order', fields, rows)).rejects.toThrow(/worksheet date/);
+    const valid = await service.load('dt.order', fields, rows, { sourceRows: [2] });
+    expect(valid.errors).toEqual([]);
+    expect(valid).toMatchObject({ ok: true, created: 1 });
+    expect(await tenant.driver.query({
+      text: `SELECT day::text, to_char(stamp AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS stamp FROM dt_order WHERE id=$1`,
+      params: [valid.ids[0]],
+    })).toEqual([{ day: '2026-01-01', stamp: '2025-12-31 12:01:02.123456' }]);
+    const invalidRows = [['Calendar rollback', 1, aliceUid], ['Invalid', calendar, aliceUid]];
+    const invalid = await service.load('dt.order', ['name', 'qty', 'owner_id/.id'], invalidRows, { sourceRows: [2, 9] });
+    expect(invalid).toMatchObject({ ok: false, ids: [], errors: [expect.objectContaining({ row: 9, field: 'qty' })] });
+    expect(await alice.model('dt.order').searchCount([['name', '=', 'Calendar rollback']])).toBe(0);
+    const ordinary = await service.load('dt.order', ['name', 'qty', 'owner_id/.id'], [['Invalid', 'N/A', aliceUid]]);
+    expect(ordinary.errors[0]?.row).toBe(1);
+  });
   it('creates records with conversions, many2one by name, many2many lists and one2many sub-rows', async () => {
     const res = await new DataImportService(alice).load('dt.order',
       ['id', 'Reference', 'state', 'amount', 'qty', 'ok', 'day', 'product_id', 'tag_ids', 'owner_id/.id', 'line_ids/product_id', 'line_ids/qty'],

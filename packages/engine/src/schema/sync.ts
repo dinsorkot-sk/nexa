@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EngineError, type FieldDef, type Registry, type ResolvedModel, type SqlDriver } from '../contracts/index.js';
-import { isColumn } from '../orm/registry.js';
+import { COMPANY_VALUES_PREFIX, isColumn } from '../orm/registry.js';
 
 /** Table of res.users; its id 1 is reserved for the superuser. */
 const USERS_TABLE = 'res_users';
@@ -57,6 +57,12 @@ export function indexName(table: string, column: string, unique: boolean): strin
   return `${table.slice(0, 22)}_${column.slice(0, 20)}_${h}_${unique ? 'uniq' : 'idx'}`;
 }
 
+/** Stable identifier for the storage of one declared field on a concrete owner table. */
+export function companyValueTableName(ownerTable: string, field: string): string {
+  const key = createHash('sha256').update(`${ownerTable}\0${field}`).digest('hex').slice(0, 32);
+  return COMPANY_VALUES_PREFIX + key;
+}
+
 export type MigrationOp =
   | { kind: 'create_table'; table: string; destructive: false }
   | { kind: 'add_column'; table: string; column: string; field: FieldDef; destructive: false }
@@ -65,8 +71,59 @@ export type MigrationOp =
   | { kind: 'drop_column'; table: string; column: string; destructive: true }
   | { kind: 'drop_table'; table: string; destructive: true }
   | { kind: 'create_relation'; table: string; column1: string; table1: string; column2: string; table2: string; destructive: false }
+  | { kind: 'create_company_values'; table: string; owner: string; company: string; target?: string; field: FieldDef; destructive: false }
   | { kind: 'create_constraint'; table: string; name: string; sql: string; destructive: false };
 
+type CompanyValuesOp = Extract<MigrationOp, { kind: 'create_company_values' }>;
+interface ColumnInfo {
+  column_name: string; data_type: string; numeric_precision: number | null; numeric_scale: number | null;
+  is_nullable: 'YES' | 'NO'; column_default: string | null;
+}
+
+function tableColumns(db: SqlDriver, table: string): Promise<ColumnInfo[]> {
+  return db.query<ColumnInfo>({
+    text: `SELECT column_name, data_type, numeric_precision, numeric_scale, is_nullable, column_default
+           FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`,
+    params: [table],
+  });
+}
+
+async function assertCompanyValuesTable(db: SqlDriver, op: CompanyValuesOp): Promise<void> {
+  const incompatible = () => new EngineError(`Company-value table '${op.table}' has incompatible storage; an explicit migration is required`);
+  const cols = new Map((await tableColumns(db, op.table)).map((col) => [col.column_name, col]));
+  if (cols.size !== 3 || ['record_id', 'company_id'].some((name) => {
+    const col = cols.get(name);
+    return col?.data_type !== 'integer' || col.is_nullable !== 'NO' || col.column_default !== null;
+  })) throw incompatible();
+  const value = cols.get('value');
+  const ddl = columnType(op.field);
+  if (!value || value.data_type !== (ddl.startsWith('NUMERIC(') ? 'numeric' : DATA_TYPE[ddl])
+    || value.is_nullable !== 'YES' || value.column_default !== null
+    || (Array.isArray(op.field.digits) && (value.numeric_precision !== op.field.digits[0] || value.numeric_scale !== op.field.digits[1]))
+    || (ddl === 'NUMERIC' && value.numeric_precision !== null)) throw incompatible();
+
+  const constraints = await db.query<{
+    kind: string; columns: string[]; target_columns: string[]; target: string | null; same_schema: boolean; action: string;
+  }>({
+    text: `SELECT c.contype AS kind, c.confdeltype AS action, target.relname AS target, tn.oid = n.oid AS same_schema,
+      ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(num, pos)
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.num ORDER BY k.pos) AS columns,
+      ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k(num, pos)
+        JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.num ORDER BY k.pos) AS target_columns
+      FROM pg_constraint c JOIN pg_class src ON src.oid = c.conrelid
+      JOIN pg_namespace n ON n.oid = src.relnamespace
+      LEFT JOIN pg_class target ON target.oid = c.confrelid LEFT JOIN pg_namespace tn ON tn.oid = target.relnamespace
+      WHERE n.nspname = current_schema() AND src.relname = $1 AND c.convalidated AND c.contype IN ('p', 'f')`,
+    params: [op.table],
+  });
+  const fk = (column: string, target: string, action: string) => constraints.some((c) => c.kind === 'f'
+    && c.columns.join(',') === column && c.target_columns.join(',') === 'id'
+    && c.target === target && c.same_schema && c.action === action);
+  if (constraints.length !== (op.target ? 4 : 3)
+    || !constraints.some((c) => c.kind === 'p' && c.columns.join(',') === 'record_id,company_id')
+    || !fk('record_id', op.owner, 'c') || !fk('company_id', op.company, 'c')
+    || (op.target && !fk('value', op.target, op.field.ondelete === 'restrict' ? 'r' : 'n'))) throw incompatible();
+}
 export interface MigrationPlan {
   ops: MigrationOp[];
   /** model map the plan was computed for (needed for FK targets) */
@@ -100,16 +157,15 @@ export async function planMigration(
   const existingTables = new Set((await db.query<{ table_name: string }>({
     text: `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`, params: [],
   })).map((r) => r.table_name));
+  const hasCompanyValueTables = [...existingTables].some((table) => table.startsWith(COMPANY_VALUES_PREFIX));
+  const companyValueTables = new Set<string>();
 
   for (const m of tables) if (!existingTables.has(m.table!)) ops.push({ kind: 'create_table', table: m.table!, destructive: false });
 
   for (const m of tables) {
     const table = m.table!;
     quoteIdent(table);
-    const cols = new Map((await db.query<{ column_name: string; data_type: string; numeric_precision: number | null; numeric_scale: number | null }>({
-      text: `SELECT column_name, data_type, numeric_precision, numeric_scale FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1`,
-      params: [table],
-    })).map((r) => [r.column_name, r]));
+    const cols = new Map((await tableColumns(db, table)).map((r) => [r.column_name, r]));
     for (const [parentName, linkName] of Object.entries(m.def.delegates ?? {})) {
       if (!cols.has(linkName)) continue;
       const parentTable = models.get(parentName)?.table;
@@ -135,7 +191,11 @@ export async function planMigration(
 
     const wanted = new Set<string>(['id']);
     for (const f of m.fields.values()) {
-      if (f.name === 'id' || !isColumn(f)) continue;
+      if (f.name === 'id') continue;
+      if (hasCompanyValueTables && existingTables.has(companyValueTableName(table, f.name))) {
+        throw new EngineError(`Cannot turn company-dependent field '${m.name}.${f.name}' into an ordinary column without an explicit migration`);
+      }
+      if (!isColumn(f)) continue;
       wanted.add(f.name);
       const have = cols.get(f.name);
       const ddlType = columnType(f);
@@ -157,6 +217,29 @@ export async function planMigration(
     // NOTE: any column not owned by a field is proposed for dropping (destructive). Callers that apply
     // destructive ops must filter them to an explicit target (see MetadataStore), never apply blindly.
     for (const c of cols.keys()) if (!wanted.has(c)) ops.push({ kind: 'drop_column', table, column: c, destructive: true });
+
+    for (const f of m.companyDependentFields?.values() ?? []) {
+      if (cols.has(f.name)) {
+        throw new EngineError(`Cannot turn existing column '${table}.${f.name}' into a company-dependent field without an explicit migration`);
+      }
+      const company = models.get('res.company')?.table;
+      const target = f.type === 'many2one' ? models.get(f.comodel!)?.table ?? undefined : undefined;
+      if (!company || (f.type === 'many2one' && !target)) throw new EngineError('Company-dependent storage requires concrete FK targets');
+      const side = companyValueTableName(table, f.name);
+      if (companyValueTables.has(side)) throw new EngineError(`Duplicate company-value table '${side}'`);
+      companyValueTables.add(side);
+      const create: CompanyValuesOp = { kind: 'create_company_values', table: side, owner: table, company, target, field: f, destructive: false };
+      const exists = existingTables.has(side);
+      if (exists) await assertCompanyValuesTable(db, create);
+      else ops.push(create);
+      const indexes = exists ? await db.query<{ indexname: string }>({
+        text: 'SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1', params: [side],
+      }) : [];
+      for (const column of target || f.index ? ['company_id', 'value'] : ['company_id']) {
+        const name = indexName(side, column, false);
+        if (!indexes.some((idx) => idx.indexname === name)) ops.push({ kind: 'create_index', table: side, column, name, unique: false, destructive: false });
+      }
+    }
   }
 
   // many2many relation tables (shared by both sides; created once)
@@ -202,7 +285,7 @@ export async function planMigration(
     }
   }
 
-  const live = new Set(tables.map((m) => m.table));
+  const live = new Set([...tables.map((m) => m.table), ...companyValueTables]);
   for (const t of opts.dropTables ?? []) {
     if (live.has(t)) throw new EngineError(`Table '${t}' is still used by a model`);
     if (existingTables.has(t)) ops.push({ kind: 'drop_table', table: t, destructive: true });
@@ -274,6 +357,15 @@ function ddlFor(op: MigrationOp, models: ReadonlyMap<string, ResolvedModel>): st
       return `CREATE TABLE ${t} (${c1} INTEGER NOT NULL REFERENCES ${quoteIdent(op.table1)}(id) ON DELETE CASCADE, `
         + `${c2} INTEGER NOT NULL REFERENCES ${quoteIdent(op.table2)}(id) ON DELETE CASCADE, PRIMARY KEY (${c1}, ${c2}))`;
     }
+    case 'create_company_values': {
+      const target = op.target ? ` REFERENCES ${quoteIdent(op.target)}(id) ON DELETE ${ON_DELETE[op.field.ondelete ?? 'set null']}` : '';
+      // A missing row is unset. A stored NULL is an explicit override; the value has no SQL default.
+      return `CREATE TABLE ${t} (
+        record_id INTEGER NOT NULL REFERENCES ${quoteIdent(op.owner)}(id) ON DELETE CASCADE,
+        company_id INTEGER NOT NULL REFERENCES ${quoteIdent(op.company)}(id) ON DELETE CASCADE,
+        value ${columnType(op.field)}${target},
+        PRIMARY KEY (record_id, company_id))`;
+    }
     // module-defined SQL (trusted code, never from no-code metadata)
     case 'create_constraint': return `ALTER TABLE ${t} ADD CONSTRAINT ${quoteIdent(op.name)} ${op.sql}`;
   }
@@ -289,7 +381,8 @@ export async function applyMigration(
   }
   // tables first, then columns (FKs need target tables), then indexes, then destructive ops
   const rank: Record<MigrationOp['kind'], number> = {
-    create_table: 0, add_column: 1, alter_type: 2, create_relation: 3, create_index: 4, create_constraint: 5, drop_column: 6, drop_table: 7,
+    create_table: 0, add_column: 1, alter_type: 2, create_relation: 3, create_company_values: 3,
+    create_index: 4, create_constraint: 5, drop_column: 6, drop_table: 7,
   };
   const ordered = [...plan.ops].sort((a, b) => rank[a.kind] - rank[b.kind]);
   await db.transaction(async (tx) => {

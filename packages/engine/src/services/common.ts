@@ -54,7 +54,7 @@ export function tenantDriver(env: Env): SqlDriver {
 }
 
 /** Bump whenever createServiceTables changes, so existing tenants re-run the (idempotent) DDL. */
-export const SERVICE_SCHEMA_VERSION = 5;
+export const SERVICE_SCHEMA_VERSION = 6;
 
 /**
  * Creates the tenant-local persistence used by the optional engine services. One catalog query per call:
@@ -96,7 +96,7 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_server_action (
       id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, model TEXT,
-      type TEXT NOT NULL CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch')),
+      type TEXT NOT NULL CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook')),
       definition JSONB NOT NULL DEFAULT '{}'::jsonb
     )`, params: [] });
   // tables created by an older build carry the narrower type CHECK: widen it once (single statement, advisory-locked)
@@ -105,16 +105,24 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
       PERFORM pg_advisory_xact_lock(hashtext('nx.service_schema.server_action_type'));
       IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conrelid = 'nx_server_action'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%unmatch%'
+          AND pg_get_constraintdef(oid) LIKE '%webhook%'
       ) THEN
         FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = 'nx_server_action'::regclass AND contype = 'c'
           AND pg_get_constraintdef(oid) ~ '(^|[^a-z_])type([^a-z_]|$)' LOOP
           EXECUTE format('ALTER TABLE nx_server_action DROP CONSTRAINT %I', c.conname);
         END LOOP;
         ALTER TABLE nx_server_action ADD CONSTRAINT nx_server_action_type_check
-          CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch'));
+          CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook'));
       END IF;
     END $nx$`, params: [] });
+  await driver.query({ text: `
+    CREATE TABLE IF NOT EXISTS nx_webhook_outbox (
+      event_id UUID PRIMARY KEY, destination TEXT NOT NULL, payload JSONB NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, available_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed'))
+    )`, params: [] });
+  await driver.query({ text: `CREATE INDEX IF NOT EXISTS nx_webhook_pending_idx
+    ON nx_webhook_outbox (destination, available_at) WHERE status='pending'`, params: [] });
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_automation (
       id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL UNIQUE, model TEXT NOT NULL,

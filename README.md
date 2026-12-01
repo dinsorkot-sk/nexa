@@ -1,7 +1,7 @@
 # Nexa
 
 แพลตฟอร์ม ERP แบบ No-Code/Low-Code บน metadata-driven engine (`packages/engine`) ที่ออกแบบโดยศึกษาแนวคิดจาก Odoo
-(ดู `docs/adr/0001-engine-core.md`) ใช้ Nuxt, NestJS และ PGlite (Postgres แบบ embedded หนึ่งฐานต่อ tenant) ร่วมกับ pnpm workspaces และ Turborepo
+(ดู `docs/adr/0001-engine-core.md`) ใช้ Angular และ Spartan UI สำหรับเว็บ และ NestJS กับ PGlite (Postgres แบบ embedded หนึ่งฐานต่อ tenant) สำหรับระบบหลังบ้าน จัดการด้วย pnpm workspaces และ Nx
 
 ## เริ่มโปรเจกต์
 
@@ -16,6 +16,8 @@ pnpm dev
 ```
 
 เว็บเปิดที่ <http://localhost:3000> และ API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
+
+เว็บอยู่ที่ `apps/web` เป็นโครง Angular เปล่าที่ตั้งค่า Spartan UI และ Tailwind CSS แล้ว รันเฉพาะเว็บด้วย `pnpm --filter @nexa/web dev` ฝั่งเว็บใช้ TypeScript 6 ในแพ็กเกจของตัวเองตามข้อกำหนดของ Angular
 
 ฐานข้อมูลไม่ต้อง migrate เอง: engine สร้างและปรับ schema ของแต่ละ tenant จาก model ของ module ที่ติดตั้ง
 ข้อมูลอยู่ใน `NEXA_DATA_DIR` (ค่าเริ่มต้น `apps/api/data/<tenant>`) และเปิดได้เฉพาะ tenant ใน `NEXA_TENANTS`
@@ -44,6 +46,26 @@ curl -s -X POST localhost:3001/api/model/res.users/search_read \
 
 เมื่อ tenant มีผู้ดูแลที่ active และมีสิทธิ์ทั้ง Settings และ ERP Manager ระบบจะปฏิเสธการเปลี่ยนแปลงที่ทำให้ผู้ดูแลกลุ่มนี้เหลือศูนย์ การ archive บัญชีจะเพิกถอน session และ API key ของบัญชีนั้น การเปิดบัญชีใหม่ต้องเข้าสู่ระบบอีกครั้ง
 
+#### สำรองและซ้อมกู้คืนฐานของ tenant
+
+หลัง build ให้ใช้ชื่อ tenant ที่อยู่ใน `NEXA_TENANTS` และเก็บชุดสำรองไว้ในพื้นที่ที่เปิดได้เฉพาะผู้ดูแล ชุดสำรองมีข้อมูลและข้อมูลยืนยันตัวตนของ tenant
+
+```sh
+pnpm --filter @nexa/api tenant:backup backup-offline dev /secure/nexa-backup
+pnpm --filter @nexa/api tenant:backup recover-staged dev /secure/nexa-backup /secure/nexa-recovery
+```
+
+สำหรับ PGlite ให้หยุดทุกโปรเซสที่ใช้ฐานต้นทางก่อนสำรอง ไดเรกทอรีที่จะสร้างต้องอยู่ภายนอก `NEXA_DATA_DIR` และต้องไม่มีอยู่ก่อน
+
+```sh
+pnpm --filter @nexa/api tenant:backup backup-postgres dev /secure/nexa-pg-backup
+pnpm --filter @nexa/api tenant:backup recover-postgres dev /secure/nexa-pg-backup
+```
+
+สำหรับ PostgreSQL ให้ตั้ง `NEXA_DB=postgres` ใช้ `NEXA_PG_URL` สำหรับต้นทาง และตั้ง `NEXA_RECOVERY_PG_URL` ไปยังคลัสเตอร์ซ้อมที่แยกจากระบบใช้งานจริง ติดตั้ง `pg_dump` กับ `pg_restore` รุ่นที่รองรับเซิร์ฟเวอร์และให้โปรแกรมเรียกผ่าน `PATH` ได้ บัญชีดูแลต้องอ่านรหัสคลัสเตอร์ได้ และบัญชีปลายทางต้องสร้างฐานข้อมูลใหม่ได้
+
+ใช้ชุดสำรองที่ผู้ดูแลสร้างและเก็บรักษาเอง คำสั่งตรวจชื่อ tenant และค่า SHA-256 เพื่อตรวจไฟล์เสีย การกู้จะสร้างฐานแยกสำหรับตรวจข้อมูลและไฟล์แนบ การเปิดใช้ฐานกู้คืนเป็นขั้นตอนแยกที่ต้องกำหนดการเพิกถอนเซสชันและจัดการรหัสผ่านก่อน
+
 #### ลิงก์ Portal แบบอ่านอย่างเดียว
 
 ตั้ง `NEXA_PORTAL_MODELS` เป็นรายชื่อโมเดลเอกสารที่อนุญาตให้แชร์ เช่น `sale.order` ค่าเริ่มต้นคือปิดการแชร์ทุกโมเดล ผู้ดูแล Settings ใช้ login session เรียก `POST /api/portal/links` พร้อม `model`, `recordId`, `fields` และเลือกส่ง `includeChatter` หรือ `expiresInDays` ได้ อายุเริ่มต้น 7 วันและสูงสุด 30 วัน เก็บ `id` ไว้สำหรับเพิกถอน เพราะ API คืนค่า `token` เฉพาะตอนสร้าง
@@ -57,6 +79,14 @@ curl -s -X POST localhost:3001/api/model/res.users/search_read \
 เรียก `POST /api/model/ir.actions.report/call/render_html` ด้วย `{"ids":[reportId],"args":[[documentId]]}` และ credential ปกติของ Engine API ผลลัพธ์อยู่ใน `result` โดยแต่ละรายการมี `res_id`, `format`, `contentType` และ `content` ระบบตรวจสิทธิ์รายงาน เอกสาร และฟิลด์ด้วยสิทธิ์ของผู้เรียก
 
 สำหรับ PDF ให้ติดตั้ง Chromium บนเครื่องที่รัน API ด้วย `pnpm --filter @nexa/api exec playwright install chromium` บน Linux อาจต้องใช้ `install --with-deps chromium` เพิ่ม ให้รัน API ด้วยผู้ใช้ที่เปิด Chromium sandbox ได้ จากนั้นเรียก `POST /api/reports/:id/pdf` ด้วย `{"recordId": documentId}` เพื่อดาวน์โหลดไฟล์ PDF ครั้งละหนึ่งเอกสาร หาก Chromium ยังไม่พร้อมหรือกำลังสร้างไฟล์ให้คำขออื่น API จะตอบ `503`
+
+กำหนด `paper_format` ในรายงานด้วย `size`, `landscape` และ `marginsMm` เช่น `{"size":"A5","marginsMm":{"top":8}}` ค่าเริ่มต้นคือ A4 แนวตั้ง ขอบ 16 มม. ถ้าประกาศแอ็กชันชนิด `report` ในโมดูล ให้ตั้ง `context.report_xml_id` เป็นรหัสภายนอกของรายงาน และใช้โมเดลเดียวกันทั้งสองรายการ จากนั้นเรียก `POST /api/ui/action/:xmlId/pdf` ด้วย body เดิม
+
+#### การอนุมัติและ webhook
+
+- ขั้นอนุมัติใช้ `ir.transition` โดยเพิ่ม `approval` เช่น `{"flow":"purchase","step":1}` และกำหนด `groups` สำหรับแต่ละขั้น ใช้ขั้นต่อเนื่องจาก 1 ถึงขั้นสุดท้ายและผูกแอ็กชันกับการเปลี่ยนสถานะที่ต้องการ ผู้ดูแลตรวจประวัติจาก `ir.approval.event`
+- ขารับสร้าง `ir.webhook.endpoint` พร้อม `code`, `model`, `action` และ `user_id` ของบัญชีเชื่อมระบบ ตั้ง `active` เมื่อพร้อม แล้วเรียก `POST /api/webhooks/:code` ด้วย bearer credential ของบัญชีนั้นและ body `{"eventId":"<uuid>","ids":[123]}` ใช้ UUID เดิมเมื่อส่งเหตุการณ์เดิมซ้ำ
+- ขาส่งตั้ง `ir.actions.server` ชนิด `webhook` และ `webhook_destination` แล้วผูกกับกฎอัตโนมัติ เปิด `NEXA_SCHEDULER=1` และกำหนด `NEXA_WEBHOOK_DESTINATIONS` ให้จับคู่ tenant และรหัสปลายทางกับ HTTPS URL และ signing secret ที่ผู้ดูแลเก็บไว้ในระบบจัดการความลับ ตัวรับตรวจ HMAC-SHA256 ของ timestamp ตามด้วยจุดและ body จาก `X-Nexa-Timestamp` และ `X-Nexa-Signature` ใช้ `Idempotency-Key` ตัดการส่งซ้ำเมื่อปลายทางได้รับข้อความมากกว่าหนึ่งครั้ง
 
 #### คิวอีเมลและ inbound alias
 
@@ -112,14 +142,13 @@ Expression constraint ใช้ได้กับฟิลด์ scalar ที�
 
 | ส่วน | หน้าที่ |
 |---|---|
-| `apps/web` | หน้า Nuxt และ integration ฝั่งเว็บ ใช้ `@nexa/ui` กับ contracts ใน `@nexa/shared` |
+| `apps/web` | โครง Angular และชุดพื้นฐาน Spartan UI สำหรับหน้าบ้านใหม่ |
 | `apps/api` | NestJS: HTTP adapter บาง ๆ ของ engine (auth, validation, error mapping) |
 | `packages/engine` | ORM, domain, security, module system และ UI metadata ของ ERP (ทำงานบน PGlite) |
 | `packages/core` | กติกาธุรกิจและ use cases พร้อม interface ของ dependency ที่ use case ต้องใช้ |
 | `packages/shared` | Types, validation schemas และ API contracts ที่ใช้ข้ามแอป |
-| `packages/ui` | Nuxt layer สำหรับการตั้งค่าธีมและ Nuxt UI |
 
-เริ่มเพิ่มกติกาธุรกิจใน `core` แล้วให้ Nest ประกอบ implementation ที่ต้องติดต่อฐานข้อมูล หน้าเว็บใช้ Nuxt UI components โดยตรง และใช้ไฟล์ layer สำหรับกำหนดธีมเริ่มต้นของโปรเจกต์
+เริ่มเพิ่มกติกาธุรกิจใน `core` แล้วให้ Nest ประกอบ implementation ที่ต้องติดต่อฐานข้อมูล ธีมพื้นฐานของหน้าบ้านอยู่ที่ `apps/web/src/styles.css`
 
 ## ตรวจงาน
 

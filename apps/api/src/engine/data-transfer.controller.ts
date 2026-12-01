@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { AuthService } from './auth.service';
 import { EngineService } from './engine.service';
 import { CallerParam, type Caller } from './request-env';
+import { MAX_XLSX_BASE64_CHARS, parseXlsx } from './xlsx-import';
 
 const modelName = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/).max(120);
 const fieldPath = z.string().min(1).max(300);
@@ -27,15 +28,19 @@ const exportRequest = z.strictObject({
   format: z.enum(['json', 'csv']).default('json'),
 }).refine((b) => !(b.ids && b.domain), { message: 'Use either ids or domain' });
 
-const importRequest = z.strictObject({
-  header: z.array(fieldPath).min(1).max(DATA_TRANSFER_LIMITS.maxColumns).optional(),
-  rows: z.array(z.array(cell).max(DATA_TRANSFER_LIMITS.maxColumns)).max(DATA_TRANSFER_LIMITS.maxRows).optional(),
-  csv: z.string().max(DATA_TRANSFER_LIMITS.maxImportChars).optional(),
+const importOptions = {
   dryRun: z.boolean().default(false),
   context: importContext,
-}).refine((b) => (b.csv === undefined) !== (b.header === undefined && b.rows === undefined) && (b.csv !== undefined || (b.header && b.rows)), {
-  message: 'Send either csv, or header and rows',
-});
+};
+const importRequest = z.union([
+  z.strictObject({ ...importOptions, csv: z.string().max(DATA_TRANSFER_LIMITS.maxImportChars) }),
+  z.strictObject({ ...importOptions, xlsx: z.string().min(1).max(MAX_XLSX_BASE64_CHARS) }),
+  z.strictObject({
+    ...importOptions,
+    header: z.array(fieldPath).min(1).max(DATA_TRANSFER_LIMITS.maxColumns),
+    rows: z.array(z.array(cell).max(DATA_TRANSFER_LIMITS.maxColumns)).max(DATA_TRANSFER_LIMITS.maxRows),
+  }),
+]);
 
 const templateCreate = z.strictObject({ name: z.string().trim().min(1).max(120), fields: z.array(fieldPath).min(1).max(DATA_TRANSFER_LIMITS.maxColumns) });
 const filterContext = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.unknown())
@@ -98,10 +103,12 @@ export class DataTransferController {
     const req = importRequest.parse(body);
     // explicit lang / tz are validated (active language, known zone) and override the user's preferences
     const env = await this.engine.withRequestContext(await this.env(c), { lang: req.context?.lang, tz: req.context?.tz });
-    const { header, rows } = req.csv !== undefined ? parseCsv(req.csv) : { header: req.header!, rows: req.rows! };
+    const matrix = 'xlsx' in req ? await parseXlsx(req.xlsx) : 'csv' in req ? parseCsv(req.csv) : req;
+    const { header, rows } = matrix;
     const activeTest = req.context?.activeTest;
     return new DataImportService(env).load(name, header, rows, {
       dryRun: req.dryRun, ...(activeTest !== undefined ? { context: { activeTest } } : {}),
+      ...('sourceRows' in matrix ? { sourceRows: matrix.sourceRows } : {}),
     });
   }
 

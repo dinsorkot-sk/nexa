@@ -7,6 +7,7 @@ import { checkAccessRecords, checkRuleRecords } from '../security/records.js';
 import { checkLifecycleRecords, dateLockAccess, dateLockModels } from '../policy/index.js';
 import { transitionModels, transitionAccess } from '../policy/transition.js';
 import { matchModels, matchAccess } from '../policy/matching.js';
+import { webhookModels, webhookAccess } from '../services/webhook.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
 const SYSTEM = 'base.group_system';
@@ -20,6 +21,7 @@ export const configModels: ModelDef[] = [
   ...transitionModels,
   ...matchModels,
   ...dateLockModels,
+  ...webhookModels,
   {
     name: 'ir.sequence', origin: 'module', module: 'base', order: 'code asc, id asc', description: 'Sequence',
     fields: {
@@ -130,7 +132,8 @@ export const configModels: ModelDef[] = [
       type: {
         type: 'selection', required: true, default: 'update_record',
         selection: [['update_record', 'Update record'], ['create_record', 'Create record'], ['post_message', 'Post message'],
-          ['multi', 'Multiple actions'], ['script', 'Execute code'], ['call_method', 'Call method'], ['transition', 'Run transition'], ['match', 'Match records'], ['unmatch', 'Unmatch records']],
+          ['multi', 'Multiple actions'], ['script', 'Execute code'], ['call_method', 'Call method'], ['transition', 'Run transition'], ['match', 'Match records'], ['unmatch', 'Unmatch records'],
+          ['webhook', 'Send webhook']],
       },
       lines_field: { type: 'char', string: 'Lines Field', help: 'Create record: one2many field of the created model filled from the lines mapping' },
       lines_source: { type: 'char', string: 'Lines Source', help: 'Create record: NX-Expr list on the record, e.g. record.x_line_ids' },
@@ -140,6 +143,7 @@ export const configModels: ModelDef[] = [
       args_json: { type: 'text', string: 'Method Arguments (JSON)', help: 'Call method: JSON list of NX-Expr strings' },
       transition: { type: 'char', help: 'Run transition: ir.transition key on the action model' },
       match_rule: { type: 'char', help: 'Match/unmatch: ir.match.rule key on the action model' },
+      webhook_destination: { type: 'char', help: 'Webhook: code of a destination configured for this tenant' },
       values_json: { type: 'text', string: 'Field Values (JSON)', help: 'JSON object: field name -> NX-Expr (update/create record)' },
       target_model: { type: 'char', string: 'Target Model', help: 'Create record: model to create in (defaults to Model)' },
       message: { type: 'text', help: 'Post message: NX-Expr producing the text' },
@@ -217,6 +221,7 @@ export const configAccess: AccessRule[] = [
   ...transitionAccess,
   ...matchAccess,
   ...dateLockAccess,
+  ...webhookAccess,
   { model: 'ir.sequence', group: SYSTEM, perms: all },
   { model: 'ir.sequence.date_range', group: SYSTEM, perms: all },
   { model: 'ir.config_parameter', group: SYSTEM, perms: all },
