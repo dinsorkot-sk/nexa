@@ -96,6 +96,22 @@ describe('many2many', () => {
 });
 
 describe('one2many commands + stored compute', () => {
+  it('ties a guarded line command to its parent and retains the legacy unversioned read/write', async () => {
+    const order = await env.model('sale.order').create({ name: 'first' });
+    const other = await env.model('sale.order').create({ name: 'other' });
+    const child = await env.model('sale.line').create({ order_id: other.ids[0], qty: 1 });
+    const [plain] = await child.read(['qty']);
+    expect(plain).toEqual({ id: child.ids[0], qty: 1 });
+    const [versioned] = await child.read(['qty'], { withRowVersion: true });
+    const update = { op: 'update', id: child.ids[0], values: { qty: 2 }, check_version: versioned._row_version };
+    await expect(order.write({ line_ids: [update] })).rejects.toThrow(/unavailable/);
+    expect(await child.read(['qty'])).toEqual([plain]);
+    await other.write({ line_ids: [update] });
+    await expect(other.write({ line_ids: [update] })).rejects.toThrow(/modified by another user/);
+    await other.write({ line_ids: [{ op: 'update', id: child.ids[0], values: { qty: 3 } }] });
+    expect((await child.read(['qty']))[0].qty).toBe(3);
+  });
+
   it('creates lines inline and computes the stored total chain', async () => {
     const so = await env.model('sale.order').create({
       name: 'SO1', line_ids: [{ op: 'create', values: { qty: 2, price: 10 } }, { op: 'create', values: { qty: 1, price: 5 } }],

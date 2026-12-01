@@ -4,7 +4,7 @@ import {
 } from '../contracts/index.js';
 import { EnvImpl } from '../orm/env.js';
 import { isColumn, type ModelRegistry } from '../orm/registry.js';
-import { applyMigration, assertCompatibleMigration, planMigration, quoteIdent, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
+import { applyMigration, assertCompatibleMigration, companyValueTableName, planMigration, quoteIdent, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
 import { assertSecurityTablesMayBeDropped } from '../security/last-admin.js';
 import { removeModuleSecurity, writeModuleSecurity } from '../security/tables.js';
 import { removeModuleUi, writeModuleUi } from '../ui-meta/tables.js';
@@ -394,8 +394,8 @@ function isTargeted(op: MigrationOp, columns: ReadonlySet<string>, tables: reado
 }
 
 /**
- * Schema objects present in `old` but not in `next`: model tables, many2many relation tables and
- * columns of surviving tables.
+ * Schema objects present in `old` but not in `next`: model tables, relation/company-value tables
+ * and columns of surviving tables.
  */
 function removedSchema(
   old: ReadonlyMap<string, ResolvedModel>, next: ReadonlyMap<string, ResolvedModel>,
@@ -415,6 +415,9 @@ function removedSchema(
     }
     if (!m.table) continue;
     const survivor = nextTables.get(m.table);
+    for (const f of m.companyDependentFields?.values() ?? []) {
+      if (!survivor?.companyDependentFields?.has(f.name)) relations.add(companyValueTableName(m.table, f.name));
+    }
     if (!survivor) { modelTables.push(m.table); continue; }
     for (const f of m.fields.values()) {
       if (f.name === 'id' || !isColumn(f)) continue;
@@ -491,10 +494,15 @@ async function checkInbound(
     const ids = [...idSet];
     for (const r of models.values()) {
       if (!r.table) continue;
-      for (const f of r.fields.values()) {
+      for (const f of [...r.fields.values(), ...(r.companyDependentFields?.values() ?? [])]) {
         if (f.comodel !== target || f.compute || f.computeExpr || f.related) continue;
         let refs: { id: number }[] = [];
-        if (f.type === 'many2one' && isColumn(f)) {
+        if (f.type === 'many2one' && f.companyDependent) {
+          refs = await tx.query<{ id: number }>({
+            text: `SELECT DISTINCT record_id AS id FROM ${quoteIdent(companyValueTableName(r.table, f.name))}
+                   WHERE value = ANY($1) ORDER BY id`, params: [ids],
+          });
+        } else if (f.type === 'many2one' && isColumn(f)) {
           refs = await tx.query<{ id: number }>({
             text: `SELECT id FROM ${quoteIdent(r.table)} WHERE ${quoteIdent(f.name)} = ANY($1) ORDER BY id`, params: [ids],
           });

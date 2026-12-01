@@ -194,7 +194,9 @@ describe('tenant-bound authentication', () => {
     try {
       const firstAuth = new AuthService(first);
       await firstAuth.provisionPassword('beta', 'admin', password);
-      const { token } = await firstAuth.login('beta', 'admin', password, 'first');
+      const issued = await firstAuth.login('beta', 'admin', password, 'first');
+      if (!('token' in issued)) throw new Error('Expected a legacy session');
+      const { token } = issued;
       await first.onApplicationShutdown();
 
       const second = new EngineService();

@@ -1,5 +1,5 @@
 import {
-  EngineError, type CompiledSql, type Domain, type DomainLeaf, type DomainTerm, type Registry, type ResolvedModel,
+  EngineError, ValidationError, type CompiledSql, type Domain, type DomainLeaf, type DomainTerm, type Registry, type ResolvedModel,
 } from '../contracts/index.js';
 import { isColumn, translationLanguage, type ResolvedField } from '../orm/registry.js';
 
@@ -14,7 +14,16 @@ import { isColumn, translationLanguage, type ResolvedField } from '../orm/regist
  * - Odoo NULL semantics: NULL counts as false/unset; negative operators include NULL rows.
  * - Values are always parameters; identifiers come from the registry only.
  */
-/** Read record rules per model (null = none); applied inside every subquery on a traversed comodel. */export type RuleResolver = (model: string) => Domain | null;export function compileDomain(  registry: Registry, model: ResolvedModel, domain: Domain, params: unknown[], alias = 't', rules?: RuleResolver, lang?: string,): string {  return new Compiler(registry, params, rules, translationLanguage(lang)).domain(model, domain, alias);}
+/** Read record rules per model (null = none); applied inside every subquery on a traversed comodel. */
+export type RuleResolver = (model: string) => Domain | null;
+export type CompanyColumnResolver = (field: ResolvedField, alias: string, params: unknown[]) => string;
+
+export function compileDomain(
+  registry: Registry, model: ResolvedModel, domain: Domain, params: unknown[], alias = 't',
+  rules?: RuleResolver, lang?: string, companyColumn?: CompanyColumnResolver,
+): string {
+  return new Compiler(registry, params, rules, translationLanguage(lang), companyColumn).domain(model, domain, alias);
+}
 
 /** Field used for hierarchy operators (Odoo `_parent_name` default). */
 const PARENT_FIELD = 'parent_id';
@@ -30,6 +39,7 @@ class Compiler {
   constructor(
     private readonly registry: Registry, private readonly params: unknown[], private readonly rules?: RuleResolver,
     private lang = 'en_US',
+    private readonly companyColumn?: CompanyColumnResolver,
   ) {}
 
   domain(model: ResolvedModel, domain: Domain, alias: string): string {
@@ -82,6 +92,21 @@ class Compiler {
 
   private leaf(model: ResolvedModel, [path, op, value]: DomainLeaf, alias: string): string {
     const dot = path.indexOf('.');
+    const companyField = model.companyDependentFields?.get(dot < 0 ? path : path.slice(0, dot));
+    if (companyField) {
+      if (dot >= 0 || this.depth !== 1 || ['any', 'not any', 'child_of', 'parent_of'].includes(op)) {
+        throw new ValidationError(`Company-dependent field '${companyField.name}' supports only direct scalar filters`);
+      }
+      if (!this.companyColumn || this.inRule) {
+        throw new ValidationError(`Company-dependent field '${companyField.name}' is unsupported in this domain context`);
+      }
+      const column = this.companyColumn(companyField, alias, this.params);
+      if (companyField.type === 'boolean') return this.companyBoolean(column, op, value);
+      if (companyField.type === 'many2one' && !['=', '!=', 'in', 'not in'].includes(op)) {
+        throw new ValidationError('Company-dependent many2one filters require equality or membership');
+      }
+      return this.scalar(companyField, column, op, value);
+    }
     if (dot >= 0) {
       // a.b.c op v  ==>  a any [(b.c op v)]
       const head = path.slice(0, dot);
@@ -98,6 +123,7 @@ class Compiler {
     if (f.delegated) return this.leaf(model, [`${f.delegated.via}.${f.delegated.field}`, op, value], alias);
     // non-stored related field: search through its path instead
     if (f.related && !f.store) return this.leaf(model, [f.related, op, value], alias);
+    if (f.searchExpr) throw new ValidationError(`Computed search field '${model.name}.${path}' requires a direct user filter`);
     switch (op) {
       case 'any':
       case 'not any':
@@ -239,6 +265,18 @@ class Compiler {
         throw new EngineError(`Unknown domain operator '${op}'`);
     }
   }
+
+  private companyBoolean(col: string, op: string, value: unknown): string {
+    if (op === '=' || op === '!=') {
+      if (value !== null && typeof value !== 'boolean') throw new ValidationError('Company-dependent boolean filter expects true, false or null');
+      return `${col} IS ${op === '=' ? 'NOT ' : ''}DISTINCT FROM ${this.p(value)}::boolean`;
+    }
+    if ((op === 'in' || op === 'not in') && Array.isArray(value) && value.every(v => v === null || typeof v === 'boolean')) {
+      const match = `EXISTS (SELECT 1 FROM unnest(${this.p(value)}::boolean[]) choice(value) WHERE ${col} IS NOT DISTINCT FROM choice.value)`;
+      return op === 'in' ? match : `NOT ${match}`;
+    }
+    throw new ValidationError('Company-dependent boolean filters require equality or membership');
+  }
 }
 
 function escapeLike(s: string): string {
@@ -253,6 +291,7 @@ export function compileOrder(model: ResolvedModel, order: string | undefined, al
     .split(',')
     .map((part) => {
       const [fname, dir = 'asc', ...rest] = part.trim().split(/\s+/);
+      if (model.companyDependentFields?.has(fname)) throw new ValidationError(`Cannot sort by company-dependent field '${fname}'`);
       const f = model.fields.get(fname);
       if (!f || !isColumn(f) || rest.length || !/^(asc|desc)$/i.test(dir)) {
         throw new EngineError(`Invalid order '${part.trim()}' for '${model.name}'`);

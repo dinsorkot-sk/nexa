@@ -14,6 +14,8 @@ export interface EngineConfig {
   portalModels: ReadonlySet<string>;
   /** scheduler worker tick in ms (NEXA_SCHEDULER=1); null = the API runs no scheduler */
   schedulerIntervalMs: number | null;
+  /** Age of transient records before scheduler cleanup; null preserves manual vacuum only. */
+  transientRetentionMs: number | null;
 }
 
 const list = (v: string | undefined, fallback: string): string[] =>
@@ -45,7 +47,18 @@ export function loadEngineConfig(env: NodeJS.ProcessEnv = process.env): EngineCo
     devAuth: env.NEXA_DEV_AUTH === '1' && env.NODE_ENV !== 'production',
     portalModels: new Set(list(env.NEXA_PORTAL_MODELS, '')),
     schedulerIntervalMs: schedulerInterval(env),
+    transientRetentionMs: transientRetention(env),
   };
+}
+
+function transientRetention(env: NodeJS.ProcessEnv): number | null {
+  const raw = env.NEXA_TRANSIENT_RETENTION_SECONDS?.trim();
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 31_536_000) {
+    throw new Error('NEXA_TRANSIENT_RETENTION_SECONDS must be an integer between 1 and 31536000');
+  }
+  return seconds * 1000;
 }
 
 function schedulerInterval(env: NodeJS.ProcessEnv): number | null {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MatchService, ModuleCatalog, baseModule, type Env, type ModuleManifest, type TenantHandle } from '../../src/index.js';
+import { ConcurrencyError, MatchService, ModuleCatalog, baseModule, type Env, type ModuleManifest, type TenantHandle } from '../../src/index.js';
 import type { PgTenantManager } from '../../src/tenant/pg.js';
 import { line, matchingAccess, matchingModels, matchingRule, setupMatching } from '../matching-fixture.js';
 import { gate, pgManager, pgUrl, settledWithin } from './helpers.js';
@@ -71,6 +71,42 @@ describe.skipIf(!pgUrl)('real PostgreSQL: concurrent matching', () => {
     try { expect(await settledWithin(matching, 400)).toBe('pending'); } finally { hold.open(); }
     await holder; expect((await matching).links).toHaveLength(1);
   }, 40_000);
+  it.each(['append', 'replace'] as const)('rejects confirmed unmatch waiting for a concurrent %s', async (change) => {
+    const a = await line(admin(), 10); const b = await line(admin(), -4); const c = await line(admin(), -3);
+    const [untouched] = await admin().model('mt.line').browse(c).read(['residual']);
+    const [original] = (await new MatchService(admin()).match('mt.line', [a, b], 'settle')).links;
+    const entered = gate(); const hold = gate(); const other = admin();
+    const competing = other.transaction(async () => {
+      const service = new MatchService(other);
+      try {
+        if (change === 'replace') await service.unmatch('mt.line', [a, b], 'settle');
+        await service.match('mt.line', [a, change === 'append' ? c : b], 'settle');
+      } finally { entered.open(); }
+      await hold.wait;
+    });
+    await entered.wait;
+    const confirmed = new MatchService(admin()).unmatch('mt.line', [a, b], 'settle', original!);
+    const rejection = expect(confirmed).rejects.toBeInstanceOf(ConcurrencyError);
+    try {
+      await expect.poll(async () => (await h.driver.query<{ blocked: boolean }>({
+        text: "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND query LIKE '%mt_line%FOR UPDATE%' AND cardinality(pg_blocking_pids(pid)) > 0) AS blocked",
+        params: [],
+      }))[0]?.blocked, { timeout: 10_000 }).toBe(true);
+    } finally { hold.open(); }
+    await competing;
+    await rejection;
+    const links = await admin().model('mt.link').search([['positive_id', '=', a]]);
+    if (change === 'append') {
+      expect(links.ids).toContain(original);
+      expect(links.ids).toHaveLength(2);
+    } else {
+      expect(links.ids).not.toContain(original);
+      expect(links.ids).toHaveLength(1);
+    }
+    expect((await admin().model('mt.line').browse([a, b, c]).read()).map(r => r.residual))
+      .toEqual(change === 'append' ? [3, 0, 0] : [6, 0, untouched!.residual]);
+  }, 40_000);
+
   it('serializes duplicate unmatches and restores residuals exactly once', async () => {
     const a = await line(admin(), 9); const b = await line(admin(), -9); await new MatchService(admin()).match('mt.line', [a, b], 'settle');
     const [r1, r2] = await Promise.all([new MatchService(admin()).unmatch('mt.line', [a], 'settle'), new MatchService(admin()).unmatch('mt.line', [b], 'settle')]);

@@ -4,6 +4,7 @@
  * and filters that run. Sales also get a revenue-account default on order lines they cannot see.
  */
 import { readFileSync } from 'node:fs';
+import type { ButtonRequest } from '@nexa/shared';
 import { join } from 'node:path';
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
@@ -13,6 +14,7 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
 import { ConfigParameterService } from '@nexa/engine';
 import { EngineService } from '../src/engine/engine.service';
+import { PacksService, parseStarterPack } from '../src/engine/packs.service';
 
 type Json = Record<string, unknown>;
 interface Res { status: number; body: Json }
@@ -112,6 +114,41 @@ export function thPackViewsSuite(pgUrl?: string): void {
   });
 
   describe(`Thai pack views (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 120_000 }, () => {
+    it('serves Gantt and Map bindings and rolls back an invalid inheriting view', async () => {
+      const engine = app.get(EngineService);
+      const handle = await engine.tenant(TENANT);
+      const packs = app.get(PacksService);
+      const apply = (name: string, steps: unknown[]) => packs.apply(handle, async () => su, parseStarterPack(JSON.stringify({
+        name, version: '1.0.0', title: 'Advanced views', description: 'Test views',
+        modules: [], params: {}, steps,
+      }), name), {});
+      const model = 'x_sale_order';
+      await apply('advanced_specs', [
+        { view: { id: 'timeline', model, type: 'gantt', arch: {
+          tag: 'gantt', attrs: { date_start: 'x_date', date_stop: 'x_date' },
+        } } },
+        { view: { id: 'timeline_label', model, type: 'gantt', inherit: {
+          from: 'timeline', patches: [{ target: 'gantt', position: 'attributes', attrs: { string: 'Sales timeline' } }],
+        } } },
+        { view: { id: 'locations', model, type: 'map', arch: { tag: 'map', attrs: { res_partner: 'x_partner_id' } } } },
+      ]);
+      expect(await served(model, 'gantt', 'alice')).toMatchObject({
+        arch: { attrs: { string: 'Sales timeline' } }, fields: { x_date: { type: 'date' } },
+      });
+      expect(await served(model, 'map', 'alice')).toMatchObject({
+        arch: { attrs: { res_partner: 'x_partner_id' } }, fields: { x_partner_id: { comodel: 'res.partner' } },
+      });
+      await expect(apply('invalid_advanced', [{ view: {
+        id: 'broken', model, type: 'gantt', inherit: { from: 'pack_advanced_specs.view_timeline_label', patches: [
+          { target: 'gantt', position: 'attributes', attrs: { date_stop: null } },
+        ] },
+      } }])).rejects.toThrow(/date_start and date_stop/);
+      await expect(apply('invalid_location', [{ view: {
+        id: 'broken', model, type: 'map', arch: { tag: 'map', attrs: { res_partner: 'x_date' } },
+      } }])).rejects.toThrow(/res_partner/);
+      expect(await served(model, 'gantt', 'alice')).toMatchObject({ arch: { attrs: { date_stop: 'x_date' } } });
+    });
+
     it('creates its views once and applies again without rewriting them', async () => {
       expect(ids.firstViews).toBe(23);
       const again = await call('POST', 'packs/th_accounting/apply', { params: { company: ids.company } }, 'admin');
@@ -488,6 +525,84 @@ export function thPackViewsSuite(pgUrl?: string): void {
       }
     });
 
+    it('reverses only the confirmed pair through the reconciliation API', async () => {
+      const ledger = 'x_ledger_line';
+      const button = (request: ButtonRequest, who: Login = 'acct') => call('POST', `model/${ledger}/button`, request, who);
+      const reverse = (pair: number[]) => ({ ids: pair, action: 'th_acc.unreconcile' });
+      const match = async (a: number, b: number) => {
+        const result = await button({ ids: [a, b], action: 'th_acc.reconcile' });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        const [link] = (result.body.result as { links: number[] }).links;
+        expect(link).toBeGreaterThan(0);
+        return link!;
+      };
+      const ledgerRow = async (field: string, record: number | string) => {
+        const body = await ok('POST', `model/${ledger}/search_read`, {
+          domain: [[field, '=', record], ['x_account_id', '=', ids.receivable]], fields: ['id'],
+        }, 'acct');
+        return (body.records as { id: number }[])[0]!.id;
+      };
+      const header = { x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-03-19' };
+      const invoice = (await su.model('x_invoice').create({
+        ...header, x_user_id: ids.alice, x_team_id: ids.team, x_receivable_id: ids.receivable,
+        x_item_ids: [{ op: 'create', values: { x_name: 'Pair proof', x_account_id: ids.revenue, x_amount: -1000, x_tax_id: ids.vat } }],
+      })).ids[0]!;
+      expect((await press('x_invoice', invoice, 'th_acc.invoice_post', 'acct')).status).toBe(200);
+      const positive = await ledgerRow('x_invoice_id', invoice);
+      const payment = async (date: string) => {
+        const result = await ok('POST', 'model/x_payment/create', { values: {
+          ...header, x_date: date, x_amount: 100, x_wht_amount: 0, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable,
+        } }, 'acct');
+        const [id] = result.ids as number[];
+        expect((await press('x_payment', id!, 'th_acc.payment_post', 'acct')).status).toBe(200);
+        return ledgerRow('x_move_id.x_date', date);
+      };
+      const negative = await payment('2026-03-20');
+      const other = await payment('2026-03-21');
+      const chosen = [negative, positive];
+      const ledgerSnapshot = async () => {
+        const [lines, links] = await Promise.all([
+          ok('POST', `model/${ledger}/read`, { ids: [...chosen, other], fields: ['x_residual', 'x_residual_currency', 'x_full_id'] }, 'acct'),
+          ok('POST', 'model/x_ledger_link/search_read', { domain: [['x_positive_id', '=', positive]], fields: ['x_positive_id', 'x_negative_id', 'x_amount'], order: 'id asc' }, 'acct'),
+        ]);
+        return { lines: lines.records, links: links.records };
+      };
+      const original = await ledgerSnapshot();
+      const action = await ok('GET', 'ui/action/pack_th_accounting.action_reconcile', undefined, 'acct');
+      expect(action.model).toBe(ledger);
+      const confirmed = (expectedLinkId: number) => ({ ...reverse(chosen), expected_link_id: expectedLinkId });
+      const first = await match(positive, negative);
+      const request = confirmed(first);
+      expect((await button(request, 'alice')).status).toBe(403);
+      expect((await button({ ...request, ids: [negative, negative] })).status).toBe(400);
+      expect((await button({ ...request, action: 'th_acc.reconcile' })).status).toBe(422);
+      expect((await button({ ...request, ids: [other, positive] })).status).toBe(409);
+      expect(await button(request)).toMatchObject({ status: 200, body: { result: { links: [first] } } });
+      expect(await ledgerSnapshot()).toEqual(original);
+
+      const racing = async (change: (oldLink: number) => Promise<void>) => {
+        const oldLink = await match(positive, negative);
+        await change(oldLink);
+        const saved = await ledgerSnapshot();
+        expect(await button(confirmed(oldLink))).toMatchObject({ status: 409, body: { error: { type: 'conflict' } } });
+        expect(await ledgerSnapshot()).toEqual(saved);
+      };
+      await racing(async () => { await match(positive, other); });
+      const legacy = await button(reverse([negative]));
+      expect(legacy.status).toBe(200);
+      expect((legacy.body.result as { links: number[] }).links).toHaveLength(2);
+      expect((await ledgerSnapshot()).links).toEqual([]);
+
+      await racing(async (oldLink) => {
+        expect((await button(reverse([negative]))).status).toBe(200);
+        expect(await match(positive, negative)).not.toBe(oldLink);
+      });
+      expect((await button(reverse([negative]))).status).toBe(200);
+
+      await racing(async () => { expect((await button(reverse([negative]))).status).toBe(200); });
+      expect((await ledgerSnapshot()).links).toEqual([]);
+    });
+
     it('refuses a write made from a stale copy (check_write_date): 409, nothing overwritten; without it the write is as before', async () => {
       const header = { x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer, x_date: '2026-06-01', x_user_id: ids.alice, x_team_id: ids.team };
       const order = (await su.model('x_sale_order').create(header)).ids[0]!;
@@ -519,6 +634,16 @@ export function thPackViewsSuite(pgUrl?: string): void {
       // an id that is not part of the write is not checked; a malformed value or key is a 400 and writes nothing
       const other = { check_write_date: { [order + 100000]: seenByAlice } };
       expect((await write('alice', { x_date: '2026-06-05' }, other)).status).toBe(200);
+      for (const valid of ['2000-02-29T23:59:59Z', '2024-02-29 00:00:00.1+0700', '2024-02-29T00:00:00.123456-15:59']) {
+        const response = await write('alice', { x_date: '2026-06-09' }, { check_write_date: { [order]: valid } });
+        expect(response.status, valid).toBe(409); // valid timestamp from an older instant
+      }
+      for (const invalid of ['2026-13-01', '2026-00-01', '2026-04-31', '1900-02-29', '2024-01-00', '0000-01-01']) {
+        expect((await write('alice', { x_date: '2026-06-09' }, { check_write_date: { [order]: invalid + 'T00:00:00Z' } })).status, invalid).toBe(400);
+      }
+      for (const invalid of ['24:00:00Z', '12:60:00Z', '12:00:60Z', '00:00:00+16:00', '00:00:00-0760']) {
+        expect((await write('alice', { x_date: '2026-06-09' }, { check_write_date: { [order]: '2026-06-01T' + invalid } })).status, invalid).toBe(400);
+      }
       for (const bad of [{ [order]: '2026-06-01' }, { [order]: 'yesterday' }, { [order]: 5 }, { abc: seenByAlice }, [seenByAlice], 'x']) {
         const refused = await write('alice', { x_date: '2026-06-09' }, { check_write_date: bad });
         expect(refused.status, JSON.stringify(bad)).toBe(400);
@@ -531,6 +656,65 @@ export function thPackViewsSuite(pgUrl?: string): void {
       const staleLines = await write('alice', { x_line_ids: [{ op: 'update', id: line, values: { x_qty: 7 } }] }, { check_write_date: { [order]: copy } });
       expect(staleLines.status, JSON.stringify(staleLines.body)).toBe(409);
       expect((await su.model('x_sale_order_line').browse(line).read(['x_qty']))[0]!.x_qty).toBe(1);
+    });
+
+    it('protects changed one2many lines against stale update and delete and rolls back the whole form', async () => {
+      const order = (await su.model('x_sale_order').create({
+        x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer,
+        x_date: '2026-06-01', x_user_id: ids.alice, x_team_id: ids.team,
+        x_line_ids: ['first', 'sibling'].map(x_name => ({ op: 'create', values: { x_name, x_account_id: ids.revenue, x_qty: 1, x_price_unit: 10 } })),
+      })).ids[0]!;
+      const readHeader = async () => ((await ok('POST', 'model/x_sale_order/read', {
+        ids: [order], fields: ['x_date', 'x_line_ids', 'write_date'],
+      }, 'alice')).records as Json[])[0]!;
+      const header = await readHeader();
+      const lineIds = header.x_line_ids as number[];
+      const readLines = async () => ((await ok('POST', 'model/x_sale_order_line/read', {
+        ids: lineIds, fields: ['x_qty'], with_row_version: true,
+      }, 'alice')).records as Json[]);
+      const [first, sibling] = await readLines();
+      expect(first._row_version).toMatch(/^\d+$/);
+      const formWrite = (op: 'update' | 'delete', version: unknown) => call('POST', 'model/x_sale_order/write', {
+        ids: [order], check_write_date: { [order]: header.write_date },
+        values: { x_date: '2026-06-02', x_line_ids: [
+          { op: 'update', id: sibling.id, values: { x_qty: 9 }, check_version: sibling._row_version },
+          { op, id: first.id, ...(op === 'update' ? { values: { x_qty: 7 } } : {}), check_version: version },
+        ] },
+      }, 'alice');
+      const unchanged = async () => {
+        expect(await readHeader()).toEqual(header);
+        expect(await readLines()).toMatchObject([{ id: first.id, x_qty: 5 }, sibling]);
+      };
+
+      if (pgUrl) {
+        // Hold the manager's direct edit uncommitted. Observe the waiting HTTP transaction in
+        // pg_locks before releasing the manager, so scheduler timing cannot simulate overlap.
+        const tenant = await app.get(EngineService).tenant(TENANT);
+        let pending!: Promise<Res>;
+        await tenant.env({ uid: ids.mgr, companyIds: [ids.company] }).transaction(async tx => {
+          await tx.model('x_sale_order_line').browse(first.id as number).write({ x_qty: 5 });
+          pending = formWrite('update', first._row_version);
+          await expect.poll(async () => (await tenant.driver.query<{ waiting: boolean }>({
+            text: `SELECT EXISTS (SELECT FROM pg_locks l WHERE NOT l.granted
+                    AND pg_backend_pid() = ANY(pg_blocking_pids(l.pid))) AS waiting`, params: [],
+          }))[0].waiting, { timeout: 10_000 }).toBe(true);
+        });
+        expect((await pending).status).toBe(409);
+        await unchanged();
+      } else {
+        await ok('POST', 'model/x_sale_order_line/write', { ids: [first.id], values: { x_qty: 5 } }, 'mgr');
+      }
+      for (const op of ['update', 'delete'] as const) {
+        const refused = await formWrite(op, first._row_version);
+        expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+        expect((refused.body.error as Json).message).toContain(`x_sale_order_line(${first.id}) was modified`);
+        await unchanged();
+      }
+      // A fresh version permits the same delete and commits the header and sibling together.
+      const [fresh] = await readLines();
+      expect(fresh._row_version).not.toEqual(first._row_version);
+      expect((await formWrite('delete', fresh._row_version)).status).toBe(200);
+      expect((await readHeader()).x_line_ids).toEqual([sibling.id]);
     });
 
     it('applies the same check to a model made in Studio', async () => {

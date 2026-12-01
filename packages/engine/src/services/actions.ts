@@ -12,9 +12,10 @@ import {
 import { TransitionService } from '../policy/transition.js';
 import { MatchService } from '../policy/matching.js';
 import { evaluateFor, jsonValue, readRecord, recordOrigin, relationalScope } from './record-scope.js';
+import { enqueueWebhook, WEBHOOK_CODE } from './webhook-outbox.js';
 
 /** Odoo ir.actions.server equivalents. Field values and messages are NX-Expr; scripts run in QuickJS. */
-export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch';
+export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch' | 'webhook';
 
 /** create_record.lines: child rows created through a one2many of the created record, one per source item. */
 export interface ServerActionLines {
@@ -54,9 +55,13 @@ export interface ServerActionDef {
   transition?: string;
   /** match/unmatch: key of the ir.match.rule on the model. */
   matchRule?: string;
+  /** Webhook destination code, resolved by the scheduler's tenant-specific configuration. */
+  webhookDestination?: string;
 }
 
 export interface ServerActionRunOptions {
+  /** For a top-level unmatch, require the exact link between the two selected records. */
+  expectedLinkId?: number;
   model?: string;
   ids?: readonly number[];
   context?: Partial<Context>;
@@ -77,6 +82,7 @@ interface ResolvedServerAction {
   key: string; name: string; model: string | null; type: ServerActionType;
   values: Record<string, string>; targetModel: string | null; message: string | null; children: string[]; code: string | null;
   lines: ServerActionLines | null; thenTransition: string | null; method: string | null; args: string[]; transition: string | null; matchRule: string | null;
+  webhookDestination?: string;
 }
 
 interface RunState {
@@ -88,7 +94,7 @@ function logHostError(actionKey: string, error: unknown): void {
   console.error(`[nexa] server action '${actionKey}' failed in a host call`, error);
 }
 
-const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch']);
+const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch', 'webhook']);
 /** Upper bound of child rows one create_record.lines mapping may create per created record. */
 export const MAX_ACTION_LINES = 1000;
 const MAX_CALL_ARGS = 20;
@@ -161,13 +167,14 @@ export class ServerActionService {
     positiveInt(maxRows, 'action row limit');
     positiveInt(maxDepth, 'action depth limit');
     const ids = recordIds(options.ids ?? []);
+    if (options.expectedLinkId !== undefined && options.ids?.length !== 2) throw new ValidationError('Single-link unmatch needs exactly two record ids');
     if (options.model !== undefined) requireModel(options.model);
     const base = (options.context ? this.env.withContext(options.context) : this.env) as EnvImpl;
     // one row budget for the whole cascade, including automations fired by the actions' own writes
     const inherited = base.actionState as RunState | undefined;
     const state: RunState = inherited ?? { rows: 0, maxRows, maxDepth, timeoutMs, logs: [], onHostError: this.limits.onHostError ?? logHostError };
     const env = inherited ? base : base.withActionState(state);
-    return env.transaction(async () => execute(env, ref, options.model ?? null, ids, [], state));
+    return env.transaction(async () => execute(env, ref, options.model ?? null, ids, [], state, options.expectedLinkId));
   }
 }
 
@@ -189,6 +196,12 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
     out.thenTransition = def.thenTransition;
   }
   switch (def.type) {
+    case 'webhook':
+      if (!model || typeof def.webhookDestination !== 'string' || !WEBHOOK_CODE.test(def.webhookDestination)) {
+        throw new ValidationError('Webhook action needs a model and a destination code');
+      }
+      out.webhookDestination = def.webhookDestination;
+      break;
     case 'update_record':
     case 'create_record': {
       const target = def.type === 'create_record' ? def.targetModel ?? model : model;
@@ -355,6 +368,7 @@ async function loadAction(env: Env, ref: string | number): Promise<ResolvedServe
     thenTransition: (d.thenTransition as string | null) ?? null,
     transition: (d.transition as string | null) ?? null,
     matchRule: (d.matchRule as string | null) ?? null,
+    ...(typeof d.webhookDestination === 'string' ? { webhookDestination: d.webhookDestination } : {}),
   };
 }
 
@@ -501,11 +515,12 @@ export async function postMessage(env: Env, model: string, recordId: number, mes
 }
 
 async function execute(
-  env: Env, ref: string | number, model: string | null, ids: number[], stack: readonly string[], state: RunState,
+  env: Env, ref: string | number, model: string | null, ids: number[], stack: readonly string[], state: RunState, expectedLinkId?: number,
 ): Promise<ExprValue> {
   if (stack.length >= state.maxDepth) throw new ValidationError('Server action nesting limit exceeded');
   const action = await loadAction(env, ref);
   if (!action) throw new ValidationError(`Unknown server action '${String(ref)}'`);
+  if (expectedLinkId !== undefined && action.type !== 'unmatch') throw new ValidationError('expected_link_id is only valid on an unmatch action');
   if (stack.includes(action.key)) throw new ValidationError(`Server action '${action.key}' calls itself recursively`);
   if (action.model && model && action.model !== model) {
     throw new ValidationError(`Server action '${action.key}' applies to '${action.model}', not '${model}'`);
@@ -520,6 +535,11 @@ async function execute(
   }
   const inner = [...stack, action.key];
   switch (action.type) {
+    case 'webhook':
+      if (!target || !action.webhookDestination || !ids.length) throw new ValidationError('Webhook action needs target records and a destination');
+      charge(state, ids.length);
+      await enqueueWebhook(env, action.webhookDestination, { model: target, action: action.key, ids });
+      return true;
     case 'update_record': {
       if (!target) throw new ValidationError(`Server action '${action.key}' needs a model`);
       charge(state, ids.length);
@@ -578,7 +598,7 @@ async function execute(
       if (!target || !action.matchRule) throw new ValidationError(`Server action '${action.key}' needs a model and matching rule`);
       charge(state, ids.length);
       const service = new MatchService(env);
-      return jsonValue(await (action.type === 'match' ? service.match(target, ids, action.matchRule) : service.unmatch(target, ids, action.matchRule)));
+      return jsonValue(await (action.type === 'match' ? service.match(target, ids, action.matchRule) : service.unmatch(target, ids, action.matchRule, expectedLinkId)));
     }
     case 'transition': {
       if (!target || !action.transition) throw new ValidationError(`Server action '${action.key}' needs a model and a transition`);
@@ -750,7 +770,7 @@ export interface ButtonDef {
   /** NX-Expr that must evaluate to `true` for every target record (e.g. `state == 'draft'`). */
   guard?: string;
 }
-export interface ButtonCall { action?: string; method?: string; args?: unknown[] }
+export interface ButtonCall { action?: string; method?: string; args?: unknown[]; expectedLinkId?: number }
 
 const METHOD = /^[a-z][a-zA-Z0-9_]{0,79}$/;
 
@@ -786,6 +806,7 @@ export class ButtonService {
     const { kind, ref } = buttonTarget(call);
     const ids = recordIds(rawIds);
     if (!ids.length) throw new ValidationError('A button needs at least one record');
+    if (call.expectedLinkId !== undefined && (kind !== 'action' || rawIds.length !== 2)) throw new ValidationError('Single-link unmatch needs an action and two record ids');
     const env = this.env;
     return env.transaction(async () => {
       const records = env.model(model);
@@ -804,7 +825,9 @@ export class ButtonService {
           }
         }
       }
-      if (kind === 'action') return new ServerActionService(env, this.limits).run(ref, { model, ids });
+      if (kind === 'action') return new ServerActionService(env, this.limits).run(ref, {
+        model, ids, ...(call.expectedLinkId !== undefined ? { expectedLinkId: call.expectedLinkId } : {}),
+      });
       return jsonValue(await records.browse(ids).call(ref, ...(call.args ?? [])));
     });
   }

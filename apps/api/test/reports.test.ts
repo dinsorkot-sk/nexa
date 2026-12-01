@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { Env } from '@nexa/engine';
+import { ExternalIdService, writeModuleUi, type Env } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
@@ -131,6 +131,28 @@ describe('HTML reports through the generic API', () => {
 });
 
 describe('PDF reports through the API', () => {
+  it('renders a Thai multipage PDF through a standard report action', async () => {
+    const admin = await session('admin', adminPassword);
+    const handle = await engine.tenant(TENANT);
+    const [id] = (await su.model('ir.actions.report').create({
+      name: 'ใบแจ้งหนี้', model_name: 'res.partner',
+      body_html: '<h1>ใบแจ้งหนี้ {{ name }}</h1>' + '<p>รายละเอียดรายการสินค้าและบริการ</p>'.repeat(120),
+      paper_format: { size: 'A5', marginsMm: { top: 8, bottom: 8 } },
+    })).ids;
+    await new ExternalIdService(su).bind('pack_pdf_action', 'thai_template', 'ir.actions.report', id!);
+    await writeModuleUi(handle.driver, 'pack_pdf_action', handle.registry.models, [], [{
+      xmlId: 'print', type: 'report', model: 'res.partner', name: 'Thai PDF',
+      context: { report_xml_id: 'pack_pdf_action.thai_template' },
+    }], []);
+    const result = await postBinary('ui/action/pack_pdf_action.print/pdf', { recordId: partnerId }, admin);
+    expect(result.status).toBe(200);
+    expect(result.disposition).toContain('report-pack_pdf_action.print-');
+    expect(Buffer.from(result.bytes).toString('ascii', 0, 5)).toBe('%PDF-');
+    if (process.env.NEXA_TEST_REAL_PDF === '1') {
+      expect(Buffer.from(result.bytes).toString('latin1').match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
+    }
+  }, 30_000);
+
   it('returns a PDF attachment with a valid PDF signature', async () => {
     const admin = await session('admin', adminPassword);
     const created = await post('model/ir.actions.report/create', { values: {

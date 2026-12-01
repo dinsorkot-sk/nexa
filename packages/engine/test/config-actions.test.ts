@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  ButtonService, PgliteTenantManager, ServerActionService, ensureSecurityTables, securityModels, writeModuleSecurity,
+  AccessError, ButtonService, deliverWebhooks, PgliteTenantManager, receiveWebhook, ServerActionService, ensureSecurityTables, securityModels, writeModuleSecurity,
   type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 import { configAccess, configModels, configRules } from '../src/base/config-models.js';
@@ -69,6 +70,44 @@ describe('base manifest', () => {
 });
 
 describe('ir.actions.server records', () => {
+  it('runs opt-in webhooks under the designated user and dispatches only committed outbox events', async () => {
+    await admin.model('ir.actions.server').create({
+      key: 'cfga.notify', model_name: 'cfga.order', type: 'webhook', webhook_destination: 'test_system',
+    });
+    await admin.model('ir.webhook.endpoint').create({
+      code: 'notify', model: 'cfga.order', action: 'cfga.notify', user_id: alice.uid, active: true,
+    });
+    const [orderId] = (await alice.model('cfga.order').create({ name: 'Webhook order' })).ids;
+    const event = randomUUID();
+    await expect(receiveWebhook(admin, 'notify', event, [orderId!])).rejects.toBeInstanceOf(AccessError);
+    const another = await mgr.open('another-webhook-tenant');
+    await expect(receiveWebhook(another.env({ uid: alice.uid }), 'notify', event, [orderId!])).rejects.toBeInstanceOf(AccessError);
+    await expect(receiveWebhook(alice, 'notify', event, [2_000_000_000])).rejects.toThrow();
+    expect(await receiveWebhook(alice, 'notify', event, [orderId!])).toEqual({ duplicate: false });
+    expect(await receiveWebhook(alice, 'notify', event.toUpperCase(), [orderId!])).toEqual({ duplicate: true });
+    await expect(alice.transaction(async () => {
+      await receiveWebhook(alice, 'notify', randomUUID(), [orderId!]);
+      throw new Error('rolled back');
+    })).rejects.toThrow('rolled back');
+    const attempts: string[] = [];
+    await deliverWebhooks(tenant.driver, new Map([['other_destination', async () => { throw new Error('wrong destination'); }]]));
+    const send = async () => {
+      await deliverWebhooks(tenant.driver, new Map([['test_system', async (outgoing) => {
+        expect(outgoing).toMatchObject({ model: 'cfga.order', action: 'cfga.notify', ids: [orderId] });
+        attempts.push(outgoing.eventId);
+        if (attempts.length === 1) throw new Error('temporary failure');
+      }]]));
+    };
+    await send();
+    await send();
+    expect(attempts).toHaveLength(1);
+    await tenant.driver.query({ text: "UPDATE nx_webhook_outbox SET available_at=now() WHERE status='pending'", params: [] });
+    await Promise.all([send(), send()]);
+    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect(await tenant.driver.query({ text: 'SELECT status, attempts FROM nx_webhook_outbox', params: [] }))
+      .toEqual([{ status: 'delivered', attempts: 2 }]);
+  }, 30_000);
+
   it('validates through ServerActionService.define and syncs the runtime definition', async () => {
     const Action = admin.model('ir.actions.server');
     await Action.create({
