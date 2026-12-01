@@ -12,9 +12,58 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
 import { EngineService } from '../src/engine/engine.service';
+import type { CompiledSql, SqlDriver } from '@nexa/engine';
 
 type Json = Record<string, unknown>;
 interface Res { status: number; body: Json }
+
+function installOrderLockBarrier(driver: SqlDriver) {
+  const originalQuery = driver.query.bind(driver);
+  let arrivals = 0;
+  let releaseWinner!: () => void;
+  let releaseLoser!: () => void;
+  const winnerGate = new Promise<void>((resolve) => { releaseWinner = resolve; });
+  const loserGate = new Promise<void>((resolve) => { releaseLoser = resolve; });
+  const waiters = new Map<number, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  const waitForArrivals = (target: number, timeoutMs = 10_000): Promise<void> => {
+    if (arrivals >= target) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        waiters.delete(target);
+        reject(new Error(`Timed out waiting for ${target} order-lock arrival(s); saw ${arrivals}`));
+      }, timeoutMs);
+      waiters.set(target, { resolve: () => { clearTimeout(timer); resolve(); }, reject, timer });
+    });
+  };
+  driver.query = async <T = Record<string, unknown>>(sql: CompiledSql): Promise<T[]> => {
+    if (arrivals < 2 && /SELECT t\.id FROM "x_sale_order" t[\s\S]*FOR UPDATE OF t/.test(sql.text)) {
+      const arrival = ++arrivals;
+      const waiter = waiters.get(arrival);
+      if (waiter) { waiters.delete(arrival); waiter.resolve(); }
+      await (arrival === 1 ? winnerGate : loserGate);
+    }
+    return originalQuery<T>(sql);
+  };
+  return {
+    get arrivals() { return arrivals; },
+    waitForArrivals,
+    releaseWinner,
+    releaseLoser,
+    releaseBoth() { releaseWinner(); releaseLoser(); },
+    restore() { for (const waiter of waiters.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('Order-lock barrier restored')); } waiters.clear(); driver.query = originalQuery; },
+  };
+}
+
+async function cleanupRaceSetup(barrier: ReturnType<typeof installOrderLockBarrier>, started: Promise<unknown>[], drainMs = 1_000): Promise<void> {
+  barrier.releaseBoth();
+  barrier.restore();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(started.map((request) => request.then(() => undefined, () => undefined))),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, drainMs); }),
+  ]);
+  if (timer) clearTimeout(timer);
+}
 
 export function thPackRolesSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `throles_${Date.now().toString(36)}` : 'throles';
@@ -28,8 +77,11 @@ export function thPackRolesSuite(pgUrl?: string): void {
   const ids: Record<string, number> = {};
 
   async function post(path: string, body: unknown, who: Login): Promise<Res> {
+    return postWithToken(path, body, tokens[who]);
+  }
+  async function postWithToken(path: string, body: unknown, token: string, signal?: AbortSignal): Promise<Res> {
     const response = await fetch(new URL(`/api/${path}`, base), {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens[who]}` }, body: JSON.stringify(body),
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal,
     });
     const text = await response.text();
     return { status: response.status, body: (text ? JSON.parse(text) : {}) as Json };
@@ -134,6 +186,45 @@ export function thPackRolesSuite(pgUrl?: string): void {
   });
 
   describe(`Thai pack roles (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 60_000 }, () => {
+    it('cleans the order-lock barrier when the first or second arrival times out', async () => {
+      const queryCalls: string[] = [];
+      const driver: SqlDriver = {
+        query: async <T = Record<string, unknown>>(sql: CompiledSql) => { queryCalls.push(sql.text); return [] as T[]; },
+        transaction: async () => { throw new Error('unused in barrier simulation'); },
+        close: async () => undefined,
+      };
+      const lockSql: CompiledSql = { text: 'SELECT t.id FROM "x_sale_order" t WHERE t.id=$1 ORDER BY t.id FOR UPDATE OF t', params: [1] };
+      const delayedLock = (delayMs: number) => new Promise<void>((resolve, reject) => {
+        setTimeout(() => { void driver.query(lockSql).then(() => resolve(), reject); }, delayMs);
+      });
+
+      // Late first arrival: timeout occurs before any query enters the hook. Cleanup restores
+      // driver.query and opens both gates; the late query must call the original driver.
+      const firstGate = installOrderLockBarrier(driver);
+      const lateFirst = delayedLock(20);
+      const observedFirst = lateFirst.then(() => undefined, () => undefined);
+      await expect(firstGate.waitForArrivals(1, 1)).rejects.toThrow('Timed out waiting for 1');
+      await cleanupRaceSetup(firstGate, [observedFirst], 100);
+      await lateFirst;
+      expect(firstGate.arrivals).toBe(0);
+      expect(queryCalls).toEqual([lockSql.text]);
+
+      // Late second arrival: first query is held at the winner gate, the second misses its
+      // deadline, then cleanup opens both gates and lets both requests finish through SQL.
+      queryCalls.length = 0;
+      const secondGate = installOrderLockBarrier(driver);
+      const firstLock = driver.query(lockSql).then(() => undefined);
+      const observedLock = firstLock.then(() => undefined, () => undefined);
+      await secondGate.waitForArrivals(1, 20);
+      const lateSecond = delayedLock(20);
+      const observedSecond = lateSecond.then(() => undefined, () => undefined);
+      await expect(secondGate.waitForArrivals(2, 1)).rejects.toThrow('Timed out waiting for 2');
+      await cleanupRaceSetup(secondGate, [observedLock, observedSecond], 100);
+      await Promise.all([firstLock, lateSecond]);
+      expect(secondGate.arrivals).toBe(1);
+      expect(queryCalls).toEqual([lockSql.text, lockSql.text]);
+    });
+
     it('applies again without creating anything and defines the four role groups', async () => {
       const again = await ok('packs/th_accounting/apply', { params: { company: ids.companyA } }, 'admin');
       expect(again).toMatchObject({ created: { models: 0, fields: 0, records: 0 } });
@@ -368,6 +459,161 @@ export function thPackRolesSuite(pgUrl?: string): void {
       refused(await post('model/x_sale_order/button', { ids: [draft], action: 'th_acc.order_invoice' }, 'acct'));
       expect(await searchRead('x_invoice', 'acct', ['id'], [['x_order_id', '=', draft]])).toHaveLength(1);
       refused(await post('model/x_sale_order/write', { ids: [draft], values: { x_date: '2026-04-02' } }, 'acct'));
+    });
+
+    it('rolls back an order and earlier nested lines when the second line is invalid', async () => {
+      const beforeOrders = await su.model('x_sale_order').searchCount([]);
+      const beforeLines = await su.model('x_sale_order_line').searchCount([]);
+      const response = await post('model/x_sale_order/create', { values: {
+        x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb,
+        x_partner_id: ids.buyer, x_date: '2026-03-29', x_team_id: ids.team1,
+        x_line_ids: [
+          { op: 'create', values: { x_name: 'rollback-first', x_account_id: ids.revenue, x_qty: 1, x_price_unit: 100, x_tax_id: ids.vat } },
+          { op: 'create', values: { x_name: 'rollback-second-invalid', x_account_id: 2147483647, x_qty: 1, x_price_unit: 200, x_tax_id: ids.vat } },
+        ],
+      } }, 'alice');
+      refused(response);
+      expect(await su.model('x_sale_order').searchCount([])).toBe(beforeOrders);
+      expect(await su.model('x_sale_order_line').searchCount([])).toBe(beforeLines);
+      expect(await su.model('x_sale_order_line').searchCount([['x_name', 'in', ['rollback-first', 'rollback-second-invalid']]])).toBe(0);
+    });
+
+    if (pgUrl) it('orders overlapping invoice locks deterministically and recovers the aborted winner without replay', async () => {
+      const lines = ['race-first', 'race-second'].map((x_name, index) => ({
+        op: 'create', values: { x_name, x_account_id: ids.revenue, x_qty: 1, x_price_unit: (index + 1) * 100, x_tax_id: ids.vat },
+      }));
+      const created = await ok('model/x_sale_order/create', { values: {
+        x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb,
+        x_partner_id: ids.buyer, x_date: '2026-03-30', x_team_id: ids.team1, x_line_ids: lines,
+      } }, 'alice');
+      const orderId = (created.ids as number[])[0]!;
+      expect((await post('model/x_sale_order/button', { ids: [orderId], action: 'th_acc.order_confirm' }, 'alice')).status).toBe(200);
+      denied(await post('model/x_sale_order/button', { ids: [orderId], action: 'th_acc.order_invoice' }, 'alice'));
+      denied(await post('model/x_sale_order/button', { ids: [orderId], action: 'th_acc.order_invoice' }, 'mgr1'));
+      expect(await searchRead('x_sale_order', 'acct', ['id'], [['id', '=', ids.orderOtherCompany]])).toHaveLength(0);
+
+      const secondLogin = await fetch(new URL('/api/auth/login', base), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tenant: TENANT, login: 'acct', password: 'acct-roles-password-unique' }),
+      });
+      expect(secondLogin.status).toBe(200);
+      const secondSession = ((await secondLogin.json()) as Json).accessToken as string;
+      expect(secondSession).toBeTruthy();
+      expect(secondSession).not.toBe(tokens.acct);
+
+      const tenant = await app.get(EngineService).tenant(TENANT);
+      const snapshot = async (targetOrderId: number) => {
+        const state = await searchRead('x_sale_order', 'acct', ['x_state'], [['id', '=', targetOrderId]]);
+        const invoices = await searchRead('x_invoice', 'acct', ['id', 'x_order_id', 'x_state', 'x_type', 'x_company_id'], [
+          ['x_order_id', '=', targetOrderId], ['x_type', '=', 'invoice'], ['x_company_id', '=', ids.companyA],
+        ]);
+        const items = invoices.length === 1
+          ? await searchRead('x_invoice_item', 'acct', ['id', 'x_invoice_id', 'x_name', 'x_amount'], [['x_invoice_id', '=', invoices[0]!.id]])
+          : [];
+        return { orderState: state[0]?.x_state, invoices, items };
+      };
+      const counts = async () => ({
+        headers: await su.model('x_invoice').searchCount([]),
+        lines: await su.model('x_invoice_item').searchCount([]),
+      });
+      const beginRace = async (targetOrderId: number, winnerToken: string, loserToken: string, abortWinner: boolean) => {
+        const driver = tenant.driver;
+        const barrier = installOrderLockBarrier(driver);
+        const controller = abortWinner ? new AbortController() : undefined;
+        const request = { ids: [targetOrderId], action: 'th_acc.order_invoice' };
+        const started: Promise<unknown>[] = [];
+        const start = (token: string, signal?: AbortSignal) => {
+          const requestPromise = postWithToken('model/x_sale_order/button', request, token, signal);
+          started.push(requestPromise.then(() => undefined, () => undefined));
+          return requestPromise;
+        };
+        let winner: Promise<Res> | undefined;
+        let loser: Promise<Res> | undefined;
+        try {
+          winner = start(winnerToken, controller?.signal);
+          await barrier.waitForArrivals(1);
+          loser = start(loserToken);
+          await barrier.waitForArrivals(2);
+          return { winner: winner!, loser: loser!, controller, releaseWinner: barrier.releaseWinner, releaseLoser: barrier.releaseLoser, restore: barrier.restore };
+        } catch (error) {
+          await cleanupRaceSetup(barrier, started);
+          throw error;
+        }
+      };
+
+      // First case: hold both HTTP sessions immediately before the same ORM order lock, then
+      // release the known winner before the loser. This proves overlap and makes 200/422 stable.
+      const normalBefore = await counts();
+      const normalRace = await beginRace(orderId, tokens.acct, secondSession, false);
+      let normalLoserResponse: Res | undefined;
+      try {
+        normalRace.releaseWinner();
+        const winnerResponse = await normalRace.winner;
+        expect(winnerResponse.status).toBe(200);
+        const committedNormal = await snapshot(orderId);
+        expect(committedNormal.orderState).toBe('invoiced');
+        expect(committedNormal.invoices).toHaveLength(1);
+        expect(committedNormal.items).toHaveLength(2);
+        expect(committedNormal.items.map((item) => Number(item.x_amount)).sort((a, b) => a - b)).toEqual([-200, -100]);
+        normalRace.releaseLoser();
+        normalLoserResponse = await normalRace.loser;
+        expect(normalLoserResponse.status).toBe(422);
+        expect(committedNormal.items.map((item) => item.x_name).sort()).toEqual(['race-first', 'race-second']);
+        const afterNormal = await counts();
+        expect(afterNormal).toEqual({ headers: normalBefore.headers + 1, lines: normalBefore.lines + 2 });
+        console.info('[S06a concurrent invoice normal]', JSON.stringify({ winnerStatus: winnerResponse.status, loserStatus: normalLoserResponse.status, before: normalBefore, after: afterNormal, invoiceCount: committedNormal.invoices.length, itemCount: committedNormal.items.length, lockArrivals: 2 }));
+      } finally { normalRace.releaseWinner(); normalRace.releaseLoser(); normalRace.restore(); }
+
+      const retry = await post('model/x_sale_order/button', { ids: [orderId], action: 'th_acc.order_invoice' }, 'acct');
+      expect(retry.status).toBe(422);
+      const retryBody = retry.body;
+      expect(normalLoserResponse!.body).toEqual(retryBody);
+
+      // Second case: the session whose response is aborted owns the first lock and commits. Keep
+      // the other request held until a fresh HTTP read proves that commit, then release it to 422.
+      const secondOrder = ((await ok('model/x_sale_order/create', { values: {
+        x_company_id: ids.companyA, x_currency_id: ids.thb, x_company_currency_id: ids.thb,
+        x_partner_id: ids.buyer, x_date: '2026-03-31', x_team_id: ids.team1,
+        x_line_ids: lines,
+      } }, 'alice')).ids as number[])[0]!;
+      expect((await post('model/x_sale_order/button', { ids: [secondOrder], action: 'th_acc.order_confirm' }, 'alice')).status).toBe(200);
+      const abortBefore = await counts();
+      const abortRace = await beginRace(secondOrder, secondSession, tokens.acct, true);
+      let abortOutcome: PromiseSettledResult<Res> | undefined;
+      let loserOutcome: Res | undefined;
+      try {
+        abortRace.controller!.abort();
+        abortRace.releaseWinner();
+        abortOutcome = await Promise.allSettled([abortRace.winner]).then(([settled]) => settled);
+        expect(abortOutcome).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+        await expect.poll(async () => {
+          const state = await snapshot(secondOrder);
+          return state.orderState === 'invoiced' && state.invoices.length === 1 && state.items.length === 2;
+        }, { timeout: 10_000, interval: 25 }).toBe(true);
+        const recovered = await snapshot(secondOrder);
+        expect(recovered.orderState).toBe('invoiced');
+        expect(recovered.invoices).toHaveLength(1);
+        expect(recovered.items.map((item) => item.x_name).sort()).toEqual(['race-first', 'race-second']);
+        expect(recovered.items.map((item) => Number(item.x_amount)).sort((a, b) => a - b)).toEqual([-200, -100]);
+        abortRace.releaseLoser();
+        loserOutcome = await abortRace.loser;
+        expect(loserOutcome.status).toBe(422);
+      } finally { abortRace.releaseWinner(); abortRace.releaseLoser(); abortRace.restore(); }
+
+      const recovered = await snapshot(secondOrder);
+      const afterAbort = await counts();
+      const outcome = {
+        lostResponse: abortOutcome?.status === 'rejected' ? abortOutcome.reason.name : abortOutcome?.status,
+        loserStatus: loserOutcome?.status, orderState: recovered.orderState, invoiceCount: recovered.invoices.length,
+        invoiceStates: recovered.invoices.map((invoice) => invoice.x_state), invoiceOrders: recovered.invoices.map((invoice) => idOf(invoice.x_order_id)),
+        itemCount: recovered.items.length, itemNames: recovered.items.map((item) => item.x_name).sort(),
+        itemAmounts: recovered.items.map((item) => Number(item.x_amount)).sort((a, b) => a - b),
+        countsBefore: abortBefore, countsAfter: afterAbort, lockArrivalsPerCase: 2,
+      };
+      console.info('[S06a concurrent invoice recovery]', JSON.stringify(outcome));
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ orderState: 'invoiced', invoiceCount: 1, invoiceStates: ['draft'], invoiceOrders: [secondOrder] });
+      expect(outcome, JSON.stringify(outcome)).toMatchObject({ itemCount: 2, itemNames: ['race-first', 'race-second'], itemAmounts: [-200, -100], loserStatus: 422, lostResponse: 'AbortError' });
+      expect(afterAbort).toEqual({ headers: abortBefore.headers + 1, lines: abortBefore.lines + 2 });
     });
   });
 }
