@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
 /** Existing PGlite suites that also run unchanged against a real server (parity). */
-const PARITY = ['orm', 'domain', 'security', 'relations', 'modules', 'timestamps', 'concurrency', 'bus', 'services', 'config'];
+const PARITY = ['orm', 'domain', 'security', 'relations', 'modules', 'timestamps', 'concurrency', 'bus', 'services', 'config', 'company-values-schema', 'company-values', 'computed-field-rules'];
 
 // Real PostgreSQL (embedded-postgres started once per run by test/pg/global-setup.ts).
 export default defineConfig({

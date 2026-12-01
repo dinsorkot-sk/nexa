@@ -33,6 +33,7 @@ export const studioField = z.object({
   label: z.string().max(120).optional(),
   required: z.boolean().optional(),
   translate: z.boolean().optional(),
+  companyDependent: z.boolean().optional(),
   // [precision, scale] or the name of a decimal.precision record (checked to exist)
   digits: z.union([
     z.tuple([z.number().int().min(1).max(1000), z.number().int().min(0).max(1000)]),
@@ -43,6 +44,8 @@ export const studioField = z.object({
   aggregator: z.enum(['sum', 'avg', 'min', 'max', 'count', 'count_distinct']).optional(),
   currencyField: z.string().regex(/^[a-z][a-z0-9_]*$/).max(63).optional(),
   computeExpr: studioExpression.optional(),
+  inverseExpr: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/).max(63), studioExpression).optional(),
+  searchExpr: z.partialRecord(z.enum(['=', '!=', '<', '<=', '>', '>=', 'in', 'not in']), studioExpression).optional(),
   defaultExpr: studioExpression.optional(),
   default: z.union([z.string().max(10_000), z.number().finite(), z.boolean()]).optional(),
   help: z.string().max(500).optional(),
@@ -146,7 +149,7 @@ export async function setStudioRecName(handle: TenantHandle, req: StudioRecNameR
 export async function createStudioField(env: Env, handle: TenantHandle, req: StudioFieldRequest): Promise<{ model: string; field: string }> {
   assertStudioTarget(handle, req.model, { field: true });
   if (STUDIO_FIELD_ONLY_MODELS.has(req.model)
-    && (req.required || req.unique || req.computeExpr || req.defaultExpr || req.checkCompany || req.ondelete === 'restrict'
+    && (req.companyDependent || req.required || req.unique || req.computeExpr || req.defaultExpr || req.checkCompany || req.ondelete === 'restrict'
       || req.type === 'one2many' || req.type === 'many2many')) {
     // core code creates companies without knowing these fields; computed or relational lists would run on every
     // company read; checkCompany has no owning company_id here; restrict would block deleting the referenced records.
@@ -175,6 +178,7 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.label ? { string: req.label } : {}),
     ...(req.required ? { required: true } : {}),
     ...(req.translate !== undefined ? { translate: req.translate } : {}),
+    ...(req.companyDependent !== undefined ? { companyDependent: req.companyDependent } : {}),
     ...(req.digits !== undefined ? { digits: req.digits } : {}),
     ...(req.tracking !== undefined ? { tracking: req.tracking } : {}),
     // a unique value is never duplicated by copy() unless asked (the engine refuses copy: true with unique)
@@ -182,6 +186,8 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.aggregator ? { aggregator: req.aggregator } : {}),
     ...(req.currencyField ? { currencyField: req.currencyField } : {}),
     ...(req.computeExpr ? { computeExpr: req.computeExpr } : {}),
+    ...(req.inverseExpr ? { inverseExpr: req.inverseExpr } : {}),
+    ...(req.searchExpr ? { searchExpr: req.searchExpr } : {}),
     ...(req.defaultExpr ? { defaultExpr: req.defaultExpr } : {}),
     ...(req.default !== undefined ? { default: req.default } : {}),
     ...(req.help ? { help: req.help } : {}),

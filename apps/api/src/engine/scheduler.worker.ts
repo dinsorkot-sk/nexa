@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
-import { SchedulerService, SUPERUSER_ID } from '@nexa/engine';
+import { deliverWebhooks, SchedulerService, SUPERUSER_ID, vacuumTransientModels } from '@nexa/engine';
 import { EngineService } from './engine.service';
+import { loadWebhookSenders, type WebhookSenders } from './webhook-delivery';
 
 /** Jobs claimed per `runDue` call; a full batch is followed by another until MAX_BATCHES_PER_TICK. */
 const BATCH = 10;
@@ -18,10 +19,13 @@ export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy 
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   private stopped = false;
+  private readonly webhookSenders: WebhookSenders;
   /** keys already reported as failing; a job failing every interval is warned about once per process */
   private readonly reported = new Set<string>();
 
-  constructor(@Inject(EngineService) private readonly engine: EngineService) {}
+  constructor(@Inject(EngineService) private readonly engine: EngineService) {
+    this.webhookSenders = loadWebhookSenders(process.env.NEXA_WEBHOOK_DESTINATIONS, engine.config.tenants);
+  }
 
   onApplicationBootstrap(): void {
     const interval = this.engine.config.schedulerIntervalMs;
@@ -46,6 +50,8 @@ export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   private async runAll(now?: Date): Promise<void> {
+    const tickTime = now ?? new Date();
+    const retention = this.engine.config.transientRetentionMs;
     for (const tenant of this.engine.config.tenants) {
       if (this.stopped) return;
       try {
@@ -59,6 +65,11 @@ export class SchedulerWorker implements OnApplicationBootstrap, OnModuleDestroy 
           if (fresh.length) this.logger.warn(`Tenant '${tenant}': jobs failed (see nx_scheduled_job.last_error): ${fresh.join(', ')}`);
           if (result.completed.length + result.failed.length < BATCH) break;
         }
+        if (retention !== null && !this.stopped) {
+          await vacuumTransientModels(handle, new Date(tickTime.getTime() - retention));
+        }
+        const senders = this.webhookSenders.get(tenant);
+        if (senders?.size && !this.stopped) await deliverWebhooks(handle.driver, senders);
       } catch (error) {
         this.logger.error(`Tenant '${tenant}': scheduler pass failed: ${error instanceof Error ? error.message : String(error)}`);
       }

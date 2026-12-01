@@ -13,7 +13,7 @@ import { EngineService } from '../src/engine/engine.service';
 
 type Json = Record<string, unknown>;
 interface Res { status: number; body: Json }
-interface Menu { xmlId: string; name: string; action?: string; sequence: number; children: Menu[] }
+interface Menu { xmlId: string; name: string; action?: string; sequence: number; slug: string; children: Menu[] }
 
 export function studioMenuSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `smenu_${Date.now().toString(36)}` : 'smenu';
@@ -103,6 +103,21 @@ export function studioMenuSuite(pgUrl?: string): void {
       // under itself, or under its own child: refused
       client(await call('POST', 'studio/menu', { model: 'x_book', parent: 'studio.menu_app_x_book' }, admin));
       client(await call('POST', 'studio/menu', { model: 'x_book', parent: 'studio.menu_app_x_vault' }, admin));
+    });
+
+    it('gives the menu a readable slug, takes a custom one, and refuses a slug a sibling already uses', async () => {
+      const tree = (await ok('GET', 'ui/menus', undefined, admin)).menus as (Menu & { slug: string; children: (Menu & { slug: string })[] })[];
+      const book = tree.find((m) => m.xmlId === 'studio.menu_app_x_book')!;
+      expect(book.slug).toBe('book');
+      expect(book.children.find((c) => c.xmlId === 'studio.menu_app_x_vault')?.slug).toBe('vault');
+      expect((await ok('POST', 'studio/menu', { model: 'x_vault', parent: 'studio.menu_app_x_book', groups: ['base.group_system'], slug: 'safe' })).outcome).toBe('updated');
+      const again = (await ok('GET', 'ui/menus', undefined, admin)).menus as typeof tree;
+      expect(again.find((m) => m.xmlId === 'studio.menu_app_x_book')!.children.find((c) => c.xmlId === 'studio.menu_app_x_vault')?.slug).toBe('safe');
+      // malformed, reserved, or already taken at the same level
+      client(await call('POST', 'studio/menu', { model: 'x_vault', parent: 'studio.menu_app_x_book', slug: 'Bad Slug' }, admin));
+      client(await call('POST', 'studio/menu', { model: 'x_vault', parent: 'studio.menu_app_x_book', slug: 'new' }, admin));
+      await ok('POST', 'studio/menu', { model: 'x_vault', parent: 'studio.menu_app_x_book', groups: ['base.group_system'] });
+      client(await call('POST', 'studio/menu', { model: 'x_book', slug: 'settings' }, admin));
     });
 
     it('is for Settings administrators only: every other user is refused and nothing is created', async () => {

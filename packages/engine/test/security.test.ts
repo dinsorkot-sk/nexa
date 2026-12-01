@@ -122,6 +122,30 @@ describe('record rules', () => {
     await expect(alice.browse(bobs).write({ name: 'hacked' })).rejects.toThrow(/Record rules forbid write/);
     expect((await root.model('note').browse(bobs).read(['name']))[0].name).toBe('bob-c1');
   });
+  it('checks all IDs in cold and cached reads, and rolls back out-of-scope batch writes', async () => {
+    const notes = root.model('note');
+    const [mine, shared, foreign] = (await Promise.all(
+      ['alice-c1', 'shared', 'bob-c2'].map(async (name) => (await notes.search([['name', '=', name]])).ids[0]!),
+    ));
+    const alice = as(id.alice).model('note');
+    const requested = [shared, mine];
+    await expect(alice.browse([...requested, foreign]).read(['name'])).rejects.toThrow(/Record rules forbid read/);
+    await expect(alice.browse(requested).read(['name'])).resolves.toEqual([
+      { id: shared, name: 'shared' }, { id: mine, name: 'alice-c1' },
+    ]);
+    await expect(alice.browse([...requested, foreign]).write({ name: 'denied' })).rejects.toThrow(/Record rules forbid write/);
+    await expect(alice.browse(requested).write({ company_id: id.c2 })).rejects.toThrow(/Record rules forbid write/);
+    expect(await notes.browse(requested).read(['name', 'company_id'])).toEqual([
+      { id: shared, name: 'shared', company_id: null }, { id: mine, name: 'alice-c1', company_id: id.c1 },
+    ]);
+    await alice.browse(requested).read(['name']);
+    await notes.browse(mine).write({ company_id: id.c2 });
+    try {
+      await expect(alice.browse(requested).read(['name'])).rejects.toThrow(/Record rules forbid read/);
+    } finally {
+      await notes.browse(mine).write({ company_id: id.c1 });
+    }
+  });
   it('checks created records and written values (no moving out of scope)', async () => {
     const alice = as(id.alice).model('note');
     await expect(alice.create({ name: 'for bob', owner_id: id.bob, company_id: id.c1 })).rejects.toThrow(/forbid create/);

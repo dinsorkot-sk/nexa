@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException, type OnModuleDestroy } from '@nestjs/common';
+import type { PdfLayout } from '@nexa/engine';
 import { chromium, type Browser } from 'playwright';
 
 const MAX_HTML_BYTES = 1_000_000;
@@ -22,7 +23,7 @@ export class ReportPdfService implements OnModuleDestroy {
   private busy = false;
   private activeBrowser?: Browser;
 
-  async render(html: string): Promise<Uint8Array> {
+  async render(html: string, { size, landscape, marginsMm }: PdfLayout): Promise<Uint8Array> {
     if (this.busy) throw new ServiceUnavailableException('PDF renderer is busy');
     if (typeof html !== 'string' || Buffer.byteLength(html, 'utf8') > MAX_HTML_BYTES) {
       throw new ServiceUnavailableException('PDF input is too large');
@@ -48,14 +49,15 @@ export class ReportPdfService implements OnModuleDestroy {
       await this.withTimeout(page.setContent(
         '<!doctype html><html><head><meta charset="utf-8">' +
           '<meta http-equiv="Content-Security-Policy" content="' + CONTENT_SECURITY_POLICY + '">' +
-          '<style>@page{size:A4;margin:16mm}html{font-family:Arial,sans-serif}body{overflow-wrap:anywhere}</style>' +
+          '<style>html{font-family:Arial,sans-serif}body{overflow-wrap:anywhere}</style>' +
           '</head><body>' + html + '</body></html>',
         { waitUntil: 'load', timeout: RENDER_TIMEOUT_MS },
       ), 'PDF content rendering timed out');
       const pdf = await this.withTimeout(page.pdf({
-        format: 'A4',
+        format: size,
+        landscape,
+        margin: { top: `${marginsMm.top}mm`, right: `${marginsMm.right}mm`, bottom: `${marginsMm.bottom}mm`, left: `${marginsMm.left}mm` },
         printBackground: true,
-        preferCSSPageSize: true,
         tagged: true,
       }), 'PDF generation timed out');
       if (pdf.byteLength > MAX_PDF_BYTES) throw new ServiceUnavailableException('Generated PDF is too large');

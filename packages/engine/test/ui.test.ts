@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AccessError, ModuleCatalog, ModuleService, PgliteTenantManager, ValidationError, applyPatches, filterArch, getAction, getMenus, getView,
+  AccessError, ModuleCatalog, ModuleService, PgliteTenantManager, ValidationError, applyPatches, assertSlug, filterArch, menuSlug, getAction, getMenus, getView,
   securityModels, type Env, type ModuleManifest, type TenantHandle, type ViewNode,
 } from '../src/index.js';
 
@@ -131,6 +131,22 @@ describe('actions and menus', () => {
     const names = (ms: Awaited<ReturnType<typeof getMenus>>): unknown => ms.map((m) => [m.name, names(m.children)]);
     expect(names(await getMenus(root))).toEqual([['Sales', [['Orders', []], ['Reporting', []]]]]);
     expect(names(await getMenus(demo))).toEqual([['Sales', [['Orders', []]]]]);
+  });
+
+  it('gives every menu a URL slug derived from its xml id', async () => {
+    const slugs = (ms: Awaited<ReturnType<typeof getMenus>>): unknown => ms.map((m) => [m.slug, slugs(m.children)]);
+    expect(slugs(await getMenus(root))).toEqual([['root', [['orders', []], ['report', []]]]]);
+  });
+
+  it('derives safe slugs and refuses malformed or reserved ones', () => {
+    expect(menuSlug('pack_th_accounting.menu_cancel_drafts')).toBe('cancel-drafts');
+    expect(menuSlug('x.menu_2024')).toBe('m-2024');
+    expect(menuSlug('x.menu_new')).toBe('new-menu');
+    expect(menuSlug('x.menu_a', 'sales')).toBe('sales');
+    expect(() => assertSlug('Sales', 'm')).toThrow(ValidationError);
+    expect(() => assertSlug('a--b', 'm')).toThrow(ValidationError);
+    expect(() => assertSlug('new', 'm')).toThrow(/reserved/);
+    expect(() => assertSlug('cancel-drafts', 'm')).not.toThrow();
   });
 });
 

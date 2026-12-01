@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { SchedulerService, SUPERUSER_ID } from '@nexa/engine';
+import { PgliteTenantManager, SchedulerService, SUPERUSER_ID } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { loadEngineConfig } from '../src/engine/config';
@@ -16,8 +16,40 @@ describe('scheduler config', () => {
     expect(loadEngineConfig({ NEXA_SCHEDULER: '1', NEXA_SCHEDULER_INTERVAL_MS: '500' }).schedulerIntervalMs).toBe(500);
     expect(() => loadEngineConfig({ NEXA_SCHEDULER: 'yes' })).toThrow(/NEXA_SCHEDULER/);
     expect(() => loadEngineConfig({ NEXA_SCHEDULER: '1', NEXA_SCHEDULER_INTERVAL_MS: '5' })).toThrow(/INTERVAL/);
+    expect(loadEngineConfig({}).transientRetentionMs).toBeNull();
+    expect(loadEngineConfig({ NEXA_TRANSIENT_RETENTION_SECONDS: '3600' }).transientRetentionMs).toBe(3_600_000);
+    expect(() => loadEngineConfig({ NEXA_TRANSIENT_RETENTION_SECONDS: '0' })).toThrow(/RETENTION/);
   });
 });
+
+it('vacuum deletes only expired transient records on scheduler ticks', async () => {
+  const manager = new PgliteTenantManager({ models: async () => [
+    { name: 'x.wizard', origin: 'module', transient: true, fields: { name: { type: 'char' } } },
+    { name: 'x.permanent', origin: 'module', fields: { name: { type: 'char' } } },
+  ] });
+  const handle = await manager.open('vacuum');
+  const worker = new SchedulerWorker({
+    config: loadEngineConfig({ NEXA_TENANTS: 'vacuum', NEXA_TRANSIENT_RETENTION_SECONDS: '3600' }),
+    tenant: async () => handle,
+  } as Pick<EngineService, 'config' | 'tenant'> as EngineService);
+  try {
+    const env = handle.env({ uid: SUPERUSER_ID });
+    const wizard = env.model('x.wizard');
+    const old = await wizard.create({ name: 'old' });
+    const current = await wizard.create({ name: 'current' });
+    const permanent = await env.model('x.permanent').create({ name: 'permanent' });
+    await handle.driver.query({ text: "UPDATE x_wizard SET write_date = '2020-01-01' WHERE id = $1", params: [old.ids[0]] });
+    await handle.driver.query({ text: "UPDATE x_permanent SET write_date = '2020-01-01'", params: [] });
+    const now = new Date();
+    await worker.tick(now);
+    await worker.tick(now);
+    expect((await wizard.search([])).ids).toEqual(current.ids);
+    expect((await env.model('x.permanent').search([])).ids).toEqual(permanent.ids);
+  } finally {
+    await worker.onModuleDestroy();
+    await manager.closeAll();
+  }
+}, 30_000);
 
 describe('scheduler worker (GAP-CRON-1)', () => {
   let app: INestApplication;

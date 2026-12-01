@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { applyPatches, compileDomain, ConfigParameterService, ExternalIdService, MetadataStore, ModuleService, parseSelector, ValidationError, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConfigParameterService, ExternalIdService, MetadataStore, ModuleService, parseSelector, validateViews, ValidationError, VIEW_TYPES, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
 import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel, studioRecName } from './studio-ops';
 
@@ -10,7 +10,6 @@ const PACK_DIR = join(__dirname, '..', '..', 'packs');
 const PACK_NAME = /^[a-z][a-z0-9_]{0,40}$/;
 const RECORD_ID = /^[a-z0-9][a-z0-9_]{0,150}$/;
 const MAX_STEPS = 2000;
-const VIEW_TYPES = ['list', 'form', 'search', 'kanban', 'calendar', 'pivot', 'graph'] as const;
 /** largest JSON (characters) of one stored domain, context or view arch */
 const MAX_UI_JSON = 60_000;
 const MAX_ARCH_NODES = 600;
@@ -50,6 +49,8 @@ const recordStep = z.strictObject({
  */
 const menuObject = z.strictObject({
   id: z.string().regex(RECORD_ID),
+  /** URL segment under the parent (`invoices` → /app/sales/invoices); derived from `id` when omitted */
+  slug: z.string().regex(SLUG_RE).optional(),
   name: z.string().trim().min(1).max(120),
   /** a menu id of this pack, or an external id such as base.menu_settings */
   parent: z.string().regex(/^[a-z0-9_.]{1,150}$/).optional(),
@@ -86,6 +87,7 @@ const menuStep = menuObject.superRefine(refineMenu);
  */
 export const studioMenuRequest = z.strictObject({
   model: modelName,
+  slug: z.string().regex(SLUG_RE).optional(),
   name: z.string().trim().min(1).max(120).optional(),
   parent: z.string().regex(/^[a-z0-9_.]{1,150}$/).optional(),
   sequence: z.number().int().min(0).max(10_000).optional(),
@@ -319,7 +321,15 @@ export class PacksService {
         const outcome = await upsertMenuEntry(await current(), handle, s.menu, module, where);
         if (outcome === 'created') result.created.menus++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
       } else if ('view' in s) {
-        const outcome = await upsertView(await current(), handle, s.view, module, where);
+        const e = await current();
+        const view = s.view;
+        const outcome = view.type === 'gantt' || view.type === 'map'
+          ? await e.transaction(async (tx) => {
+            const saved = await upsertView(tx, handle, view, module, where);
+            await validateViews(tx, { model: view.model, type: view.type });
+            return saved;
+          })
+          : await upsertView(e, handle, view, module, where);
         if (outcome === 'created') result.created.views++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
       } else {
         const e = await current();
@@ -470,8 +480,17 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
   const groups = m.groups ?? [];
   const sequence = m.sequence ?? 10;
   const viewTypes = m.viewTypes ?? ['list', 'form'];
-  const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[] }>({
-    text: 'SELECT name, parent, action, sequence, groups FROM nx_menu WHERE xml_id = $1', params: [menuId],
+  const slug = m.slug ?? null;
+  if (slug) assertSlug(slug, `${where}: menu '${m.id}'`);
+  // the URL segment must be unique among the siblings (its own or derived from the xml id)
+  const wanted = menuSlug(menuId, slug);
+  const siblings = await db.query<{ xml_id: string; slug: string | null }>({
+    text: 'SELECT xml_id, slug FROM nx_menu WHERE parent IS NOT DISTINCT FROM $1 AND xml_id <> $2', params: [parent, menuId],
+  });
+  const clash = siblings.find((s) => menuSlug(s.xml_id, s.slug) === wanted);
+  if (clash) throw new ValidationError(`${where}: เมนู '${m.id}' ใช้ slug '${wanted}' ซ้ำกับเมนู '${clash.xml_id}' / slug '${wanted}' is already used by '${clash.xml_id}'`);
+  const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[]; slug: string | null }>({
+    text: 'SELECT name, parent, action, sequence, groups, slug FROM nx_menu WHERE xml_id = $1', params: [menuId],
   });
   let actionChanged = false;
   if (actionId) {
@@ -489,13 +508,13 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
     }
   }
   const same = before && before.name === m.name && before.parent === parent && before.action === actionId && Number(before.sequence) === sequence
-    && JSON.stringify(before.groups) === JSON.stringify(groups);
+    && JSON.stringify(before.groups) === JSON.stringify(groups) && (before.slug ?? null) === slug;
   if (same) return actionChanged ? 'updated' : 'unchanged';
   await db.query({
-    text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups) VALUES ($1, $2, $3, $4, $5, $6, $7)
+    text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups, slug) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            ON CONFLICT (xml_id) DO UPDATE SET name = EXCLUDED.name, parent = EXCLUDED.parent, action = EXCLUDED.action,
-           sequence = EXCLUDED.sequence, groups = EXCLUDED.groups`,
-    params: [module, menuId, m.name, parent, actionId, sequence, groups],
+           sequence = EXCLUDED.sequence, groups = EXCLUDED.groups, slug = EXCLUDED.slug`,
+    params: [module, menuId, m.name, parent, actionId, sequence, groups, slug],
   });
   return before ? 'updated' : 'created';
 }
@@ -589,8 +608,9 @@ export async function createStudioMenu(env: Env, handle: TenantHandle, req: Stud
   assertStudioTarget(handle, req.model);
   const meta = handle.registry.models.get(req.model)!;
   if (meta.def.origin !== 'custom') throw new ValidationError(`เมนูนี้ใช้กับโมเดลที่สร้างใน Studio เท่านั้น ('${req.model}' เป็นโมเดลของโมดูล) / only for models created in Studio`);
-  const { model, name, ...rest } = req;
-  const spec: MenuSpec = { id: `app_${model}`, name: name ?? meta.def.description ?? model, model, ...rest };
+  const { model, name, slug, ...rest } = req;
+  // default URL segment: the model name without the custom prefix (x_purchase_request → purchase-request)
+  const spec: MenuSpec = { id: `app_${model}`, name: name ?? meta.def.description ?? model, model, slug: slug ?? menuSlug(`studio.${model.replace(/^x_/, '')}`), ...rest };
   const outcome = await upsertMenuEntry(env, handle, spec, 'studio', `studio/menu '${model}'`);
   return { menu: `studio.menu_app_${model}`, action: `studio.action_app_${model}`, outcome };
 }
