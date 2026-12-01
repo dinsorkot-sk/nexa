@@ -196,8 +196,9 @@ export async function storedDefaults(env: EnvImpl, model: string): Promise<Reado
     params: [model, env.uid, company],
   });
   const out = new Map<string, unknown>();
+  const staged = env.registry.models.get(model)?.companyDependentFields;
   for (const row of rows) {
-    if (out.has(row.field_name)) continue;
+    if (out.has(row.field_name) || staged?.has(row.field_name)) continue;
     try { out.set(row.field_name, JSON.parse(row.value_json)); } catch { /* ignore corrupt rows */ }
   }
   return out;
@@ -362,9 +363,10 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
     key: string; name: string | null; model_name: string | null; type: ServerActionType; values_json: string | null;
     target_model: string | null; message: string | null; child_keys: string | null; code: string | null; active: boolean | null;
     lines_field: string | null; lines_source: string | null; lines_values_json: string | null; then_transition: string | null; method: string | null; args_json: string | null; transition: string | null; match_rule: string | null;
+    webhook_destination: string | null;
   }>({
     text: `SELECT key, name, model_name, type, values_json, target_model, message, child_keys, code, active,
-        lines_field, lines_source, lines_values_json, then_transition, method, args_json, transition, match_rule
+        lines_field, lines_source, lines_values_json, then_transition, method, args_json, transition, match_rule, webhook_destination
       FROM ir_actions_server WHERE id = ANY($1) ORDER BY id`,
     params: [[...records.ids]],
   });
@@ -391,6 +393,7 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
       ...(args ? { args } : {}),
       ...(row.transition ? { transition: row.transition } : {}),
       ...(row.match_rule ? { matchRule: row.match_rule } : {}),
+      ...(row.webhook_destination ? { webhookDestination: row.webhook_destination } : {}),
     });
   }
 }
@@ -482,6 +485,7 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
         ...(typeof d.thenTransition === 'string' ? { then_transition: d.thenTransition } : {}),
         ...(typeof d.transition === 'string' ? { transition: d.transition } : {}),
         ...(typeof d.matchRule === 'string' ? { match_rule: d.matchRule } : {}),
+        ...(typeof d.webhookDestination === 'string' ? { webhook_destination: d.webhookDestination } : {}),
         ...(typeof d.method === 'string' ? { method: d.method } : {}),
         ...(Array.isArray(d.args) && d.args.length ? { args_json: JSON.stringify(d.args) } : {}),
       });

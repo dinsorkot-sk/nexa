@@ -1,5 +1,7 @@
 import { AccessError, ValidationError, type Domain, type Env } from '../contracts/index.js';
 import { compileDomain, compileOrder } from '../domain/compile.js';
+import { expandComputedDomain } from '../domain/expand-computed.js';
+import { hiddenFields } from '../security/access.js';
 import type { EnvImpl } from '../orm/env.js';
 import { assertSystem, positiveInt, tenantDriver } from './common.js';
 import { ensureDataTransferTables, modelMeta } from './data-transfer.js';
@@ -32,7 +34,7 @@ const toFilter = (r: Row): SavedFilter => ({
 export class SavedFilterService {
   constructor(private readonly env: Env) {}
 
-  private validate(input: Partial<SavedFilterInput>, model: string): { name?: string; domain?: Domain; context?: Record<string, unknown>; sort?: string | null } {
+  private async validate(input: Partial<SavedFilterInput>, model: string): Promise<{ name?: string; domain?: Domain; context?: Record<string, unknown>; sort?: string | null }> {
     const meta = modelMeta(this.env, model);
     const out: { name?: string; domain?: Domain; context?: Record<string, unknown>; sort?: string | null } = {};
     if (input.name !== undefined) {
@@ -42,8 +44,11 @@ export class SavedFilterService {
     if (input.domain !== undefined) {
       if (!Array.isArray(input.domain) || JSON.stringify(input.domain).length > MAX_JSON) throw new ValidationError('Invalid filter domain');
       try {
-        compileDomain((this.env as EnvImpl).registry, meta, input.domain, [], 't', undefined, this.env.context.lang);
+        const env = this.env as EnvImpl;
+        const expanded = await expandComputedDomain(meta, input.domain, () => hiddenFields(env, model));
+        compileDomain(env.registry, meta, expanded, [], 't', undefined, this.env.context.lang);
       } catch (error) {
+        if (error instanceof AccessError) throw error;
         throw new ValidationError(`Invalid filter domain: ${error instanceof Error ? error.message.slice(0, 200) : 'malformed'}`);
       }
       out.domain = input.domain;
@@ -66,9 +71,9 @@ export class SavedFilterService {
   }
 
   async create(input: SavedFilterInput): Promise<number> {
-    const v = this.validate(input, input.model);
-    if (v.name === undefined) throw new ValidationError('Filter name is required');
     await this.env.model(input.model).checkAccess('read');
+    const v = await this.validate(input, input.model);
+    if (v.name === undefined) throw new ValidationError('Filter name is required');
     if (input.shared) await assertSystem(this.env);
     const owner = input.shared ? null : this.env.uid;
     return this.env.transaction(async (env) => {
@@ -103,7 +108,8 @@ export class SavedFilterService {
 
   async update(id: number, patch: Partial<Omit<SavedFilterInput, 'model' | 'shared'>>): Promise<void> {
     const current = await this.owned(id);
-    const v = this.validate(patch, current.model);
+    await this.env.model(current.model).checkAccess('read');
+    const v = await this.validate(patch, current.model);
     await this.env.transaction(async (env) => {
       if (patch.isDefault) await this.clearDefault(env, current.model, current.user_id);
       await uniqueDefault(() => tenantDriver(env).query({

@@ -12,14 +12,26 @@ const smtpSettings = z.object({
   NEXA_SMTP_PASSWORD: z.string().min(1).optional(),
 }).refine((settings) => Boolean(settings.NEXA_SMTP_USER) === Boolean(settings.NEXA_SMTP_PASSWORD));
 
+function smtpForTenant(tenant: string): z.output<typeof smtpSettings> | undefined {
+  const settings = smtpSettings.safeParse(process.env);
+  return settings.success && settings.data.NEXA_SMTP_TENANT === tenant ? settings.data : undefined;
+}
+
+export function inviteSmtpConfigured(tenant: string): boolean {
+  return smtpForTenant(tenant) !== undefined;
+}
+
 @Injectable()
 export class SmtpMailService {
   transportFor(tenant: string): MailTransport {
-    const settings = smtpSettings.safeParse(process.env);
-    if (!settings.success || settings.data.NEXA_SMTP_TENANT !== tenant) {
-      throw new ServiceUnavailableException('SMTP is unavailable for this tenant');
-    }
-    const config = settings.data;
+    const transport = this.configuredTransportFor(tenant);
+    if (!transport) throw new ServiceUnavailableException('SMTP is unavailable for this tenant');
+    return transport;
+  }
+
+  configuredTransportFor(tenant: string): MailTransport | undefined {
+    const config = smtpForTenant(tenant);
+    if (!config) return undefined;
     const from = config.NEXA_SMTP_FROM;
     const secure = config.NEXA_SMTP_PORT === 465;
     const transport = createTransport({

@@ -106,7 +106,7 @@ export function thPackSuite(pgUrl?: string): void {
       rejected(await post('packs/th_accounting/apply', { params: { company: wrongCurrency } }), /requires currency 'THB'/);
 
       const first = await ok('packs/th_accounting/apply', { params: { company: ids.company } });
-      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 11 } });
+      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 13 } });
       expect((first.created as Json).fields as number).toBeGreaterThan(60);
       expect((first.created as Json).records as number).toBeGreaterThan(50);
 
@@ -138,7 +138,9 @@ export function thPackSuite(pgUrl?: string): void {
     it('lets a clerk issue a Thai tax invoice, receive a payment net of WHT and reconcile it', async () => {
       await ok('model/res.company/write', { ids: [ids.company], values: { x_vat: '0105500000002', x_branch: '00000' } });
       const clerk = await one('res.users', [['login', '=', 'clerk']]);
-      await ok('model/res.users/write', { ids: [clerk], values: { company_id: ids.company, company_ids: [ids.company] } });
+      // the clerk both takes orders and keeps the books (the pack grants rights by role, not to every internal user)
+      const roles = (await searchRead('res.groups', [['code', 'in', ['th_acc.sales_user', 'th_acc.accountant']]], ['id'], tokens.admin!)).map((g) => g.id as number);
+      await ok('model/res.users/write', { ids: [clerk], values: { company_id: ids.company, company_ids: [ids.company], group_ids: [...roles.map((id) => ({ op: 'link', id }))] } });
       const account = (code: string) => one('x_ledger_account', [['x_code', '=', code], ['x_company_id', '=', ids.company]], tokens.clerk);
       ids.receivable = await account('1100'); ids.revenue = await account('4000'); ids.bank = await account('1000');
       ids.vat = await one('account.tax', [['name', '=', 'VAT 7%']]);
@@ -159,6 +161,9 @@ export function thPackSuite(pgUrl?: string): void {
 
       const payment = await create('x_payment', { ...header, x_amount: 1170, x_wht_amount: 30, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable }, tokens.clerk);
       rejected(await button('x_payment', [payment], 'th_acc.payment_post'), /not allowed for record \d+ in its current state/);
+      // the withholding button is not part of v1 (no ir.button row): an administrator can switch it on, as a later version would
+      expect((await button('x_payment', [payment], 'th_acc.payment_post_wht')).status).toBe(403);
+      await create('ir.button', { model_name: 'x_payment', action: 'th_acc.payment_post_wht', guard: "x_state == 'draft' && x_wht_amount > 0" });
       expect((await button('x_payment', [payment], 'th_acc.payment_post_wht')).status).toBe(200);
       const ar = async (domain: unknown[]) => (await searchRead('x_ledger_line', [...domain, ['x_account_id', '=', ids.receivable]], ['id']))[0]!.id as number;
       const invoiceLine = await ar([['x_invoice_id', '=', ids.invoice]]);
@@ -176,10 +181,14 @@ export function thPackSuite(pgUrl?: string): void {
       const note = (await searchRead('x_invoice', [['x_origin_id', '=', invoice]], ['id']))[0]!.id as number;
       rejected(await button('x_invoice', [note], 'th_acc.invoice_post'), /need the original invoice and a reason/);
       await ok('model/x_invoice/write', { ids: [note], values: { x_reason: 'Price correction' } }, tokens.clerk);
+      // the button copies the full amount: that is a cancellation, which only the accounting manager may post
+      rejected(await button('x_invoice', [note], 'th_acc.invoice_post'), /ยกเลิกใบกำกับภาษี/);
+      const [item] = (await searchRead('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'])).map((r) => r.id as number);
+      await ok('model/x_invoice_item/write', { ids: [item!], values: { x_amount: 900 } }, tokens.clerk);
       expect((await button('x_invoice', [note], 'th_acc.invoice_post')).status).toBe(200);
       const posted = await read('x_invoice', note, ['x_name', 'x_amount_total']);
       expect(posted.x_name).toMatch(/^CN\/\d{4}\/0001$/);
-      expect(posted.x_amount_total).toBe(-1070);
+      expect(posted.x_amount_total).toBe(-963);
     });
   });
 }

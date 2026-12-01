@@ -3,16 +3,19 @@ import {
   type AccessOperation, type LockOptions, type SearchLockedOptions, type WriteOptions, type Domain, type GroupAggregate, type Recordset, type ResolvedModel, type SearchOptions, type X2ManyCommand,
 } from '../contracts/index.js';
 import { compileDomain, compileOrder } from '../domain/compile.js';
+import { evaluateComputedRule, expandComputedDomain, isComputedRuleValue } from '../domain/expand-computed.js';
 import { affected, cascadeAffected, computeValues, isComputed, isStoredComputed, mergeTodo, recompute, type Todo } from './compute.js';
 import { defaultsProvider, recordGuards, recordHooks, type EnvImpl } from './env.js';
 import { roundMonetary } from './decimal.js';
 import { columnType } from '../schema/sync.js';
 import { isColumn, translationLanguage, type ResolvedField } from './registry.js';
-import { checkModelAccess, checkRecordRules, combine, hiddenFields, readRuleResolver, ruleDomain, userSecurity } from '../security/access.js';
+import { assertRecordRuleCount, checkModelAccess, checkRecordRules, combine, hiddenFields, readRuleResolver, ruleDomain, userSecurity } from '../security/access.js';
 import { assertAdminRemains, beginAdminStateChange } from '../security/last-admin.js';
 import { extractDependencies, type ExprValue } from '../expr/index.js';
 import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
+import { recNameField } from './rec-name.js';
+import { companyColumns, companyDomainColumns, companyForValues, writeCompanyValues } from './company-values.js';
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
 const MAX_ONCHANGE_ROUNDS = 10;
@@ -37,7 +40,7 @@ export class RecordsetImpl implements Recordset {
   }
 
   private field(name: string): ResolvedField {
-    const f = this.meta.fields.get(name);
+    const f = this.meta.fields.get(name) ?? this.meta.companyDependentFields?.get(name);
     if (!f) throw new EngineError(`Unknown field '${this.model}.${name}'`);
     return f as ResolvedField;
   }
@@ -79,9 +82,9 @@ export class RecordsetImpl implements Recordset {
 
   async nameSearch(name: string, domain: Domain = [], opts: SearchOptions = {}): Promise<{ id: number; display_name: string }[]> {
     await this.checkAccess('read');
-    compileDomain(this.env.registry, this.meta, domain, [], 't', undefined, this.env.context.lang);
+    await this.compileUserDomain(domain, []);
     if (typeof name !== 'string') throw new ValidationError('Name search expects text');
-    const recName = this.meta.def.recName ?? (this.meta.fields.has('name') ? 'name' : 'id');
+    const recName = recNameField(this.meta) ?? 'id';
     const hidden = await hiddenFields(this.env, this.model);
     if (hidden.has(recName) && name) return [];
     if (recName === 'id' && name && (!/^[1-9][0-9]*$/.test(name) || Number(name) > 2_147_483_647)) return [];
@@ -169,7 +172,7 @@ export class RecordsetImpl implements Recordset {
   async fieldsGet(fields?: string[]): Promise<Record<string, Record<string, unknown>>> {
     await this.checkAccess('read');
     const hidden = await hiddenFields(this.env, this.model);
-    const selected = fields ?? [...this.meta.fields.keys()];
+    const selected = fields ?? [...this.meta.fields.keys(), ...(this.meta.companyDependentFields?.keys() ?? [])];
     const result: Record<string, Record<string, unknown>> = {};
     for (const name of selected) {
       if (name === 'display_name' && !this.meta.fields.has(name)) continue;
@@ -183,6 +186,7 @@ export class RecordsetImpl implements Recordset {
         ...(field.comodel ? { relation: field.comodel } : {}),
         ...(field.selection ? { selection: field.selection } : {}),
         ...(field.translate ? { translate: true } : {}),
+        ...(field.companyDependent ? { companyDependent: true } : {}),
         ...(field.digits ? { digits: await fieldDigits(this.env, field) } : {}),
       };
     }
@@ -200,6 +204,11 @@ export class RecordsetImpl implements Recordset {
     for (const name of fields) {
       const field = this.field(name);
       if (hidden.has(name)) throw new AccessError(`Field '${this.model}.${name}' is restricted`);
+      if (field.companyDependent) {
+        await companyForValues(this.env);
+        out[name] = field.default ?? null;
+        continue;
+      }
       if (field.compute || field.computeExpr || field.related || MAGIC.has(name) || name === 'parent_path') continue;
       const contextValue = this.env.context['default_' + name];
       if (contextValue !== undefined) out[name] = contextValue;
@@ -279,41 +288,98 @@ export class RecordsetImpl implements Recordset {
   }
 
   /** Default field set: stored columns + x2many; non-stored computed fields only on request. */
-  async read(fields?: string[]): Promise<Vals[]> {
+  async read(fields?: string[], options?: { withRowVersion?: boolean }): Promise<Vals[]> {
+    return this.readSnapshot(fields, options?.withRowVersion === true, false);
+  }
+
+  private async readSnapshot(fields: string[] | undefined, versioned: boolean, lockSources: boolean, pending?: Vals): Promise<Vals[]> {
     await this.checkAccess('read');
     if (this.ids.length === 0) return [];
     const wanted = fields ?? [...this.meta.fields.values()]
       .filter((f) => f.delegated || isColumn(f) || ((f.type === 'one2many' || f.type === 'many2many') && !isComputed(f as ResolvedField)))
-      .map((f) => f.name);
+      .map((f) => f.name)
+      .concat(this.env.forbidCompanyValues || (this.env.uid === 1 && this.env.companyIds.length === 0)
+        ? [] : [...(this.meta.companyDependentFields?.keys() ?? [])]);
     const hidden = await hiddenFields(this.env, this.model);
     const visible = fields ? wanted : wanted.filter((n) => !hidden.has(n));
     const requestedDisplayName = visible.includes('display_name') && !this.meta.fields.has('display_name');
     for (const n of visible) if ((n !== 'display_name' || this.meta.fields.has(n)) && hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
-    await checkRecordRules(this.env, this.model, this.ids, 'read');
+    // Keep authorization ahead of field validation for invalid requests and before locking.
+    const checkOnLoad = !lockSources && visible.every((name) =>
+      name === 'display_name' || this.meta.fields.has(name) || this.meta.companyDependentFields?.has(name));
+    if (!checkOnLoad) await checkRecordRules(this.env, this.model, this.ids, 'read');
     const defs = visible.filter((name) => name !== 'display_name' || this.meta.fields.has(name)).map((n) => this.field(n));
 
-    await this.loadColumns();
+    if (lockSources) {
+      // Reuse the read domain (including company/transient rules); deletion of a line
+      // only needs permission to read its delegated source, not to write that source.
+      const params: unknown[] = [];
+      const where = await this.whereClause([['id', 'in', [...this.ids]]], params);
+      if (this.hasParentPath()) await this.lockHierarchy();
+      const locked = await sqlCall(() => this.env.db.query({
+        text: `SELECT t.id FROM "${this.table}" t WHERE ${where} ORDER BY t.id FOR UPDATE OF t`, params,
+      }));
+      if (locked.length !== this.ids.length) throw new AccessError('Record is unavailable');
+      this.env.cache.invalidate(this.model, this.ids);
+      await checkRecordRules(this.env, this.model, this.ids, 'read');
+    }
+    await this.loadColumns(checkOnLoad);
     const out = this.ids.map((id) => {
       const c = this.env.cache.get(this.model, id)!;
       const r: Vals = { id };
+      if (versioned) r._row_version = c._row_version;
       for (const f of defs) if (isColumn(f)) r[f.name] = normalize(f, c[f.name], this.env.context.lang);
       return r;
     });
+    const companyFields = defs.filter((f) => f.companyDependent);
+    if (companyFields.length) {
+      const expression = await companyColumns(this.env, this.meta, companyFields);
+      const params: unknown[] = [];
+      const where = await this.whereClause([['id', 'in', [...this.ids]]], params);
+      const select = companyFields.map((f, i) => `${expression(f, 't', params)} AS cv_value_${i}`);
+      const rows = await this.env.db.query<Vals>({
+        text: `SELECT t.id, ${select.join(', ')} FROM "${this.table}" t WHERE ${where}`, params,
+      });
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      for (const row of out) {
+        const values = byId.get(row.id);
+        if (!values) throw new AccessError(`Some ${this.model} records are unavailable`);
+        companyFields.forEach((field, i) => { row[field.name] = normalize(field, values[`cv_value_${i}`]); });
+      }
+    }
     for (const f of defs) {
-      if (isColumn(f)) continue;
+      if (isColumn(f) || f.companyDependent) continue;
       if (f.delegated) {
-        const links = await this.read([f.delegated.via]);
-        const ids = [...new Set(links.map(r => r[f.delegated!.via]).filter((id): id is number => typeof id === 'number'))];
-        const rows = ids.length ? await this.env.model(f.delegated.model).browse(ids).read([f.delegated.field]) : [];
-        const values = new Map(rows.map(r => [r.id as number, r[f.delegated!.field]]));
-        out.forEach((r, i) => { r[f.name] = values.get(links[i][f.delegated!.via] as number) ?? null; });
+        const route = f.delegated;
+        const links = await this.read([route.via]);
+        // If the same command relinks and edits a delegated field, validate the source
+        // it will actually write. Unchanged fields still refer to the displayed snapshot.
+        const patch = pending && Object.hasOwn(pending, f.name) ? pending : undefined;
+        const targets = links.map(link => patch && Object.hasOwn(patch, route.via) ? patch[route.via] : link[route.via]);
+        const ids = [...new Set(targets.filter((id): id is number => typeof id === 'number'))];
+        const sources = this.env.model(route.model).browse(ids) as RecordsetImpl;
+        const parentPatch = patch && Object.fromEntries(Object.entries(patch).flatMap(([name, value]) => {
+          const delegated = this.meta.fields.get(name)?.delegated;
+          return delegated?.via === route.via ? [[delegated.field, value]] : [];
+        }));
+        const rows = await sources.readSnapshot([route.field], versioned, lockSources, parentPatch);
+        const byId = new Map(rows.map(row => [row.id, row]));
+        out.forEach((row, i) => {
+          const source = byId.get(targets[i]);
+          row[f.name] = source?.[route.field] ?? null;
+          if (source && versioned) {
+            const deeper = (source._source_versions as Record<string, string> | undefined)?.[route.field];
+            const versions = (row._source_versions ??= Object.create(null)) as Record<string, string>;
+            versions[f.name] = `${source.id}:${source._row_version}${deeper ? '/' + deeper : ''}`;
+          }
+        });
         continue;
       }
       const values = isComputed(f) ? await computeValues(this, f) : await this.readX2manyVisible(f);
       out.forEach((r) => (r[f.name] = values.get(r.id as number) ?? (f.type === 'one2many' || f.type === 'many2many' ? [] : null)));
     }
     if (requestedDisplayName) {
-      const displayField = this.meta.def.recName ?? (this.meta.fields.has('name') ? 'name' : null);
+      const displayField = recNameField(this.meta);
       if (displayField) {
         const labels = await this.read([displayField]);
         labels.forEach((row, index) => { out[index].display_name = row[displayField] ?? String(row.id); });
@@ -324,17 +390,27 @@ export class RecordsetImpl implements Recordset {
     return out;
   }
 
-  private async loadColumns(): Promise<void> {
+  private async loadColumns(checkRules: boolean): Promise<void> {
     const names = this.columns().map((f) => f.name);
     const missing = this.ids.filter((id) => {
       const c = this.env.cache.get(this.model, id);
       return !c || names.some((f) => !(f in c));
     });
+    // A cold read can check the entire batch in the same statement that loads it.
+    // Cached rows still need a fresh check, and transients have a separate owner check.
+    const rule = checkRules && missing.length === this.ids.length && !this.meta.def.transient
+      ? await ruleDomain(this.env, this.model, 'read')
+      : null;
+    if (checkRules && !rule) await checkRecordRules(this.env, this.model, this.ids, 'read');
     if (!missing.length) return;
+    const params: unknown[] = [missing];
+    // Match the direct record-rule check: use the base language and no active filter or nested read rules.
+    const filter = rule ? ` AND (${compileDomain(this.env.registry, this.meta, rule, params, 't', undefined, 'en_US')})` : '';
     const cols = names.map((n) => `t."${n}"`).join(', ');
     const rows = await this.env.db.query<Vals>({
-      text: `SELECT ${cols} FROM "${this.table}" t WHERE t.id = ANY($1)`, params: [missing],
+      text: `SELECT ${cols}, t.xmin::text AS _row_version FROM "${this.table}" t WHERE t.id = ANY($1)${filter}`, params,
     });
+    if (rule) assertRecordRuleCount(this.env, this.model, this.ids, 'read', rows.length);
     for (const r of rows) this.env.cache.set(this.model, r.id as number, r);
     if (rows.length !== missing.length) {
       const found = new Set(rows.map((r) => r.id));
@@ -379,6 +455,9 @@ export class RecordsetImpl implements Recordset {
       if (this.hasParentPath() && list.some((v) => v.parent_id)) await this.lockHierarchy();
       const ids: number[] = [];
       for (const v of list) {
+        if ([...(this.meta.companyDependentFields?.keys() ?? [])].some((name) => Object.hasOwn(this.env.context, 'default_' + name))) {
+          throw new ValidationError('Request context cannot set defaults for company-dependent fields; supply explicit values');
+        }
         await this.checkFieldWrite(Object.keys(v));
         await this.checkFieldWrite([...this.meta.fields.keys()].filter((name) =>
           !(name in v) && Object.hasOwn(this.env.context, 'default_' + name)));
@@ -388,7 +467,7 @@ export class RecordsetImpl implements Recordset {
         await this.validateReferences(values);
         await this.validateCompanyLinks(values);
         await this.validateParentLink(values);
-        const { columns, x2many } = this.split(values, true);
+        const { columns, x2many, companyValues } = this.split(values, true);
         columns.create_uid = columns.write_uid = this.env.uid;
         const keys = Object.keys(columns);
         const params = keys.map((k) => {
@@ -401,6 +480,7 @@ export class RecordsetImpl implements Recordset {
           + `VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}${keys.length ? ', ' : ''}now(), now()) RETURNING id`;
         const [r] = await sqlCall(() => this.env.db.query<{ id: number }>({ text, params }));
         ids.push(r.id);
+        if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues));
         for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds);
       }
       this.env.cache.invalidate();
@@ -420,6 +500,10 @@ export class RecordsetImpl implements Recordset {
   }
 
   async write(vals: Vals, opts: WriteOptions = {}): Promise<void> {
+    return this.writeValues(vals, opts);
+  }
+
+  private async writeValues(vals: Vals, opts: WriteOptions, inverseWrite = false): Promise<void> {
     if (Object.hasOwn(this.env.context, 'check_write_date')) {
       // the context form applies to this (top-level) write only: hooks, automations and recomputes
       // run on an env without it, so their own writes to the same records never trip the check
@@ -434,15 +518,33 @@ export class RecordsetImpl implements Recordset {
     if (this.ids.length === 0) return;
     await this.checkFieldWrite(Object.keys(vals));
     await checkRecordRules(this.env, this.model, this.ids, 'write');
+    const inverse = Object.keys(vals).map((name) => this.meta.fields.get(name) as ResolvedField | undefined)
+      .filter((field): field is ResolvedField => !!field?.inverseExpr);
+    if (inverse.length) {
+      await this.writeInverse(vals, inverse, opts);
+      return;
+    }
+    const changesCompanyValues = Object.keys(vals).some((name) => this.meta.companyDependentFields?.has(name));
     const monetary = [...this.meta.fields.values()].some(f => !f.delegated && f.currencyField && (f.name in vals || f.currencyField in vals));
     const delegation = Object.keys(vals).some(n => this.meta.fields.get(n)?.delegated || Object.values(this.meta.def.delegates ?? {}).includes(n));
     if ((monetary || delegation) && this.ids.length > 1) {
-      await this.env.transaction(async () => { for (const id of this.ids) await this.browse(id).write(vals, opts); });
+      await this.env.transaction(async () => { for (const id of this.ids) await new RecordsetImpl(this.env, this.model, [id]).writeValues(vals, opts, inverseWrite); });
       return;
     }
     await this.env.transaction(async () => {
       // lock order: hierarchy advisory lock first, then row locks (same as create/unlink/lock)
       if (this.hasParentPath() && 'parent_id' in vals) await this.lockHierarchy();
+      if (changesCompanyValues) {
+        if (this.hasParentPath() && !('parent_id' in vals)) await this.lockHierarchy();
+        const params: unknown[] = [[...this.ids]];
+        const rule = await this.writeRuleSql(params);
+        const rows = await sqlCall(() => this.env.db.query({
+          text: `SELECT t.id FROM "${this.table}" t WHERE t.id = ANY($1)${rule ? ` AND (${rule})` : ''} ORDER BY t.id FOR UPDATE OF t`, params,
+        }));
+        if (rows.length !== this.ids.length) throw new AccessError('Some records are unavailable for company-dependent write');
+        this.env.cache.invalidate(this.model, this.ids);
+        await checkRecordRules(this.env, this.model, this.ids, 'write');
+      }
       await this.checkWriteDates(opts);
       await recordGuards()?.beforeWrite(this.env, this.model, this.ids, vals);
       const hooks = recordHooks();
@@ -453,7 +555,7 @@ export class RecordsetImpl implements Recordset {
       const delegated = delegation ? await this.delegateValues(vals, false) : vals;
       const values = await roundNamedPrecision(this.env, this.meta.fields, monetary ? await this.roundMonetaryValues(delegated, this.ids[0]) : delegated);
       await this.checkFieldWrite(Object.keys(values));
-      const { columns, x2many } = this.split(values, false);
+      const { columns, x2many, companyValues } = this.split(values, false);
       const changed = new Set([...Object.keys(values), ...Object.keys(vals)]);
       await this.validateReferences(values);
       const todo = await this.affectedWithInverse(changed, x2many);
@@ -468,11 +570,12 @@ export class RecordsetImpl implements Recordset {
         }).join(', ');
         params.push([...this.ids]);
         const rows = await sqlCall(() => this.env.db.query<{ id: number }>({
-          text: `UPDATE "${this.table}" SET ${sets}, write_date = now() WHERE id = ANY($${params.length}) RETURNING id`,
+          text: `UPDATE "${this.table}" SET ${sets}, write_date = ${companyValues.size || inverseWrite ? "GREATEST(clock_timestamp(), write_date + interval '1 millisecond')" : 'now()'} WHERE id = ANY($${params.length}) RETURNING id`,
           params,
         }));
         if (rows.length !== this.ids.length) throw new MissingRecordError(`Some ${this.model} records no longer exist`);
       }
+      if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, this.ids, companyValues));
       for (const id of this.ids) for (const [fname, cmds] of x2many) await this.applyCommands(id, this.field(fname), cmds);
       if (this.hasParentPath() && 'parent_id' in vals) for (const id of this.ids) await this.repathSubtree(id);
       // the new values must keep the records inside the user's rules (e.g. no moving to another company)
@@ -484,6 +587,47 @@ export class RecordsetImpl implements Recordset {
       await validateRecomputed(this.env, done);
       await assertAdminRemains(this.env.db, adminCount);
       await hooks?.afterWrite(this.env, this.model, this.ids, vals, hookState);
+    });
+  }
+
+  private async writeInverse(vals: Vals, fields: ResolvedField[], opts: WriteOptions): Promise<void> {
+    const plain = { ...vals };
+    const targets = new Set<string>();
+    const dependencies = new Set<string>();
+    for (const field of fields) {
+      if (!isComputedRuleValue(field, vals[field.name])) throw new ValidationError(`Invalid inverse value for '${field.name}'`);
+      delete plain[field.name];
+      for (const name of field.depends ?? []) dependencies.add(name);
+      for (const name of Object.keys(field.inverseExpr!)) {
+        if (Object.hasOwn(vals, name) || targets.has(name)) throw new ValidationError(`Conflicting inverse write to '${name}'`);
+        targets.add(name);
+      }
+    }
+    await this.checkAccess('read');
+    await this.checkFieldWrite([...targets]);
+    const hidden = await hiddenFields(this.env, this.model);
+    if ([...dependencies].some((name) => hidden.has(name))) throw new AccessError('An inverse dependency is restricted');
+    await checkRecordRules(this.env, this.model, this.ids, 'read');
+    await this.env.transaction(async () => {
+      const ids = await this.lock();
+      this.env.cache.invalidate(this.model, ids);
+      await checkRecordRules(this.env, this.model, ids, 'read');
+      await this.checkWriteDates(opts);
+      const snapshots = await this.read([...dependencies]);
+      const writes = snapshots.map((record) => {
+        const values = { ...plain };
+        for (const field of fields) {
+          for (const [name, expression] of Object.entries(field.inverseExpr!)) {
+            const value = evaluateComputedRule(expression, vals[field.name] as ExprValue, record as ExprValue);
+            if (!isComputedRuleValue(this.field(name), value)) throw new ValidationError(`Invalid inverse result for '${name}'`);
+            values[name] = value;
+          }
+        }
+        return { id: Number(record.id), values };
+      });
+      for (const { id, values } of writes) {
+        await new RecordsetImpl(this.env, this.model, [id]).writeValues(values, {}, true);
+      }
     });
   }
 
@@ -630,14 +774,20 @@ export class RecordsetImpl implements Recordset {
    */
   private async whereClause(domain: Domain, params: unknown[]): Promise<string> {
     const reg = this.env.registry;
-    await this.checkDelegatedDomainAccess(this.meta, domain);
-    const user = compileDomain(reg, this.meta, domain, params, 't', await readRuleResolver(this.env), this.env.context.lang);
+    const user = await this.compileUserDomain(domain, params);
     const rule = await ruleDomain(this.env, this.model, 'read');
     if (rule) await this.checkDelegatedDomainAccess(this.meta, rule);
     const secured = rule ? `(${compileDomain(reg, this.meta, rule, params, 't', undefined, 'en_US')}) AND (${user})` : user;
     if (!this.meta.def.transient || this.env.su) return secured;
     params.push(this.env.uid);
     return `(${secured}) AND t.create_uid = $${params.length}`;
+  }
+
+  private async compileUserDomain(domain: Domain, params: unknown[]): Promise<string> {
+    const expanded = await expandComputedDomain(this.meta, domain, () => hiddenFields(this.env, this.model));
+    await this.checkDelegatedDomainAccess(this.meta, expanded);
+    return compileDomain(this.env.registry, this.meta, expanded, params, 't', await readRuleResolver(this.env), this.env.context.lang,
+      await companyDomainColumns(this.env, this.meta, expanded));
   }
 
   /** Delegated domain paths must not reveal a model the caller cannot read. */
@@ -680,7 +830,7 @@ export class RecordsetImpl implements Recordset {
     const hidden = await hiddenFields(this.env, this.model);
     for (const n of names) if (hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
     if (this.env.su) return;
-    const fields = names.map((n) => this.meta.fields.get(n)).filter((f) => f?.writeGroups?.length);
+    const fields = names.map((n) => this.meta.fields.get(n) ?? this.meta.companyDependentFields?.get(n)).filter((f) => f?.writeGroups?.length);
     if (!fields.length) return;
     const sec = await userSecurity(this.env);
     for (const f of fields) {
@@ -689,6 +839,9 @@ export class RecordsetImpl implements Recordset {
   }
 
   async onchange(values: Vals, field: string): Promise<Vals> {
+    if ([field, ...Object.keys(values)].some((name) => this.meta.companyDependentFields?.has(name))) {
+      throw new ValidationError('Onchange of company-dependent fields is unsupported');
+    }
     this.field(field);
     // onchange previews a create (no ids) or an edit of these records: the caller needs that right
     await this.checkAccess('read');
@@ -779,6 +932,7 @@ export class RecordsetImpl implements Recordset {
   }
 
   async checkConstraints(changed: ReadonlySet<string> | 'all'): Promise<void> {
+    const source = new RecordsetImpl(this.env.withoutCompanyValues(), this.model, this.ids);
     for (const c of this.meta.def.constraints ?? []) {
       if (!c.check && !c.expression) continue;
       const expressionFields = c.expression ? extractDependencies(c.expression).map((path) => path.split('.')[0]!) : [];
@@ -786,12 +940,12 @@ export class RecordsetImpl implements Recordset {
       if (changed !== 'all' && !c.expression && c.fields?.length && !c.fields.some((f) => changed.has(f))) continue;
       if (changed !== 'all' && c.expression && changedFields.length && !changedFields.some((f) => changed.has(f))) continue;
       try {
-        if (c.check) await c.check(this);
+        if (c.check) await c.check(source);
         if (c.expression) {
           const dependencies = extractDependencies(c.expression);
           for (const id of this.ids) {
-            const record = await expressionRecord(this, id, dependencies);
-            if (await evaluateEnvExpression(this.env, c.expression, { ...(record as Record<string, ExprValue>), record: record as ExprValue }, { readOnly: true }) !== true) {
+            const record = await expressionRecord(source, id, dependencies);
+            if (await evaluateEnvExpression(source.env, c.expression, { ...(record as Record<string, ExprValue>), record: record as ExprValue }, { readOnly: true }) !== true) {
               throw new ValidationError(c.message ?? `Constraint '${c.name}' failed`);
             }
           }
@@ -809,6 +963,7 @@ export class RecordsetImpl implements Recordset {
       const inv = f.inverseName!;
       const invRequired = !!co.meta.fields.get(inv)!.required;
       const current = async () => (await co.search([[inv, '=', id]])).ids;
+      await this.checkLineVersions(co, inv, id, cmds);
       for (const c of cmds) {
         switch (c.op) {
           case 'create': await co.create({ ...c.values, [inv]: id }); break;
@@ -873,6 +1028,48 @@ export class RecordsetImpl implements Recordset {
         case 'link': await link([c.id]); break;
         case 'clear': await unlinkRel(null); break;
         case 'set': await unlinkRel(null); await link(c.ids); break;
+      }
+    }
+  }
+
+  /** Lock only the edited/deleted lines of this parent, in id order, inside the enclosing write.
+   * Check the visible rows and operation-specific permissions before inspecting any version. */
+  private async checkLineVersions(co: RecordsetImpl, inverse: string, parent: number, cmds: X2ManyCommand[]): Promise<void> {
+    const guarded = cmds.filter((cmd): cmd is Extract<X2ManyCommand, { op: 'update' | 'delete' }> =>
+      (cmd.op === 'update' || cmd.op === 'delete') && cmd.check_version !== undefined);
+    if (!guarded.length) return;
+    const ids = [...new Set(guarded.map(cmd => cmd.id))];
+    const owned = await co.searchCount([['id', 'in', ids], [inverse, '=', parent]]);
+    if (owned !== ids.length) throw new AccessError('Record is unavailable');
+    for (const op of ['update', 'delete'] as const) {
+      const targets = guarded.filter(cmd => cmd.op === op).map(cmd => cmd.id);
+      if (!targets.length) continue;
+      const perm = op === 'update' ? 'write' : 'unlink';
+      await co.checkAccess(perm);
+      await checkRecordRules(this.env, co.model, targets, perm);
+    }
+    if (co.hasParentPath()) await co.lockHierarchy();
+    const rows = await sqlCall(() => this.env.db.query<{ id: number; version: string }>({
+      text: `SELECT id, xmin::text AS version FROM "${co.table}" WHERE id = ANY($1) AND "${inverse}" = $2 ORDER BY id FOR UPDATE`,
+      params: [ids, parent],
+    }));
+    if (rows.length !== ids.length) throw new AccessError('Record is unavailable');
+    const versions = new Map(rows.map(row => [row.id, row.version]));
+    for (const cmd of guarded) {
+      let stale = versions.get(cmd.id) !== cmd.check_version;
+      if (!stale && cmd.check_sources) {
+        const fields = Object.keys(cmd.check_sources).sort();
+        if (fields.some(name => !co.meta.fields.get(name)?.delegated)) throw new ValidationError('Invalid delegated field');
+        const line = co.browse(cmd.id) as RecordsetImpl;
+        const [snapshot] = await line.readSnapshot(fields, true, true, cmd.op === 'update' ? cmd.values : undefined);
+        const sources = snapshot._source_versions as Record<string, string> | undefined;
+        stale = fields.some(name => sources?.[name] !== cmd.check_sources![name]);
+      }
+      if (stale) {
+        // A concurrent writer may have changed company/rule fields while we waited.
+        await checkRecordRules(this.env, co.model, [cmd.id], 'read');
+        await checkRecordRules(this.env, co.model, [cmd.id], cmd.op === 'update' ? 'write' : 'unlink');
+        throw new ConcurrencyError(`Record ${co.model}(${cmd.id}) was modified by another user; reload and try again`);
       }
     }
   }
@@ -1118,16 +1315,24 @@ export class RecordsetImpl implements Recordset {
   }
 
   /** Validate user values; split into column values and normalized x2many commands. */
-  private split(vals: Vals, creating: boolean): { columns: Vals; x2many: Map<string, X2ManyCommand[]> } {
+  private split(vals: Vals, creating: boolean): { columns: Vals; x2many: Map<string, X2ManyCommand[]>; companyValues: Map<ResolvedField, unknown> } {
     const columns: Vals = {};
     const x2many = new Map<string, X2ManyCommand[]>();
+    const companyValues = new Map<ResolvedField, unknown>();
     for (const [k, v] of Object.entries(vals)) {
-      const f = this.meta.fields.get(k) as ResolvedField | undefined;
+      const f = this.meta.fields.get(k) ?? this.meta.companyDependentFields?.get(k);
       if (!f) throw new ValidationError(`Unknown field '${this.model}.${k}'`);
       if (MAGIC.has(k)) throw new ValidationError(`Field '${this.model}.${k}' is managed by the engine`);
       if (k === 'parent_path' && this.hasParentPath()) throw new ValidationError(`Field '${this.model}.parent_path' is managed by the engine`);
       if (isComputed(f)) throw new ValidationError(`Field '${this.model}.${k}' is computed and cannot be written`);
-      if (f.type === 'one2many' || f.type === 'many2many') x2many.set(k, toCommands(f, v));
+      if (f.companyDependent) {
+        if (f.readonly) throw new ValidationError(`Company-dependent field '${f.name}' is read-only`);
+        if (f.type === 'boolean' && v != null && typeof v !== 'boolean') throw new ValidationError(`Field '${f.name}' expects a boolean`);
+        if (['char', 'text', 'html'].includes(f.type) && v != null && v !== false && typeof v !== 'string') {
+          throw new ValidationError(`Field '${f.name}' expects text`);
+        }
+        companyValues.set(f, coerce(f, v));
+      } else if (f.type === 'one2many' || f.type === 'many2many') x2many.set(k, toCommands(f, v));
       else columns[k] = coerce(f, v);
     }
     for (const f of this.meta.fields.values()) {
@@ -1138,7 +1343,7 @@ export class RecordsetImpl implements Recordset {
         throw new ValidationError(`Field '${f.string ?? f.name}' is required`);
       }
     }
-    return { columns, x2many };
+    return { columns, x2many, companyValues };
   }
 }
 
@@ -1158,6 +1363,19 @@ function toCommands(f: ResolvedField, v: unknown): X2ManyCommand[] {
   return v.map((c) => {
     const cmd = c as X2ManyCommand;
     const okId = (x: unknown) => Number.isInteger(x) && (x as number) > 0;
+    if (cmd && typeof cmd === 'object' && 'check_version' in cmd &&
+        (f.type !== 'one2many' || (cmd.op !== 'update' && cmd.op !== 'delete') ||
+         typeof cmd.check_version !== 'string' || !/^\d{1,10}$/.test(cmd.check_version))) {
+      throw new ValidationError(`Invalid row version for '${f.name}'`);
+    }
+    if (cmd && typeof cmd === 'object' && 'check_sources' in cmd) {
+      const checks = cmd.check_sources;
+      if (!('check_version' in cmd) || !checks || typeof checks !== 'object' || Array.isArray(checks) ||
+          Object.entries(checks).some(([name, token]) => !/^[a-z][a-z0-9_]*$/.test(name) || typeof token !== 'string' ||
+            !/^[1-9]\d*:\d{1,10}(?:\/[1-9]\d*:\d{1,10})*$/.test(token))) {
+        throw new ValidationError(`Invalid source versions for '${f.name}'`);
+      }
+    }
     switch (cmd?.op) {
       case 'create': if (cmd.values && typeof cmd.values === 'object') return cmd; break;
       case 'update': if (okId(cmd.id) && cmd.values && typeof cmd.values === 'object') return cmd; break;

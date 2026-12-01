@@ -1,25 +1,21 @@
 import { Body, Controller, Get, Header, HttpCode, Inject, Param, Post, StreamableFile, UnauthorizedException, Req } from '@nestjs/common';
-import { AccessError, ButtonService, getAction, getMenus, getView, MailAliasService, MailQueueService, MailTemplateService, MetadataStore, ReportService, userSecurity, ValidationError, type Domain, type Env, type TenantHandle, type ViewNode, type ViewType } from '@nexa/engine';
+import { AccessError, ButtonService, getAction, getMenus, getView, MailAliasService, MailQueueService, MailTemplateService, MetadataStore, receiveWebhook, ReportService, userSecurity, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type TenantHandle, type ViewNode } from '@nexa/engine';
 import {
-  callRequestSchema, copyRequestSchema, createRequestSchema, defaultGetRequestSchema, fieldsGetRequestSchema,
+  buttonRequestSchema, callRequestSchema, copyRequestSchema, createRequestSchema, defaultGetRequestSchema, fieldsGetRequestSchema,
   nameSearchRequestSchema, onchangeRequestSchema, readGroupRequestSchema, readRequestSchema, searchCountRequestSchema,
   searchReadRequestSchema, unlinkRequestSchema, writeRequestSchema, type ModelRequestContext,
 } from '@nexa/shared';
 import { z } from 'zod';
 import { EngineService } from './engine.service';
-import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioExpressions, studioField, studioModel } from './studio-ops';
+import { assertStudioTarget, createStudioField, createStudioModel, modelName, setStudioRecName, studioExpressions, studioField, studioModel, studioRecName } from './studio-ops';
 import { CallerParam, type Caller } from './request-env';
+import { authMe, uiButtons, uiButtonsRequest } from './ui-buttons';
 import { AuthService, type AuthenticatedToken } from './auth.service';
 import { ReportPdfService } from './report-pdf.service';
 import { SmtpMailService } from './smtp-mail.service';
-import { applyPackRequest, PacksService } from './packs.service';
+import { applyPackRequest, createStudioMenu, PacksService, studioMenuRequest } from './packs.service';
 import type { Request } from 'express';
 
-const loginRequest = z.object({
-  tenant: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/),
-  login: z.string().min(1).max(120),
-  password: z.string().min(1).max(1024),
-});
 const apiKeyRequest = z.object({
   name: z.string().trim().min(1).max(80),
   password: z.string().min(1).max(1024),
@@ -36,6 +32,10 @@ const setPasswordRequest = z.strictObject({
 const revokeKeyRequest = z.object({ id: z.number().int().positive() });
 const pathRecordId = z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(z.number().max(2_147_483_647));
 const reportPdfRequest = z.strictObject({ recordId: z.number().int().positive().max(2_147_483_647) });
+const webhookRequest = z.strictObject({
+  eventId: z.uuid(),
+  ids: z.array(z.number().int().positive().max(2_147_483_647)).min(1).max(100),
+});
 
 const mailRecordBody = z.strictObject({ recordId: z.number().int().positive().max(2_147_483_647) });
 const mailTemplateQueueBody = mailRecordBody.extend({ requestId: z.uuid() });
@@ -50,14 +50,7 @@ const inboundMailBody = z.strictObject({
   text: z.string().max(45_000),
 });
 const methodName = z.string().regex(/^[a-z][a-zA-Z0-9_]*$/).max(80);
-const buttonRequest = z.strictObject({
-  ids: z.array(z.number().int().positive()).min(1).max(1000),
-  action: z.string().regex(/^[a-z][a-z0-9_.-]{0,127}$/).optional(),
-  method: methodName.optional(),
-  args: z.array(z.unknown()).max(20).optional(),
-}).refine((b) => (b.action === undefined) !== (b.method === undefined), { message: 'Exactly one of action or method is required' })
-  .refine((b) => b.args === undefined || b.method !== undefined, { message: 'args only apply to method buttons' });
-const viewType = z.enum(['list', 'form', 'kanban', 'search', 'calendar', 'pivot', 'graph']);
+const viewType = z.enum(VIEW_TYPES);
 const xmlId = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/).max(200);
 const mixinName = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/).max(120);
 const studioMixin = z.strictObject({ model: modelName, mixin: mixinName });
@@ -71,7 +64,7 @@ const viewNodeSchema: z.ZodType<ViewNode> = z.lazy(() => z.object({
 const studioView = z.object({
   model: modelName,
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(80),
-  type: z.enum(['list', 'form', 'search']),
+  type: z.enum(['list', 'form', 'search', 'gantt', 'map']),
   arch: viewNodeSchema,
 });
 
@@ -119,24 +112,14 @@ export class EngineController {
     return { tenant: caller.tenant, uid: caller.uid };
   }
 
-  private async env(caller: Caller): Promise<Env> {
+  private async env(caller: Caller, companyIds?: number[]): Promise<Env> {
     const identity = await this.resolveCaller(caller);
-    return this.engine.env(identity.tenant, identity.uid);
+    return this.engine.env(identity.tenant, identity.uid, companyIds);
   }
 
   private async tokenCaller(caller: Caller): Promise<AuthenticatedToken> {
     if (!caller.bearerToken) throw new UnauthorizedException('A bearer token is required');
     return this.auth.authenticate(caller.bearerToken);
-  }
-
-  @Post('auth/login')
-  @HttpCode(200)
-  @Header('Cache-Control', 'no-store')
-  async login(@Body() body: unknown, @Req() request: Request) {
-    const req = loginRequest.parse(body);
-    const clientKey = request.socket.remoteAddress ?? 'unknown';
-    const result = await this.auth.login(req.tenant, req.login, req.password, clientKey);
-    return { tokenType: 'Bearer', accessToken: result.token, expiresAt: result.expiresAt };
   }
 
   @Post('auth/logout')
@@ -191,7 +174,7 @@ export class EngineController {
   }
 
   private async model(caller: Caller, model: string, context?: ModelRequestContext) {
-    const env = await this.env(caller);
+    const env = await this.env(caller, context?.companyIds);
     const name = modelName.parse(model);
     if (!context) return env.model(name);
     const { lang, activeTest, defaults } = context;
@@ -212,6 +195,15 @@ export class EngineController {
     return { env, handle: await this.engine.tenant(identity.tenant) };
   }
 
+  /** Gives a Studio model an app menu and window action (Settings administrators only, like all of Studio). */
+  @Post('studio/menu')
+  @HttpCode(200)
+  async createStudioMenu(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = studioMenuRequest.parse(body);
+    const { env, handle } = await this.studio(c);
+    return createStudioMenu(env, handle, req);
+  }
+
   @Post('studio/model')
   @HttpCode(200)
   async createStudioModel(@CallerParam() c: Caller, @Body() body: unknown) {
@@ -223,15 +215,27 @@ export class EngineController {
   @Get('studio/models')
   async studioModels(@CallerParam() c: Caller) {
     const { handle } = await this.studio(c);
-    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, fields, onchange, constraints }) => ({
-      name, description, onchange, constraints, fields: Object.entries(fields).map(([field, def]) => ({
+    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, fields, onchange, constraints }) => ({
+      name, description, recName, onchange, constraints, fields: [
+        ...Object.entries(fields), ...(handle.registry.models.get(name)?.companyDependentFields?.entries() ?? []),
+      ].map(([field, def]) => ({
         name: field, type: def.type, string: def.string ?? field, comodel: def.comodel,
-        required: !!def.required, translate: def.translate, digits: def.digits, copy: def.copy, aggregator: def.aggregator, currencyField: def.currencyField,
-        computeExpr: def.computeExpr, defaultExpr: def.defaultExpr, store: def.store, depends: def.depends,
+        required: !!def.required, translate: def.translate, companyDependent: def.companyDependent, digits: def.digits, copy: def.copy, aggregator: def.aggregator, currencyField: def.currencyField,
+        computeExpr: def.computeExpr, inverseExpr: def.inverseExpr, searchExpr: def.searchExpr,
+        defaultExpr: def.defaultExpr, store: def.store, depends: def.depends,
         default: def.default, help: def.help, readonly: def.readonly, index: def.index, unique: def.unique, ondelete: def.ondelete,
         checkCompany: def.checkCompany, writeGroups: def.writeGroups, ratchet: def.ratchet,
       })),
     })) };
+  }
+
+  /** Choose the field that names the records of a Studio model (display name, name_search); `field: null` restores the default. */
+  @Post('studio/rec-name')
+  @HttpCode(200)
+  async setStudioRecName(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = studioRecName.parse(body);
+    const { handle } = await this.studio(c);
+    return setStudioRecName(handle, req);
   }
 
   @Post('studio/field')
@@ -348,6 +352,7 @@ export class EngineController {
           text: `INSERT INTO nx_view (module, xml_id, model, type, priority, arch) VALUES ('studio', $1, $2, $3, 16, $4::jsonb)`,
           params: [xmlId, req.model, req.type, JSON.stringify(req.arch)],
         });
+        if (req.type === 'gantt' || req.type === 'map') await validateViews(env, { model: req.model, type: req.type });
       });
     } catch (err) {
       if (typeof err === 'object' && err !== null && 'code' in err && err.code === '23505') {
@@ -382,7 +387,7 @@ export class EngineController {
   @HttpCode(200)
   async read(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = readRequestSchema.parse(body);
-    return { records: await (await this.model(c, model, req.context)).browse(req.ids).read(req.fields) };
+    return { records: await (await this.model(c, model, req.context)).browse(req.ids).read(req.fields, { withRowVersion: req.with_row_version }) };
   }
 
   @Post('model/:model/create')
@@ -435,7 +440,7 @@ export class EngineController {
   @HttpCode(200)
   async write(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = writeRequestSchema.parse(body);
-    await (await this.model(c, model, req.context)).browse(req.ids).write(req.values);
+    await (await this.model(c, model, req.context)).browse(req.ids).write(req.values, req.check_write_date ? { checkWriteDate: req.check_write_date } : undefined);
     return { ok: true };
   }
 
@@ -532,18 +537,37 @@ export class EngineController {
   @Post('model/:model/button')
   @HttpCode(200)
   async button(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
-    const req = buttonRequest.parse(body ?? {});
+    const req = buttonRequestSchema.parse(body ?? {});
     const env = await this.env(c);
     const result = await new ButtonService(env).execute(modelName.parse(model), req.ids, {
       ...(req.action !== undefined ? { action: req.action } : {}),
       ...(req.method !== undefined ? { method: req.method, args: req.args ?? [] } : {}),
+      ...(req.expected_link_id !== undefined ? { expectedLinkId: req.expected_link_id } : {}),
     });
     return { result };
   }
 
+  /** Who the caller is (uid, name, group codes, companies). Display help only: rights stay enforced per call. */
+  @Get('auth/me')
+  @Header('Cache-Control', 'no-store')
+  async me(@CallerParam() c: Caller) {
+    return authMe(await this.env(c));
+  }
+
+  /**
+   * The buttons of a model with their guards; with `ids`, whether each button can be pressed now by this caller
+   * on each record (a rolled-back run of the same code path as a real press).
+   */
+  @Post('ui/buttons/:model')
+  @HttpCode(200)
+  async buttons(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
+    const req = uiButtonsRequest.parse(body ?? {});
+    return uiButtons(await this.env(c), modelName.parse(model), req.ids);
+  }
+
   @Get('ui/view/:model/:type')
   async view(@CallerParam() c: Caller, @Param('model') model: string, @Param('type') type: string) {
-    return getView(await this.env(c), modelName.parse(model), viewType.parse(type) as ViewType);
+    return getView(await this.env(c), modelName.parse(model), viewType.parse(type));
   }
 
   @Get('ui/action/:xmlId')
@@ -551,8 +575,32 @@ export class EngineController {
     return getAction(await this.env(c), xmlId.parse(id));
   }
 
+  @Post('ui/action/:xmlId/pdf')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async reportAction(@CallerParam() c: Caller, @Param('xmlId') id: string, @Body() body: unknown) {
+    const action = xmlId.parse(id);
+    const { recordId } = reportPdfRequest.parse(body);
+    const [file] = await new ReportService(await this.env(c), this.reportsPdf).renderAction(action, [recordId], 'pdf');
+    if (!file) throw new ValidationError('Report output is unavailable');
+    return new StreamableFile(Buffer.from(file.content, 'base64'), {
+      type: 'application/pdf',
+      disposition: `attachment; filename="report-${action}-${recordId}.pdf"`,
+    });
+  }
+
   @Get('ui/menus')
   async menus(@CallerParam() c: Caller) {
     return { menus: await getMenus(await this.env(c)) };
+  }
+
+  @Post('webhooks/:code')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async webhook(@CallerParam() caller: Caller, @Param('code') code: string, @Body() body: unknown) {
+    if (!caller.bearerToken) throw new UnauthorizedException('Webhook requires a bearer credential');
+    const request = webhookRequest.parse(body);
+    return receiveWebhook(await this.env(caller), code, request.eventId, request.ids);
   }
 }

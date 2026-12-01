@@ -1,7 +1,7 @@
 import {
-  ValidationError, type ActionDef, type MenuDef, type ResolvedModel, type SqlDriver, type ViewDef, type ViewNode,
+  ValidationError, VIEW_TYPES, type ActionDef, type MenuDef, type ResolvedModel, type SqlDriver, type ViewDef, type ViewNode,
 } from '../contracts/index.js';
-import { parseSelector } from './arch.js';
+import { parseSelector, viewBindings } from './arch.js';
 
 /**
  * UI metadata tables (Odoo ir.ui.view / ir.actions / ir.ui.menu), owned per module like security.
@@ -29,12 +29,32 @@ export async function ensureUiTables(db: SqlDriver): Promise<void> {
         parent TEXT, action TEXT, sequence INTEGER NOT NULL DEFAULT 10, groups TEXT[] NOT NULL DEFAULT '{}')`,
       params: [],
     });
+    // URL segment of a menu under its parent; null means derived from the xml id (menuSlug)
+    await tx.query({ text: `ALTER TABLE nx_menu ADD COLUMN IF NOT EXISTS slug TEXT`, params: [] });
   });
+}
+
+/** URL segment rule for menus: lower case letters, digits and single dashes, starting with a letter. */
+export const SLUG_RE = /^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,40}$/;
+/** segments the web routes use for themselves */
+const RESERVED_SLUGS = new Set(['a', 'new', 'edit', 'print']);
+
+export function assertSlug(slug: string, where: string): void {
+  if (!SLUG_RE.test(slug)) throw new ValidationError(`${where}: slug '${slug}' ต้องเป็นอักษรอังกฤษตัวเล็ก ตัวเลข และขีดเดี่ยว ขึ้นต้นด้วยตัวอักษร / must be lower-case letters, digits and single dashes, starting with a letter`);
+  if (RESERVED_SLUGS.has(slug)) throw new ValidationError(`${where}: slug '${slug}' เป็นคำสงวน / is reserved`);
+}
+
+/** The slug of a menu: its own, or derived from the xml id (`pack_x.menu_cancel_drafts` → `cancel-drafts`). */
+export function menuSlug(xmlId: string, slug?: string | null): string {
+  if (slug) return slug;
+  const local = xmlId.slice(xmlId.indexOf('.') + 1).replace(/^menu_/, '');
+  const derived = local.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 41).replace(/-+$/, '');
+  const safe = /^[a-z]/.test(derived) ? derived : `m-${derived || 'menu'}`;
+  return RESERVED_SLUGS.has(safe) ? `${safe}-menu` : safe;
 }
 
 const XMLID_RE = /^[a-z][a-z0-9_]*\.[a-z0-9_]+$/;
 const BARE_RE = /^[a-z0-9_]+$/;
-const VIEW_TYPES = new Set(['list', 'form', 'kanban', 'search', 'calendar', 'pivot', 'graph']);
 const ACTION_TYPES = new Set(['window', 'server', 'url', 'report', 'client']);
 
 export function qualify(module: string, xmlId: string): string {
@@ -72,9 +92,12 @@ export async function writeModuleUi(
     const where = `View '${v.xmlId}'`;
     const m = models.get(v.model);
     if (!m) throw new ValidationError(`${where}: unknown model '${v.model}'`);
-    if (!VIEW_TYPES.has(v.type)) throw new ValidationError(`${where}: unknown type '${v.type}'`);
+    if (!VIEW_TYPES.includes(v.type)) throw new ValidationError(`${where}: unknown type '${v.type}'`);
     if (!!v.arch === !!v.inherit) throw new ValidationError(`${where}: needs exactly one of arch or inherit`);
-    if (v.arch) checkArch(v.arch, m, where);
+    if (v.arch) {
+      checkArch(v.arch, m, where);
+      viewBindings(v.type, v.arch, m, where);
+    }
     for (const p of v.inherit?.patches ?? []) {
       parseSelector(p.target);
       checkGroupsAttr(p.attrs, where);
@@ -120,11 +143,12 @@ export async function writeModuleUi(
       });
     }
     for (const m of menus) {
+      if (m.slug !== undefined) assertSlug(m.slug, `Menu '${m.xmlId}'`);
       await tx.query({
-        text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups, slug) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
         params: [
           module, qualifyOwn(module, m.xmlId), m.name, m.parent ? qualify(module, m.parent) : null,
-          m.action ? qualify(module, m.action) : null, m.sequence ?? 10, m.groups ?? [],
+          m.action ? qualify(module, m.action) : null, m.sequence ?? 10, m.groups ?? [], m.slug ?? null,
         ],
       });
     }

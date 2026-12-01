@@ -1,7 +1,7 @@
 node_modules/
+.nx/
 .turbo/
-.nuxt/
-.output/
+**/.turbo/
 dist/
 coverage/
 .env

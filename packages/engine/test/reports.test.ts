@@ -14,6 +14,16 @@ const reportFixture: ModuleManifest = {
   }],
   access: [{ model: 'x.report.document', group: 'base.group_user', perms: { read: true, write: true, create: true, unlink: false } }],
   rules: [{ name: 'x_report_document_visible', model: 'x.report.document', groups: ['base.group_user'], perms: { read: true, write: false, create: false, unlink: false }, domain: [['name', '!=', 'Private']] }],
+  data: [{ xmlId: 'thai_template', model: 'ir.actions.report', values: {
+    name: 'Thai report', model_name: 'x.report.document', body_html: '<h1>ใบแจ้งหนี้ {{ name }}</h1>',
+    paper_format: { size: 'Letter', landscape: true, marginsMm: { top: 12 } },
+  } }],
+  actions: [
+    { xmlId: 'thai_print', type: 'report', name: 'Print summary', model: 'x.report.document',
+      context: { report_xml_id: 'report_test.thai_template' } },
+    { xmlId: 'wrong_model', type: 'report', name: 'Wrong model', model: 'res.partner',
+      context: { report_xml_id: 'report_test.thai_template' } },
+  ],
 };
 
 let manager: PgliteTenantManager;
@@ -46,6 +56,21 @@ beforeAll(async () => {
 afterAll(async () => { await manager.closeAll(); });
 
 describe('report definitions and rendering', () => {
+  it('runs a named report action only for its model and passes its paper format to PDF', async () => {
+    const layouts: unknown[] = [];
+    const service = new ReportService(user, { render: async (html, layout) => {
+      layouts.push(layout);
+      return new TextEncoder().encode(`%PDF-fake:${html}`);
+    } });
+    const [rendered] = await service.renderAction('report_test.thai_print', [readableId], 'pdf');
+    expect(Buffer.from(rendered!.content, 'base64').toString()).toContain('ใบแจ้งหนี้');
+    expect(layouts).toEqual([{ size: 'Letter', landscape: true, marginsMm: { top: 12, right: 16, bottom: 16, left: 16 } }]);
+    await expect(service.renderAction('report_test.thai_print', [restrictedId])).rejects.toBeInstanceOf(AccessError);
+    await expect(service.renderAction('report_test.wrong_model', [readableId])).rejects.toThrow(/same model/);
+    await expect(root.model('ir.actions.report').browse(reportId).write({ paper_format: { marginsMm: { left: -1 } } }))
+      .rejects.toThrow(/margins/);
+  });
+
   it('registers a report module with readable internal definitions and admin-only writes', async () => {
     expect(reportModule.depends).toContain('mail');
     await expect(user.model('ir.actions.report').browse(reportId!).write({ name: 'Changed' })).rejects.toThrow(AccessError);

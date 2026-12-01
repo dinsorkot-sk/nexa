@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Context, Env, LockOptions, Recordset, Registry, SqlDriver } from '../contracts/index.js';
+import { ValidationError, type Context, type Env, type LockOptions, type Recordset, type Registry, type SqlDriver } from '../contracts/index.js';
 import { RecordsetImpl } from './recordset.js';
 
 /** Odoo convention: uid 1 is the superuser (__system__) and always runs in superuser mode. */
@@ -47,6 +47,7 @@ export interface EnvInit {
   security?: SecurityHolder;
   automationStack?: readonly string[];
   actionState?: object;
+  forbidCompanyValues?: boolean;
 }
 
 /**
@@ -132,11 +133,17 @@ export class EnvImpl implements Env {
   readonly automationStack: readonly string[];
   /** Shared server-action run state (row budget) for a whole action/automation cascade. */
   readonly actionState: object | undefined;
+  readonly forbidCompanyValues: boolean;
 
   constructor(init: EnvInit) {
     this.tenant = init.tenant;
     this.uid = init.uid;
-    this.companyIds = init.companyIds ?? [];
+    const companyIds = [...(init.companyIds ?? [])];
+    if (companyIds.some(id => !Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647)) {
+      throw new ValidationError('Company selections must contain positive integer ids');
+    }
+    this.companyIds = companyIds;
+    Object.freeze(this.companyIds);
     this.context = Object.freeze({ ...init.context });
     this.su = init.su ?? init.uid === SUPERUSER_ID;
     this.registry = init.registry;
@@ -145,13 +152,14 @@ export class EnvImpl implements Env {
     this.security = init.security ?? {};
     this.automationStack = Object.freeze([...(init.automationStack ?? [])]);
     this.actionState = init.actionState;
+    this.forbidCompanyValues = init.forbidCompanyValues ?? false;
   }
 
   private derive(patch: Partial<EnvInit>): EnvImpl {
     return new EnvImpl({
       tenant: this.tenant, uid: this.uid, companyIds: this.companyIds, context: this.context,
       su: this.su, registry: this.registry, db: this.db, cache: this.cache, security: this.security,
-      automationStack: this.automationStack, actionState: this.actionState, ...patch,
+      automationStack: this.automationStack, actionState: this.actionState, forbidCompanyValues: this.forbidCompanyValues, ...patch,
     });
   }
 
@@ -173,6 +181,11 @@ export class EnvImpl implements Env {
   /** Env carrying a server-action run state shared by nested actions and the automations they trigger. */
   withActionState(state: object): EnvImpl {
     return this.derive({ actionState: state });
+  }
+
+  /** Tenant-wide stored computations and constraints may only see company-independent data. */
+  withoutCompanyValues(): EnvImpl {
+    return this.derive({ forbidCompanyValues: true });
   }
 
   lock(model: string, ids: number | number[], opts?: LockOptions): Promise<number[]> {
