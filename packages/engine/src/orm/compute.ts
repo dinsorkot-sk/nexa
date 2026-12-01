@@ -274,6 +274,7 @@ function isColumnField(f: ResolvedField): boolean {
 
 /** Evaluate a computed or related field for a batch of records. */
 export async function computeValues(records: RecordsetImpl, f: ResolvedField): Promise<Map<number, unknown>> {
+  if (f.store) records = records.env.withoutCompanyValues().model(records.model).browse([...records.ids]) as RecordsetImpl;
   const values = await unroundedComputeValues(records, f);
   if (!f.currencyField) return values;
   const currencyField = records.env.registry.get(records.model).fields.get(f.currencyField)!;

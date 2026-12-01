@@ -41,11 +41,14 @@ export default async function setup(project: TestProject): Promise<(() => Promis
   try {
     const { default: EmbeddedPostgres } = await import('embedded-postgres');
     const port = await freePort();
+    const durableLoad = process.env.NEXA_RUN_ENGINE_LOAD === '1' && process.env.NEXA_ENGINE_LOAD_DURABLE === '1';
     const server = new EmbeddedPostgres({
       databaseDir: join(dir, 'data'), port, user: 'postgres', password, persistent: false,
       authMethod: 'scram-sha-256',
       // tests open many tenant pools at once; the fsync-free settings only speed up a throwaway cluster
-      postgresFlags: ['-c', 'max_connections=300', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off'],
+      postgresFlags: ['-c', 'max_connections=300', ...(durableLoad ? [] : [
+        '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off',
+      ])],
       onLog: () => undefined,
       onError: () => undefined,
     });

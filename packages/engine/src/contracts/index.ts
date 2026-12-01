@@ -34,6 +34,8 @@ export interface FieldDef {
   digits?: readonly [precision: number, scale: number] | string;
   /** Store language-specific values for a textual field. */
   translate?: boolean;
+  /** Store an optional override per record and company. Staged: absent from normal ORM fields. */
+  companyDependent?: boolean;
   copy?: boolean;
   aggregator?: 'sum' | 'avg' | 'min' | 'max' | 'count' | 'count_distinct';
   /** relational */
@@ -47,6 +49,10 @@ export interface FieldDef {
   compute?: string | ComputeFn;
   /** NX-Expr compute, distinct from the legacy compute method name. */
   computeExpr?: string;
+  /** Write-only inverse mapping: local source field ? pure NX-Expr over `value` and `record.<dependency>`. */
+  inverseExpr?: Readonly<Record<string, string>>;
+  /** Non-stored scalar search: per-operator pure NX-Expr over `value`, returning a local domain. */
+  searchExpr?: Readonly<Partial<Record<ComputedSearchOperator, string>>>;
   depends?: string[];
   store?: boolean;
   related?: string;           // dotted path e.g. 'partner_id.country_id'
@@ -84,7 +90,7 @@ export interface ModelDef {
   description?: string;
   table?: string;             // default derived from name
   abstract?: boolean;         // no table (mixin)
-  transient?: boolean;        // wizard; privileged explicit vacuum (no automatic scheduler)
+  transient?: boolean;        // wizard; eligible for privileged vacuum
   extends?: string[];         // Odoo _inherit (mixin / extension)
   delegates?: Record<string, string>; // Odoo _inherits: comodel -> m2o field
   order?: string;
@@ -117,6 +123,8 @@ export type DomainOperator =
   | '=' | '!=' | '>' | '>=' | '<' | '<=' | 'in' | 'not in'
   | 'like' | 'ilike' | 'not like' | 'not ilike' | '=like' | '=ilike'
   | 'child_of' | 'parent_of' | 'any' | 'not any';
+export type ComputedSearchOperator = '=' | '!=' | '<' | '<=' | '>' | '>=' | 'in' | 'not in';
+
 export type DomainLeaf = readonly [field: string, op: DomainOperator, value: unknown];
 export type DomainTerm = '&' | '|' | '!' | DomainLeaf;
 export type Domain = ReadonlyArray<DomainTerm>;
@@ -175,6 +183,8 @@ export interface ResolvedModel {
   name: string;
   table: string | null;
   fields: ReadonlyMap<string, FieldDef & { name: string; model: string }>;
+  /** Internal schema metadata until company-aware ORM reads, writes and domains are enabled. */
+  companyDependentFields?: ReadonlyMap<string, FieldDef & { name: string; model: string }>;
   def: ModelDef;
 }
 
@@ -240,7 +250,7 @@ export interface Recordset {
   readGroup(domain: Domain, groupBy: string[], aggregates: GroupAggregate[], opts?: SearchOptions): Promise<Record<string, unknown>[]>;
   fieldsGet(fields?: string[]): Promise<Record<string, Record<string, unknown>>>;
   defaultGet(fields: string[]): Promise<Record<string, unknown>>;
-  read(fields?: string[]): Promise<Record<string, unknown>[]>;
+  read(fields?: string[], options?: { withRowVersion?: boolean }): Promise<Record<string, unknown>[]>;
   create(vals: Record<string, unknown> | Record<string, unknown>[]): Promise<Recordset>;
   write(vals: Record<string, unknown>, opts?: WriteOptions): Promise<void>;
   /** Lock these records FOR UPDATE (write access required); returns the ids actually locked. */
@@ -260,11 +270,17 @@ export interface Recordset {
   onchange(values: Record<string, unknown>, field: string): Promise<Record<string, unknown>>;
 }
 
+export interface LineVersionCheck {
+  check_version?: string;
+  /** Versions of delegated fields actually read, keyed by field on the line. */
+  check_sources?: Record<string, string>;
+}
+
 /** Relational write commands (Odoo Command equivalents) */
 export type X2ManyCommand =
   | { op: 'create'; values: Record<string, unknown> }
-  | { op: 'update'; id: number; values: Record<string, unknown> }
-  | { op: 'delete'; id: number }
+  | ({ op: 'update'; id: number; values: Record<string, unknown> } & LineVersionCheck)
+  | ({ op: 'delete'; id: number } & LineVersionCheck)
   | { op: 'unlink'; id: number }
   | { op: 'link'; id: number }
   | { op: 'clear' }
@@ -316,7 +332,8 @@ export interface DataRecord {
 }
 
 // ---------- UI metadata ----------
-export type ViewType = 'list' | 'form' | 'kanban' | 'search' | 'calendar' | 'pivot' | 'graph';
+export const VIEW_TYPES = ['list', 'form', 'kanban', 'search', 'calendar', 'pivot', 'graph', 'gantt', 'map'] as const;
+export type ViewType = (typeof VIEW_TYPES)[number];
 
 export interface ViewNode {
   tag: string;            // 'field' | 'group' | 'notebook' | 'page' | 'button' | 'header' | ...
@@ -359,6 +376,8 @@ export interface MenuDef {
   action?: string;
   sequence?: number;
   groups?: string[];
+  /** URL segment under the parent (`invoices` in /app/sales/invoices); derived from the xml id when omitted. */
+  slug?: string;
 }
 
 // ---------- Errors ----------

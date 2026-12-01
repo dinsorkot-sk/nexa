@@ -218,6 +218,17 @@ export function thPackRolesSuite(pgUrl?: string): void {
         refused(await post('model/x_invoice/read', { ids: [o.invOtherCompany], fields: ['x_name'] }, who));
         refused(await post('model/x_sale_order/read', { ids: [o.orderOtherCompany], fields: ['x_date'] }, who));
       }
+      const [foreignInvoice] = await su.model('x_invoice').browse(o.invOtherCompany!).read(['x_item_ids']);
+      const [foreignId] = foreignInvoice.x_item_ids as number[];
+      const item = su.model('x_invoice_item').browse(foreignId!);
+      const [before] = await item.read(['x_amount'], { withRowVersion: true });
+      denied(await post('model/x_invoice_item/read', { ids: [foreignId], fields: ['x_amount'], with_row_version: true }, 'accmgr'));
+      for (const version of [before._row_version, '0']) {
+        denied(await post('model/x_invoice/write', { ids: [o.invAlice], values: {
+          x_item_ids: [{ op: 'delete', id: foreignId, check_version: version }],
+        } }, 'accmgr'));
+      }
+      expect(await item.read(['x_amount'], { withRowVersion: true })).toEqual([before]);
       // creating a document in a company the user does not belong to is refused
       refused(await post('model/x_sale_order/create', {
         values: { x_company_id: ids.companyB, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_date: '2026-03-10' },

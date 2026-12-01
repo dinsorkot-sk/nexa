@@ -1,5 +1,6 @@
 import { AccessError, EngineError, type AccessOperation, type Domain, type DomainTerm } from '../contracts/index.js';
 import type { EnvImpl } from '../orm/env.js';
+import { compileDomain } from '../domain/compile.js';
 import { evaluateRuleExpression } from './rule-expression.js';
 
 /**
@@ -17,6 +18,7 @@ export interface UserSecurity {
   uid: number;
   groups: ReadonlySet<string>;
   companyId: number | null;
+  valueCompanyId: number | null; // first validated selection, or the user's primary company
   companyIds: number[];       // active companies of this env
   allowedCompanyIds: number[];
   acl: Map<string, Promise<Record<AccessOperation, boolean>>>;
@@ -62,7 +64,7 @@ async function load(env: EnvImpl): Promise<UserSecurity> {
   if (bad.length) throw new AccessError(`User ${env.uid} may not access companies ${bad.join(', ')}`);
 
   return {
-    uid: env.uid, groups: new Set(codes), companyId, companyIds: requested, allowedCompanyIds: allowed,
+    uid: env.uid, groups: new Set(codes), companyId, valueCompanyId: requested[0] ?? null, companyIds: requested, allowedCompanyIds: allowed,
     acl: new Map(), rules: new Map(), ruleRows: await loadRules(env),
   };
 }
@@ -150,8 +152,14 @@ export async function checkRecordRules(env: EnvImpl, model: string, ids: readonl
   }
   const rule = await ruleDomain(env, model, op);
   if (!rule) return;
+  // Rules are company-independent. Validate as a rule before the sudo search below.
+  compileDomain(env.registry, env.registry.get(model), rule, [], 't', undefined, 'en_US');
   const ok = await env.sudo().withContext({ lang: 'en_US', activeTest: false }).model(model).searchCount(combine('&', [[['id', 'in', [...ids]]], rule]));
-  if (ok !== new Set(ids).size) {
+  assertRecordRuleCount(env, model, ids, op, ok);
+}
+
+export function assertRecordRuleCount(env: EnvImpl, model: string, ids: readonly number[], op: AccessOperation, allowed: number): void {
+  if (allowed !== new Set(ids).size) {
     throw new AccessError(`Record rules forbid ${op} on some '${model}' records (user ${env.uid})`);
   }
 }
@@ -160,7 +168,8 @@ export async function checkRecordRules(env: EnvImpl, model: string, ids: readonl
 export async function hiddenFields(env: EnvImpl, model: string): Promise<Set<string>> {
   const hidden = new Set<string>();
   if (env.su) return hidden;
-  const fields = [...env.registry.get(model).fields.values()].filter((f) => f.groups?.length);
+  const meta = env.registry.get(model);
+  const fields = [...meta.fields.values(), ...(meta.companyDependentFields?.values() ?? [])].filter((f) => f.groups?.length);
   if (!fields.length) return hidden;
   const sec = await userSecurity(env);
   for (const f of fields) if (!f.groups!.some((g) => sec.groups.has(g))) hidden.add(f.name);

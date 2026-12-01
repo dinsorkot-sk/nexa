@@ -117,6 +117,39 @@ describe('ir.transition records', () => {
 });
 
 describe('TransitionService', () => {
+  it('runs approval steps in order, checks the role and persists the actor history', async () => {
+    const steps = admin.model('ir.transition');
+    await steps.create({
+      model: 'tr.move', key: 'review_order', from: ['draft'], to: 'draft',
+      groups: ['tr.poster'], approval: { flow: 'order', step: 1 },
+    });
+    await steps.create({
+      model: 'tr.move', key: 'approve_order', from: ['draft'], to: 'posted',
+      groups: ['base.group_system'], approval: { flow: 'order', step: 2 },
+    });
+    const id = await newMove(alice);
+    await expect(post(admin, [id], 'approve_order')).rejects.toThrow(/Complete approval step 1/);
+    await expect(post(alice, [id], 'review_order')).rejects.toBeInstanceOf(AccessError);
+    expect(await post(carol, [id], 'review_order')).toEqual({ done: [id], skipped: [] });
+    await expect(post(carol, [id], 'review_order')).rejects.toThrow(/already completed/);
+    expect(await post(admin, [id], 'approve_order')).toEqual({ done: [id], skipped: [] });
+    const history = await admin.model('ir.approval.event').search([['record_id', '=', id]], { order: 'step' });
+    expect(await history.read(['flow', 'step', 'actor_id'])).toMatchObject([
+      { flow: 'order', step: 1, actor_id: carol.uid }, { flow: 'order', step: 2, actor_id: admin.uid },
+    ]);
+    await expect(alice.model('ir.approval.event').search([])).rejects.toBeInstanceOf(AccessError);
+    await expect(history.unlink()).rejects.toBeInstanceOf(AccessError);
+    await steps.create({
+      model: 'tr.move', key: 'failing_approval', from: ['draft'], to: 'posted',
+      groups: ['base.group_system'], approval: { flow: 'failing', step: 1 },
+      effects: [{ type: 'sequence', field: 'number', code: "'unconfigured.approval'" }],
+    });
+    const failing = await newMove(alice);
+    await expect(post(admin, [failing], 'failing_approval')).rejects.toThrow(/No sequence/);
+    expect(await admin.model('ir.approval.event').searchCount([['record_id', '=', failing]])).toBe(0);
+    expect(await read(failing)).toMatchObject({ state: 'draft' });
+  });
+
   it('posts a balanced record: state, number, set and child_set in one go', async () => {
     const id = await newMove(alice);
     expect(await post(alice, [id])).toEqual({ done: [id], skipped: [] });

@@ -388,7 +388,13 @@ export function parseCsv(text: string): { header: string[]; rows: string[][] } {
 // ---------------------------------------------------------------- import
 
 export interface ImportError { row: number; field: string | null; message: string }
-export interface ImportOptions { dryRun?: boolean; context?: Partial<Context> }
+export interface ImportOptions {
+  dryRun?: boolean;
+  context?: Partial<Context>;
+  /** Optional 1-based worksheet rows, including the header when counting positions. */
+  sourceRows?: readonly number[];
+}
+type ImportCell = Cell | { xlsxDate: string; calendarDay: string };
 export interface ImportResult {
   ok: boolean;
   dryRun: boolean;
@@ -417,7 +423,7 @@ interface Level {
 class ImportAbort extends Error {}
 class RollbackSignal extends Error {}
 
-function isEmpty(c: Cell | undefined): boolean {
+function isEmpty(c: ImportCell | undefined): boolean {
   return c === null || c === undefined || (typeof c === 'string' && c.trim() === '');
 }
 
@@ -427,9 +433,14 @@ export class DataImportService {
 
   constructor(private readonly env: Env) {}
 
-  async load(model: string, header: string[], rows: Cell[][], options: ImportOptions = {}): Promise<ImportResult> {
+  async load(model: string, header: string[], rows: ImportCell[][], options: ImportOptions = {}): Promise<ImportResult> {
     modelMeta(this.env, model);
-    validateMatrix(header, rows);
+    const sourceRows = options.sourceRows;
+    validateMatrix(header, rows, sourceRows !== undefined);
+    if (sourceRows !== undefined && (!Array.isArray(sourceRows) || sourceRows.length !== rows.length || sourceRows.some((row, i) =>
+      !Number.isInteger(row) || row <= (sourceRows[i - 1] ?? 1) || row > DATA_TRANSFER_LIMITS.maxRows + 1))) {
+      throw new ValidationError('Invalid worksheet row numbers');
+    }
     const env = options.context ? this.env.withContext(options.context) : this.env;
     const level = await this.resolveHeader(env, model, header);
     const dryRun = !!options.dryRun;
@@ -449,7 +460,8 @@ export class DataImportService {
       if (!(error instanceof RollbackSignal) && !(error instanceof ImportAbort)) throw error;
     }
     const ok = this.errors.length === 0;
-    return { ok, dryRun, ids: ok && !dryRun ? stats.ids : [], created: stats.created, updated: stats.updated, errors: this.errors };
+    const errors = sourceRows ? this.errors.map(error => ({ ...error, row: sourceRows[error.row - 1]! })) : this.errors;
+    return { ok, dryRun, ids: ok && !dryRun ? stats.ids : [], created: stats.created, updated: stats.updated, errors };
   }
 
   private fail(row: number, field: string | null, message: string): void {
@@ -516,7 +528,7 @@ export class DataImportService {
   }
 
   private async importRecord(
-    env: Env, level: Level, block: number[], rows: Cell[][], parent: { field: string; id: number } | null,
+    env: Env, level: Level, block: number[], rows: ImportCell[][], parent: { field: string; id: number } | null,
     stats: { created: number; updated: number },
   ): Promise<number | null> {
     const first = block[0]!;
@@ -530,6 +542,7 @@ export class DataImportService {
       const cell = row[col.index];
       try {
         if (col.field === null) {
+          if (cell && typeof cell === 'object') throw new ValidationError('An Excel date cannot be used as a record id');
           if (isEmpty(cell)) continue;
           if (col.mode === 'xmlid') {
             identity = { kind: 'xmlid', raw: String(cell).trim() };
@@ -617,8 +630,13 @@ export class DataImportService {
     }
   }
 
-  private async convert(env: Env, col: Column, cell: Cell | undefined): Promise<unknown> {
+  private async convert(env: Env, col: Column, cell: ImportCell | undefined): Promise<unknown> {
     const f = col.field!;
+    if (cell && typeof cell === 'object') {
+      if (f.type === 'date') return cell.calendarDay;
+      if (f.type === 'datetime') return cell.xlsxDate;
+      throw new ValidationError(`Excel dates require a date or datetime field ('${f.name}')`);
+    }
     if (f.type === 'many2one') {
       if (isEmpty(cell)) return null;
       return this.reference(env, f, col.mode, String(cell).trim());
@@ -696,14 +714,14 @@ async function rowExists(env: Env, meta: ResolvedModel, id: number): Promise<boo
   return rows.length > 0;
 }
 
-function hasAny(level: Level, row: Cell[]): boolean {
+function hasAny(level: Level, row: ImportCell[]): boolean {
   if (level.keys.some((k) => !isEmpty(row[k.index]))) return true;
   for (const c of level.children.values()) if (hasAny(c.level, row)) return true;
   return false;
 }
 
 /** A row starts a new record when any key column of the level is filled; others continue it. */
-function splitBlocks(level: Level, rowIdx: number[], rows: Cell[][]): number[][] {
+function splitBlocks(level: Level, rowIdx: number[], rows: ImportCell[][]): number[][] {
   const blocks: number[][] = [];
   for (const r of rowIdx) {
     const starts = level.keys.length ? level.keys.some((k) => !isEmpty(rows[r]![k.index])) : true;
@@ -713,7 +731,9 @@ function splitBlocks(level: Level, rowIdx: number[], rows: Cell[][]): number[][]
   return blocks;
 }
 
-function validateMatrix(header: unknown, rows: unknown): asserts rows is Cell[][] {
+const XLSX_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
+function validateMatrix(header: unknown, rows: unknown, allowDates: boolean): asserts rows is ImportCell[][] {
   const L = DATA_TRANSFER_LIMITS;
   if (!Array.isArray(header) || !header.length || header.length > L.maxColumns) throw new ValidationError(`The header must have 1 to ${L.maxColumns} columns`);
   if (header.some((h) => typeof h !== 'string')) throw new ValidationError('Header cells must be text');
@@ -723,7 +743,14 @@ function validateMatrix(header: unknown, rows: unknown): asserts rows is Cell[][
   for (const row of rows) {
     if (!Array.isArray(row) || row.length > header.length) throw new ValidationError('Each row must be a list no longer than the header');
     for (const c of row) {
-      if (c !== null && typeof c !== 'string' && typeof c !== 'number' && typeof c !== 'boolean') throw new ValidationError('Cells must be text, numbers, booleans or null');
+      if (c !== null && typeof c !== 'string' && typeof c !== 'number' && typeof c !== 'boolean') {
+        if (!allowDates || typeof c !== 'object' || Object.keys(c).length !== 2 || typeof c.xlsxDate !== 'string'
+          || !XLSX_DATE.test(c.xlsxDate) || !Number.isFinite(Date.parse(c.xlsxDate))
+          || typeof c.calendarDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.calendarDay)
+          || new Date(c.calendarDay).toJSON()?.slice(0, 10) !== c.calendarDay) {
+          throw new ValidationError('Cells must be text, numbers, booleans, null or a valid worksheet date');
+        }
+      }
       const n = typeof c === 'string' ? c.length : 8;
       if (n > L.maxCellChars) throw new ValidationError('A cell is too large');
       size += n;

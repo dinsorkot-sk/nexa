@@ -14,7 +14,7 @@ import { EngineService } from '../src/engine/engine.service';
 
 type Json = Record<string, unknown>;
 interface Res { status: number; body: Json }
-interface Menu { xmlId: string; name: string; action?: string; children: Menu[] }
+interface Menu { xmlId: string; name: string; action?: string; slug: string; children: Menu[] }
 
 export function packMenusSuite(pgUrl?: string): void {
   const TENANT = pgUrl ? `pmenus_${Date.now().toString(36)}` : 'pmenus';
@@ -97,6 +97,9 @@ export function packMenusSuite(pgUrl?: string): void {
       const sales = tree.find((m) => m.name === 'ขาย')!;
       expect(sales.children.map((c) => c.name)).toEqual(['ลูกค้า', 'ใบสั่งขาย', 'ใบแจ้งหนี้']);
       expect(sales.children.map((c) => c.action)).toEqual(['pack_th_accounting.action_customers', 'pack_th_accounting.action_orders', 'pack_th_accounting.action_invoices']);
+      // readable URL segments: /app/sales/invoices, /app/accounting/cancel-drafts
+      expect([sales.slug, ...sales.children.map((c) => c.slug)]).toEqual(['sales', 'customers', 'orders', 'invoices']);
+      expect(flat(tree).find((m) => m.action === 'pack_th_accounting.action_cancel_drafts')?.slug ?? 'hidden from acct').toBe('hidden from acct');
       const action = await call('GET', 'ui/action/pack_th_accounting.action_orders', undefined, tokens.acct);
       expect(action.status, JSON.stringify(action.body)).toBe(200);
       expect(action.body).toMatchObject({ model: 'x_sale_order' });
