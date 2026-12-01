@@ -22,6 +22,7 @@ export const transitionModels: ModelDef[] = [
       to: { type: 'char', required: true, string: 'To State' },
       already: { type: 'selection', selection: [['error', 'Error'], ['skip', 'Skip']], default: 'error', string: 'Already In Target' },
       groups: { type: 'json', string: 'Groups', help: 'List of group codes; the caller must be in one of them (narrows access only)' },
+      approval: { type: 'json', string: 'Approval Step', help: '{flow, step}; steps are numbered from 1 and require approver groups' },
       guard: { type: 'text', help: 'NX-Expr that must be true' },
       checks: { type: 'json', string: 'Checks', help: 'List of {expr, message}; read-only, relational scope' },
       effects: {
@@ -34,13 +35,32 @@ export const transitionModels: ModelDef[] = [
         for (const r of await records.read(['model', 'key'])) values.set(Number(r.id), `${String(r.model)}:${String(r.key)}`);
         return values;
       } },
+      approval_key: { type: 'char', unique: true, readonly: true, store: true, depends: ['model', 'approval'], compute: async (records) =>
+        new Map((await records.read(['model', 'approval'])).map((row) => {
+          const step = approvalStep(row.approval);
+          return [Number(row.id), step ? JSON.stringify([row.model, step.flow, step.step]) : null];
+        })),
+      },
     },
     constraints: [{ name: 'ir_transition_valid', check: checkTransitionRecords }],
+  },
+  {
+    name: 'ir.approval.event', origin: 'module', module: 'base', order: 'id asc', description: 'Approval Event',
+    fields: {
+      model: { type: 'char', required: true },
+      record_id: { type: 'integer', required: true },
+      flow: { type: 'char', required: true },
+      step: { type: 'integer', required: true },
+      transition: { type: 'char', required: true },
+      actor_id: { type: 'integer', required: true },
+      event_key: { type: 'char', required: true, unique: true },
+    },
   },
 ];
 
 export const transitionAccess: AccessRule[] = [
   { model: 'ir.transition', group: 'base.group_system', perms: { read: true, write: true, create: true, unlink: true } },
+  { model: 'ir.approval.event', group: 'base.group_system', perms: { read: true, write: false, create: false, unlink: false } },
 ];
 
 interface Check { expr: string; message: string }
@@ -52,17 +72,51 @@ type Effect =
 
 interface TransitionDef {
   model: string; key: string; from: string[]; to: string; already: 'error' | 'skip';
-  groups: string[]; guard: string | null; checks: Check[]; effects: Effect[];
+  groups: string[]; guard: string | null; checks: Check[]; effects: Effect[]; approval: ApprovalStep | null;
 }
 
 interface Row {
   id: number; model: string; key: string; from: unknown; to: string; already: string | null;
-  groups: unknown; guard: string | null; checks: unknown; effects: unknown; active: boolean | null;
+  groups: unknown; guard: string | null; checks: unknown; effects: unknown; active: boolean | null; approval: unknown;
 }
+
+interface ApprovalStep { flow: string; step: number }
 
 const MAX = 100;
 const json = (v: unknown): unknown => { if (typeof v !== 'string') return v; try { return JSON.parse(v) as unknown; } catch { return undefined; } };
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function approvalStep(value: unknown): ApprovalStep | null {
+  if (value === undefined || value === null || value === false) return null;
+  const raw = json(value);
+  if (!isObj(raw) || typeof raw.flow !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(raw.flow)
+    || typeof raw.step !== 'number' || !Number.isSafeInteger(raw.step) || raw.step < 1 || raw.step > 20
+    || Object.keys(raw).some((key) => key !== 'flow' && key !== 'step')) {
+    throw new ValidationError('An approval step needs a flow code and a step number from 1 to 20');
+  }
+  return { flow: raw.flow, step: raw.step };
+}
+
+function approvalEventKey(model: string, id: number, approval: ApprovalStep, step = approval.step): string {
+  return JSON.stringify([model, id, approval.flow, step]);
+}
+
+async function approve(env: Env, def: TransitionDef, id: number): Promise<void> {
+  const approval = def.approval;
+  if (!approval) return;
+  const events = env.sudo().model('ir.approval.event');
+  if (approval.step > 1 && !(await events.searchCount([['event_key', '=', approvalEventKey(def.model, id, approval, approval.step - 1)]]))) {
+    throw new ValidationError(`Complete approval step ${approval.step - 1} before step ${approval.step}`);
+  }
+  const key = approvalEventKey(def.model, id, approval);
+  if (await events.searchCount([['event_key', '=', key]])) {
+    throw new ValidationError(`Approval step ${approval.step} was already completed`);
+  }
+  await events.create({
+    model: def.model, record_id: id, flow: approval.flow, step: approval.step,
+    transition: def.key, actor_id: env.uid, event_key: key,
+  });
+}
 
 function list(v: unknown, what: string): unknown[] {
   const x = json(v ?? []);
@@ -99,6 +153,8 @@ function compile(env: EnvImpl, row: Row, policy: ModelPolicy | undefined, index:
   for (const s of [...from, row.to]) if (!states.has(s)) fail(`state '${s}' is not in the selection of '${policy.stateField}'`);
   const already = row.already === 'skip' ? 'skip' : 'error';
   const groups = strings(row.groups, 'groups');
+  const approval = approvalStep(row.approval);
+  if (approval && !groups.length) fail('approval steps require at least one approver group');
   const known = (model: string, name: string): void => { if (!env.registry.get(model).fields.has(name)) fail(`unknown field '${name}' on '${model}'`); };
   const deps = (source: string, model: string, prefix: boolean): void => {
     let paths: string[];
@@ -145,14 +201,14 @@ function compile(env: EnvImpl, row: Row, policy: ModelPolicy | undefined, index:
     if (raw.type === 'balance') return compileBalance(env, raw, row.model, index, label);
     return fail('unknown effect type');
   });
-  return { model: row.model, key: row.key, from, to: row.to, already, groups, guard, checks, effects };
+  return { model: row.model, key: row.key, from, to: row.to, already, groups, guard, checks, effects, approval };
 }
 
 export async function checkTransitionRecords(records: Recordset): Promise<void> {
   const env = records.env as EnvImpl;
   await assertSystem(env);
   const rows = await env.db.query<Row & { dup: boolean }>({
-    text: `SELECT t.id, t.model, t.key, t."from", t.to, t.already, t.groups, t.guard, t.checks, t.effects, t.active,
+    text: `SELECT t.id, t.model, t.key, t."from", t.to, t.already, t.groups, t.guard, t.checks, t.effects, t.active, t.approval,
         EXISTS (SELECT 1 FROM ir_transition o WHERE o.id <> t.id AND o.model = t.model AND o.key = t.key) AS dup
       FROM ir_transition t WHERE t.id = ANY($1) ORDER BY t.id`,
     params: [[...records.ids]],
@@ -257,6 +313,7 @@ export class TransitionService {
         for (const c of def.checks) {
           if ((await evaluateFor(env, c.expr, record, ro)) !== true) throw new ValidationError(c.message);
         }
+        await approve(env, def, id);
         const header: Record<string, unknown> = {};
         for (const e of effects) {
           if (e.type === 'balance') {

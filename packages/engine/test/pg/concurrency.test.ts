@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  ConcurrencyError, ModuleCatalog, SchedulerService, SequenceService, ServerActionService, baseModule, type Env, type ModuleManifest, type TenantHandle,
+  ConcurrencyError, ModuleCatalog, SchedulerService, SequenceService, ServerActionService, baseModule, deliverWebhooks, receiveWebhook, vacuumTransientModels, type Env, type ModuleManifest, type TenantHandle,
 } from '../../src/index.js';
 import { AutomationRuleService } from '../../src/services/automation.js';
 import { BusHub, BusService, userChannel, type BusEvent } from '../../src/bus/index.js';
@@ -15,6 +15,7 @@ const BLOCK_MS = 400; // how long a blocked transaction must stay pending to cou
 const pgModule: ModuleManifest = {
   name: 'pg_cc', version: '1.0.0', depends: ['base'],
   models: [
+    { name: 'pg.wizard', origin: 'module', transient: true, fields: { name: { type: 'char' } } },
     {
       name: 'pg.node', origin: 'module',
       fields: { name: { type: 'char' }, parent_id: { type: 'many2one', comodel: 'pg.node' }, parent_path: { type: 'char', index: true } },
@@ -65,6 +66,47 @@ describe.skipIf(!pgUrl)('real PostgreSQL: multi-connection concurrency', () => {
     })).ids as [number];
   });
   afterAll(async () => { await manager?.closeAll(); });
+
+  it('accepts one concurrent webhook replay and claims one committed delivery', async () => {
+    const eventId = '6c577ca3-363d-4656-bb6d-551f40d09e8d';
+    const [id] = await jobs(['notify']);
+    const root = env();
+    await new ServerActionService(root).define({ key: 'pg.notify', type: 'webhook', model: 'pg.job', webhookDestination: 'pg_test' });
+    await root.model('ir.webhook.endpoint').create({
+      code: 'pg_notify', model: 'pg.job', action: 'pg.notify', user_id: aliceUid, active: true,
+    });
+    const outcomes = await Promise.all([
+      receiveWebhook(h.env({ uid: aliceUid }), 'pg_notify', eventId, [id!]),
+      receiveWebhook(h.env({ uid: aliceUid }), 'pg_notify', eventId, [id!]),
+    ]);
+    expect(outcomes.filter((result) => !result.duplicate)).toHaveLength(1);
+    const delivered: string[] = [];
+    const senders = new Map([['pg_test', async (event: { eventId: string }) => { delivered.push(event.eventId); }]]);
+    await Promise.all([deliverWebhooks(h.driver, senders), deliverWebhooks(h.driver, senders)]);
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('skips an expired transient record being edited and never deletes one twice', async () => {
+    const wizard = env().model('pg.wizard');
+    const locked = (await wizard.create({ name: 'locked' })).ids[0]!;
+    await wizard.create({ name: 'expired' });
+    await h.driver.query({ text: "UPDATE pg_wizard SET write_date = '2020-01-01'", params: [] });
+    const cutoff = new Date('2021-01-01T00:00:00Z');
+    const worker = pgManager({ catalog: new ModuleCatalog([baseModule, pgModule]), dbPrefix: prefix, poolMax: 4 });
+    try {
+      const other = await worker.open('cc');
+      await env().transaction(async (tx) => {
+        await tx.lock('pg.wizard', locked);
+        const removed = await Promise.all([vacuumTransientModels(other, cutoff), vacuumTransientModels(other, cutoff)]);
+        expect(removed.reduce((sum, count) => sum + count, 0)).toBe(1);
+        await tx.model('pg.wizard').browse(locked).write({ name: 'refreshed' });
+      });
+    } finally {
+      await worker.closeAll();
+    }
+    expect(await vacuumTransientModels(h, cutoff)).toBe(0);
+    expect((await wizard.search([])).ids).toEqual([locked]);
+  });
 
   it('lock() waits for the holder; NOWAIT fails fast with ConcurrencyError; skipLocked skips', async () => {
     const [id] = await jobs(['lock-me']);

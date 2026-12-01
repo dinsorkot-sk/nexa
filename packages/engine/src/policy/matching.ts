@@ -147,13 +147,18 @@ export class MatchService {
   constructor(private readonly env: Env) {}
   async run(model: string, ids: readonly number[], key: string): Promise<MatchResult> { return this.match(model, ids, key); }
   async match(model: string, rawIds: readonly number[], key: string): Promise<MatchResult> { return this.execute(model, rawIds, key, false); }
-  /** Unmatching selected records removes all links in their connected component. */
-  async unmatch(model: string, rawIds: readonly number[], key: string): Promise<MatchResult> { return this.execute(model, rawIds, key, true); }
+  /** With an expected link, reverse only an isolated pair. Otherwise reverse the connected component. */
+  async unmatch(model: string, rawIds: readonly number[], key: string, expectedLinkId?: number): Promise<MatchResult> {
+    return this.execute(model, rawIds, key, true, expectedLinkId);
+  }
 
-  private async execute(model: string, rawIds: readonly number[], key: string, undo: boolean): Promise<MatchResult> {
+  private async execute(model: string, rawIds: readonly number[], key: string, undo: boolean, expectedLinkId?: number): Promise<MatchResult> {
     const env = this.env as EnvImpl;
     if (!rawIds.length || rawIds.length > MAX_ROWS || rawIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) throw new ValidationError('Matching needs 1 to 1000 positive record ids');
     const selected = [...new Set(rawIds)].sort((a, b) => a - b);
+    if (expectedLinkId !== undefined && (!Number.isSafeInteger(expectedLinkId) || expectedLinkId <= 0 || rawIds.length !== 2 || selected.length !== 2)) {
+      throw new ValidationError('Single-link unmatch needs a positive link id and exactly two distinct record ids');
+    }
     return env.transaction(async () => {
       const [row] = await env.db.query<Values>({ text: `SELECT * FROM ir_match_rule WHERE model=$1 AND key=$2 AND active=true FOR SHARE`, params: [model, key] });
       if (!row) throw new ValidationError(`Unknown matching rule '${model}.${key}'`);
@@ -169,11 +174,11 @@ export class MatchService {
           if (ids.size === size) return { ids: [...ids].sort((a, b) => a - b), links: [...found.values()] };
         }
       };
-      const before = await component();
+      const lockIds = expectedLinkId === undefined ? (await component()).ids : selected;
       // Include lifecycle parents even when the explicit list omitted them: ORM guards use them too.
       const policy = (await policyIndex(env)).get(model);
       const parentFields = [...new Set([...def.lock_parents, ...(policy?.parents.map((p) => p.inverse) ?? [])])];
-      const pre = await env.db.query<Values>({ text: `SELECT * FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id`, params: [before.ids] });
+      const pre = await env.db.query<Values>({ text: `SELECT * FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id`, params: [lockIds] });
       const parents = new Map<string, Set<number>>();
       for (const name of parentFields) {
         const pm = meta.fields.get(name)!.comodel!;
@@ -181,16 +186,32 @@ export class MatchService {
         for (const r of pre) if (r[name] !== null) set.add(Number(r[name]));
       }
       for (const [pm, ids] of [...parents].sort(([a], [b]) => a.localeCompare(b))) await env.db.query({ text: `SELECT id FROM "${env.registry.get(pm).table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [[...ids].sort((a, b) => a - b)] });
-      const locked = await env.db.query<Values>({ text: `SELECT * FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [before.ids] });
-      if (locked.length !== before.ids.length) throw new AccessError('Matching record unavailable');
+      const locked = await env.db.query<Values>({ text: `SELECT * FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [lockIds] });
+      if (locked.length !== lockIds.length) throw new AccessError('Matching record unavailable');
       for (const r of locked) for (const f of parentFields) if (r[f] !== null && !parents.get(meta.fields.get(f)!.comodel!)?.has(Number(r[f]))) throw new ConcurrencyError('Matching parent changed while locking; try again');
-      const after = await component();
-      if (after.ids.some((id) => !before.ids.includes(id))) throw new ConcurrencyError('Matching component changed while locking; try again');
+      // Match and unmatch both lock the endpoints before modifying incident links.
+      // A single incident link between these two locked endpoints proves the entire component is this pair.
+      const after = expectedLinkId === undefined ? await component() : {
+        ids: selected,
+        links: await env.db.query<Values>({
+          text: `SELECT * FROM "${lm.table}" WHERE "${link.positive_field}" = ANY($1) OR "${link.negative_field}" = ANY($1) ORDER BY id LIMIT 2`,
+          params: [selected],
+        }),
+      };
+      if (after.ids.some((id) => !lockIds.includes(id))) throw new ConcurrencyError('Matching component changed while locking; try again');
       env.cache.invalidate();
       const records = env.model(model).browse(after.ids);
       await records.checkAccess('write');
       if ((await records.read(['id'])).length !== after.ids.length) throw new AccessError('Matching record unavailable');
       if (!env.su) await checkRecordRules(env as Parameters<typeof checkRecordRules>[0], model, after.ids, 'write');
+      if (expectedLinkId !== undefined) {
+        const [found] = after.links;
+        if (after.links.length !== 1 || !found || Number(found.id) !== expectedLinkId ||
+          !selected.includes(Number(found[link.positive_field])) || !selected.includes(Number(found[link.negative_field])) ||
+          Number(found[link.positive_field]) === Number(found[link.negative_field])) {
+          throw new ConcurrencyError('Confirmed matching link changed; reload and review the pair');
+        }
+      }
       const nodes = new Map<number, Node>();
       for (const id of after.ids) {
         const r = await readRecord(env, model, id);

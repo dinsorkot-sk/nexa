@@ -43,6 +43,21 @@ describe.skipIf(!pgUrl)('real PostgreSQL: concurrent transitions', () => {
   }, 60_000);
   afterAll(async () => { await manager?.closeAll(); });
 
+  it('persists one approval audit event when two workers approve concurrently', async () => {
+    await admin().model('ir.transition').create({
+      model: 'pg.tmove', key: 'approve', from: ['draft'], to: 'posted', already: 'skip',
+      groups: ['base.group_system'], approval: { flow: 'review', step: 1 },
+    });
+    const id = (await admin().model('pg.tmove').create({ name: 'Approval' })).ids[0]!;
+    const results = await Promise.all([
+      new TransitionService(admin()).run('pg.tmove', [id], 'approve'),
+      new TransitionService(admin()).run('pg.tmove', [id], 'approve'),
+    ]);
+    expect(results.flatMap((r) => r.done)).toEqual([id]);
+    expect(results.flatMap((r) => r.skipped)).toEqual([id]);
+    expect(await admin().model('ir.approval.event').searchCount([['record_id', '=', id]])).toBe(1);
+  });
+
   it('two concurrent posts of the same record: one number, one skip', async () => {
     const id = (await admin().model('pg.tmove').create({ name: 'X' })).ids[0]!;
     const entered = gate(); const hold = gate();
