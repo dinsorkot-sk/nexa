@@ -818,18 +818,29 @@ export class ButtonService {
         text: `SELECT guard FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
       });
       if (kind === 'action' && !button) throw new AccessError(`Action '${ref}' is not a button of '${model}'`);
-      if (button?.guard) {
-        for (const id of ids) {
-          if (await evaluateFor(env, button.guard, await readRecord(env, model, id), { readOnly: true }) !== true) {
-            throw new UserError(`This operation is not allowed for record ${id} in its current state`);
-          }
-        }
+      await checkButtonGuard(env, model, ids, button?.guard);
+      if (kind === 'action' && model === 'x_sale_order' && ref === 'th_acc.order_invoice') {
+        // This pack action inserts invoice rows referencing the orders before its transition locks
+        // them. Lock the orders first to avoid competing FK key-share to update lock upgrades.
+        await env.model('x_invoice').checkAccess('create');
+        await records.browse(ids).lock();
+        (env as EnvImpl).cache.invalidate();
+        await checkButtonGuard(env, model, ids, button?.guard);
       }
       if (kind === 'action') return new ServerActionService(env, this.limits).run(ref, {
         model, ids, ...(call.expectedLinkId !== undefined ? { expectedLinkId: call.expectedLinkId } : {}),
       });
       return jsonValue(await records.browse(ids).call(ref, ...(call.args ?? [])));
     });
+  }
+}
+
+async function checkButtonGuard(env: Env, model: string, ids: readonly number[], guard?: string | null): Promise<void> {
+  if (!guard) return;
+  for (const id of ids) {
+    if (await evaluateFor(env, guard, await readRecord(env, model, id), { readOnly: true }) !== true) {
+      throw new UserError(`This operation is not allowed for record ${id} in its current state`);
+    }
   }
 }
 
