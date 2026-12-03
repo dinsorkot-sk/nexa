@@ -352,6 +352,12 @@ function parseArgsJson(text: string | null, key: string): string[] | undefined {
   return value as string[];
 }
 
+function parseRef(value: string | null): string | number | undefined {
+  if (!value || !value.trim()) return undefined;
+  const trimmed = value.trim();
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
+}
+
 /**
  * Validates ir.actions.server records through ServerActionService.define with the writer's env
  * (admin-only) and stores the runtime definition. Archived actions are removed from the runtime,
@@ -363,10 +369,11 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
     key: string; name: string | null; model_name: string | null; type: ServerActionType; values_json: string | null;
     target_model: string | null; message: string | null; child_keys: string | null; code: string | null; active: boolean | null;
     lines_field: string | null; lines_source: string | null; lines_values_json: string | null; then_transition: string | null; method: string | null; args_json: string | null; transition: string | null; match_rule: string | null;
-    webhook_destination: string | null;
+    webhook_destination: string | null; template_ref: string | null; report_ref: string | null; report_format: 'html' | 'pdf' | null;
   }>({
     text: `SELECT key, name, model_name, type, values_json, target_model, message, child_keys, code, active,
-        lines_field, lines_source, lines_values_json, then_transition, method, args_json, transition, match_rule, webhook_destination
+        lines_field, lines_source, lines_values_json, then_transition, method, args_json, transition, match_rule,
+        webhook_destination, template_ref, report_ref, report_format
       FROM ir_actions_server WHERE id = ANY($1) ORDER BY id`,
     params: [[...records.ids]],
   });
@@ -378,6 +385,8 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
     const hasLines = !!(row.lines_field || row.lines_source || lineValues);
     const args = parseArgsJson(row.args_json, row.key);
     const children = (row.child_keys ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+    const templateRef = parseRef(row.template_ref);
+    const reportRef = parseRef(row.report_ref);
     await new ServerActionService(env).define({
       key: row.key, type: row.type,
       ...(row.name ? { name: row.name } : {}),
@@ -394,6 +403,9 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
       ...(row.transition ? { transition: row.transition } : {}),
       ...(row.match_rule ? { matchRule: row.match_rule } : {}),
       ...(row.webhook_destination ? { webhookDestination: row.webhook_destination } : {}),
+      ...(templateRef !== undefined ? { templateRef } : {}),
+      ...(reportRef !== undefined ? { reportRef } : {}),
+      ...(row.report_format ? { reportFormat: row.report_format } : {}),
     });
   }
 }
@@ -486,6 +498,9 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
         ...(typeof d.transition === 'string' ? { transition: d.transition } : {}),
         ...(typeof d.matchRule === 'string' ? { match_rule: d.matchRule } : {}),
         ...(typeof d.webhookDestination === 'string' ? { webhook_destination: d.webhookDestination } : {}),
+        ...(d.templateRef !== undefined ? { template_ref: String(d.templateRef) } : {}),
+        ...(d.reportRef !== undefined ? { report_ref: String(d.reportRef) } : {}),
+        ...(typeof d.reportFormat === 'string' ? { report_format: d.reportFormat } : {}),
         ...(typeof d.method === 'string' ? { method: d.method } : {}),
         ...(Array.isArray(d.args) && d.args.length ? { args_json: JSON.stringify(d.args) } : {}),
       });

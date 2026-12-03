@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AccessError, AutomationRuleService, ButtonService, PgliteTenantManager, SchedulerService, ServerActionService, UserError, ValidationError,
-  ensureSecurityTables, securityModels, writeModuleSecurity, writeModuleUi, type EnvImpl, type Env, type ModelDef, type TenantHandle,
+  AccessError, AutomationRuleService, ButtonService, ModuleCatalog, PgliteTenantManager, SchedulerService, ServerActionService, UserError, ValidationError,
+  baseModule, ensureSecurityTables, securityModels, writeModuleSecurity, writeModuleUi, type EnvImpl, type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
@@ -551,5 +551,41 @@ describe('re-review fixes', () => {
       text: `SELECT 1 FROM information_schema.columns WHERE table_name='nx_automation' AND column_name='last_value'`, params: [],
     });
     expect(columns).toHaveLength(1);
+  });
+});
+
+describe('core-only send_mail and report server actions', () => {
+  it('runs send_mail and report server actions on base-only tenant (via service and ir.actions.server)', async () => {
+    const baseMgr = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule]) });
+    try {
+      const h = await baseMgr.create('core-actions', ['base']);
+      const su = h.env({ uid: 1 });
+      const [partnerId] = (await su.model('res.partner').create({ name: 'Acme', email: 'acme@example.test' })).ids;
+      const [tplId] = (await su.model('mail.template').create({
+        name: 'Welcome', model_name: 'res.partner', subject: 'Hi {{ name }}', body_html: '<p>Hello {{ name }}</p>', email_to: 'email',
+      })).ids;
+      const [repId] = (await su.model('ir.actions.report').create({
+        name: 'Partner Report', model_name: 'res.partner', body_html: '<div>{{ name }}</div>',
+      })).ids;
+
+      const actions = new ServerActionService(su);
+      await expect(actions.define({ key: 'act.bad_mail', model: 'res.partner', type: 'send_mail' })).rejects.toThrow(ValidationError);
+      await expect(actions.define({ key: 'act.bad_rep', model: 'res.partner', type: 'report', reportRef: repId, reportFormat: 'csv' as never })).rejects.toThrow(ValidationError);
+
+      await su.model('ir.actions.server').create([
+        { key: 'act.send_welcome', model_name: 'res.partner', type: 'send_mail', template_ref: String(tplId) },
+        { key: 'act.render_partner', model_name: 'res.partner', type: 'report', report_ref: String(repId), report_format: 'html' },
+      ]);
+
+      const msgIds = await actions.run('act.send_welcome', { model: 'res.partner', ids: [partnerId!] }) as number[];
+      expect(msgIds).toHaveLength(1);
+      const [msg] = await su.model('mail.message').browse(msgIds[0]!).read(['subject', 'body', 'email_to', 'message_type']);
+      expect(msg).toMatchObject({ subject: 'Hi Acme', body: '<p>Hello Acme</p>', email_to: 'acme@example.test', message_type: 'email' });
+
+      const rendered = await actions.run('act.render_partner', { model: 'res.partner', ids: [partnerId!] });
+      expect(rendered).toEqual([{ res_id: partnerId, format: 'html', contentType: 'text/html', content: '<div>Acme</div>' }]);
+    } finally {
+      await baseMgr.closeAll();
+    }
   });
 });

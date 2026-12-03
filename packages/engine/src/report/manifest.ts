@@ -58,12 +58,13 @@ export const reportAccess: AccessRule[] = [
 
 export const reportRules = [];
 
+/**
+ * Compatibility alias: report models, access and rules are bundled in `base`
+ * so core-only (`NEXA_MODULES=base`) supports `ir.actions.report`.
+ */
 export const reportModule: ModuleManifest = {
   name: 'report',
   version: '1.0.0',
   summary: 'HTML report definitions and pluggable PDF rendering',
-  depends: ['mail'],
-  models: reportModels,
-  access: reportAccess,
-  rules: reportRules,
+  depends: ['base'],
 };

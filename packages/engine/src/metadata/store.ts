@@ -1,7 +1,8 @@
 import {
-  AccessError, EngineError, ValidationError, type Env, type FieldDef, type FieldType, type ModelDef, type OnDelete, type ResolvedModel,
-  type SqlDriver, type TenantHandle,
+  AccessError, ConcurrencyError, EngineError, ValidationError, VIEW_TYPES, type Env, type FieldDef, type FieldType, type ModelDef, type OnDelete, type ResolvedModel,
+  type SqlDriver, type TenantHandle, type ViewNode,
 } from '../contracts/index.js';
+import { validateViews } from '../ui-meta/views.js';
 import { compileOrder } from '../domain/compile.js';
 import { validateComputedRuleOptions } from '../domain/expand-computed.js';
 import { parseExpression } from '../expr/index.js';
@@ -11,6 +12,7 @@ import { ModelRegistry, PRECISION_NAME_RE, tableName, validateCompanyDependentOp
 import { applyMigration, companyValueTableName, planMigration, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
 import { withDriverLock } from '../modules/lock.js';
 import { userSecurity } from '../security/access.js';
+import { ButtonService } from '../services/actions.js';
 
 /** Custom (no-code) names must carry the `x_` prefix so they never clash with module names. */
 const CUSTOM_MODEL_RE = /^x_[a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
@@ -50,6 +52,24 @@ export async function ensureMetadataTables(db: SqlDriver): Promise<void> {
     });
     // tenants created before T26b used naive TIMESTAMP (UTC wall clock)
     for (const table of ['nx_model', 'nx_field', 'nx_model_mixin']) await upgradeNaiveTimestamps(tx, table, ['create_date']);
+    await tx.query({
+      text: `CREATE TABLE IF NOT EXISTS nx_metadata_revision (
+        id SERIAL PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status IN ('draft', 'published', 'archived')),
+        base_revision_id INTEGER,
+        author_id BIGINT,
+        summary TEXT,
+        snapshot JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        published_at TIMESTAMPTZ
+      )`, params: [],
+    });
+    await tx.query({
+      text: `CREATE TABLE IF NOT EXISTS nx_metadata_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        active_revision_id INTEGER REFERENCES nx_metadata_revision(id)
+      )`, params: [],
+    });
   });
 }
 
@@ -200,6 +220,112 @@ export interface CustomModelExpressions {
   constraints?: { name: string; expression: string; fields?: string[]; message?: string }[];
 }
 
+export interface SnapshotModel {
+  name: string;
+  description: string | null;
+  order: string | null;
+  rec_name: string | null;
+  expression_hooks: CustomModelExpressions;
+}
+
+export interface SnapshotField {
+  model: string;
+  name: string;
+  ttype: FieldType;
+  string: string | null;
+  help: string | null;
+  required: boolean;
+  readonly: boolean;
+  index: boolean;
+  unique: boolean;
+  default_value: unknown;
+  selection: [string, string][] | null;
+  comodel: string | null;
+  inverse_name: string | null;
+  relation_table: string | null;
+  ondelete: OnDelete | null;
+  field_options: FieldRow['field_options'];
+}
+
+export interface SnapshotMixin { model: string; mixin: string }
+
+export interface SnapshotView {
+  module: string;
+  xml_id: string;
+  model: string;
+  type: string;
+  priority: number;
+  arch: unknown;
+  inherit_from: string | null;
+  patches: unknown;
+  groups: string[];
+}
+
+export interface SnapshotAction {
+  module: string;
+  xml_id: string;
+  type: string;
+  name: string;
+  model: string | null;
+  view_types: string[] | null;
+  domain: unknown;
+  context: unknown;
+  code: string | null;
+}
+
+export interface SnapshotMenu {
+  module: string;
+  xml_id: string;
+  name: string;
+  parent: string | null;
+  action: string | null;
+  sequence: number;
+  groups: string[];
+}
+
+export interface SnapshotAccess {
+  module: string;
+  model: string;
+  group_code: string;
+  perm_read: boolean;
+  perm_write: boolean;
+  perm_create: boolean;
+  perm_unlink: boolean;
+}
+
+export interface MetadataSnapshot {
+  models: SnapshotModel[];
+  fields: SnapshotField[];
+  mixins: SnapshotMixin[];
+  views: SnapshotView[];
+  actions?: SnapshotAction[];
+  menus?: SnapshotMenu[];
+  access?: SnapshotAccess[];
+}
+
+export type MetadataRevisionStatus = 'draft' | 'published' | 'archived';
+
+export interface MetadataRevision {
+  id: number;
+  status: MetadataRevisionStatus;
+  baseRevisionId: number | null;
+  authorId: number | null;
+  summary: string | null;
+  snapshot: MetadataSnapshot;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
+export interface MetadataRevisionSummary {
+  id: number;
+  status: MetadataRevisionStatus;
+  baseRevisionId: number | null;
+  authorId: number | null;
+  summary: string | null;
+  createdAt: string;
+  publishedAt: string | null;
+}
+
 export interface DestructiveOptions {
   /** must be true: removing custom fields/models drops columns/tables and their data */
   allowDestructive: boolean;
@@ -344,6 +470,107 @@ function inheritsModel(registry: ModelRegistry, model: string, mixin: string, se
   if (seen.has(model) || !registry.models.has(model)) return false;
   seen.add(model);
   return (registry.get(model).def.extends ?? []).some((p) => p === mixin || (p !== model && inheritsModel(registry, p, mixin, seen)));
+}
+
+interface RevisionRow {
+  id: number;
+  status: MetadataRevisionStatus;
+  base_revision_id: number | null;
+  author_id: string | number | null;
+  summary: string | null;
+  snapshot: MetadataSnapshot;
+  created_at: Date | string;
+  published_at: Date | string | null;
+}
+
+function toRevisionSummary(r: Omit<RevisionRow, 'snapshot'>): MetadataRevisionSummary {
+  return {
+    id: r.id,
+    status: r.status,
+    baseRevisionId: r.base_revision_id,
+    authorId: r.author_id === null || r.author_id === undefined ? null : Number(r.author_id),
+    summary: r.summary,
+    createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+    publishedAt: r.published_at === null || r.published_at === undefined
+      ? null
+      : (r.published_at instanceof Date ? r.published_at.toISOString() : String(r.published_at)),
+  };
+}
+
+function toRevision(r: RevisionRow): MetadataRevision {
+  return { ...toRevisionSummary(r), snapshot: r.snapshot };
+}
+
+export function fieldDefToSnapshot(model: string, name: string, f: FieldDef): SnapshotField {
+  return {
+    model,
+    name,
+    ttype: f.type,
+    string: f.string ?? null,
+    help: f.help ?? null,
+    required: !!f.required,
+    readonly: !!f.readonly,
+    index: !!f.index,
+    unique: !!f.unique,
+    default_value: f.default === undefined ? null : f.default,
+    selection: f.selection ? f.selection.map(([v, l]) => [v, l]) : null,
+    comodel: f.comodel ?? null,
+    inverse_name: f.inverseName ?? null,
+    relation_table: f.relationTable ?? null,
+    ondelete: f.ondelete ?? null,
+    field_options: {
+      ...(f.digits !== undefined ? { digits: f.digits } : {}),
+      ...(f.translate !== undefined ? { translate: f.translate } : {}),
+      ...(f.companyDependent !== undefined ? { companyDependent: f.companyDependent } : {}),
+      ...(f.copy !== undefined ? { copy: f.copy } : {}),
+      ...(f.aggregator !== undefined ? { aggregator: f.aggregator } : {}),
+      ...(f.currencyField !== undefined ? { currencyField: f.currencyField } : {}),
+      ...(f.computeExpr !== undefined ? { computeExpr: f.computeExpr } : {}),
+      ...(f.inverseExpr !== undefined ? { inverseExpr: f.inverseExpr } : {}),
+      ...(f.searchExpr !== undefined ? { searchExpr: f.searchExpr } : {}),
+      ...(f.defaultExpr !== undefined ? { defaultExpr: f.defaultExpr } : {}),
+      ...(f.depends !== undefined ? { depends: f.depends } : {}),
+      ...(f.store !== undefined ? { store: f.store } : {}),
+      ...(f.tracking !== undefined ? { tracking: f.tracking } : {}),
+      ...(f.checkCompany !== undefined ? { checkCompany: f.checkCompany } : {}),
+      ...(f.writeGroups !== undefined ? { writeGroups: f.writeGroups } : {}),
+      ...(f.ratchet !== undefined ? { ratchet: f.ratchet } : {}),
+      ...(f.groups !== undefined ? { groups: f.groups } : {}),
+    },
+  };
+}
+
+export function snapshotToModelDefs(snapshot: MetadataSnapshot): ModelDef[] {
+  const mixins = new Map<string, string[]>();
+  for (const r of snapshot.mixins) mixins.set(r.model, [...(mixins.get(r.model) ?? []), r.mixin]);
+  const byModel = new Map<string, Record<string, FieldDef>>();
+  for (const r of snapshot.fields) {
+    let fs = byModel.get(r.model);
+    if (!fs) byModel.set(r.model, (fs = {}));
+    fs[r.name] = rowToField(r);
+  }
+  const custom = new Set(snapshot.models.map((m) => m.name));
+  const out: ModelDef[] = snapshot.models.map((m) => ({
+    name: m.name, origin: 'custom', fields: byModel.get(m.name) ?? {},
+    ...(mixins.has(m.name) ? { extends: mixins.get(m.name)! } : {}),
+    ...(m.description !== null ? { description: m.description } : {}),
+    ...(m.order !== null ? { order: m.order } : {}),
+    ...(m.rec_name !== null && m.rec_name !== undefined ? { recName: m.rec_name } : {}),
+    ...modelExpressions(m.expression_hooks ?? {}),
+  }));
+  const extended = new Set([...byModel.keys(), ...mixins.keys()].filter((model) => !custom.has(model)));
+  for (const model of extended) {
+    out.push({ name: model, extends: [model, ...(mixins.get(model) ?? [])], origin: 'custom', fields: byModel.get(model) ?? {} });
+  }
+  return out;
+}
+
+export function validateCustomField(model: string, name: string, f: FieldDef): void {
+  validateField(model, name, f);
+}
+
+export function validateCustomExpressions(input: CustomModelExpressions): CustomModelExpressions {
+  return modelExpressions(input);
 }
 
 /**
@@ -611,11 +838,23 @@ export class MetadataStore {
     await withDriverLock(this.db, () => this.changeLocked(mutate, opts));
   }
 
+  async changeLive<T>(mutate: (tx: SqlDriver) => Promise<T>): Promise<T> {
+    return withDriverLock(this.db, () =>
+      this.db.transaction(async (tx) => {
+        const active = await this.ensureActiveRevisionTx(tx);
+        const result = await mutate(tx);
+        await this.recordLiveRevisionTx(tx, active.id);
+        return result;
+      }),
+    );
+  }
+
   private async changeLocked(
     mutate: (tx: SqlDriver) => Promise<void>,
     { destructive, target, dropTables, initialize }: MetadataChangeOptions,
   ): Promise<void> {
     const next = await this.db.transaction(async (tx) => {
+      const active = await this.ensureActiveRevisionTx(tx);
       await mutate(tx);
       const models: Map<string, ResolvedModel> = await this.registry.build();
       // reject metadata that would break queries later (e.g. an invalid default order)
@@ -624,8 +863,530 @@ export class MetadataStore {
       const ops = plan.ops.filter((o) => !o.destructive || (target?.(o) ?? false));
       await applyMigration({ ...plan, ops }, tx, { allowDestructive: destructive?.allowDestructive === true });
       await initialize?.(tx, models);
+      await this.recordLiveRevisionTx(tx, active.id);
       return models;
     });
     this.registry.swap(next);
+  }
+
+  private async recordLiveRevisionTx(tx: SqlDriver, baseRevisionId: number): Promise<void> {
+    const snapshot = await this.captureLiveSnapshot(tx);
+    const [revision] = await tx.query<RevisionRow>({
+      text: `INSERT INTO nx_metadata_revision (status, base_revision_id, summary, snapshot, published_at)
+             VALUES ('published', $1, 'Live metadata change', $2::jsonb, now())
+             RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+      params: [baseRevisionId, JSON.stringify(snapshot)],
+    });
+    await tx.query({ text: `UPDATE nx_metadata_state SET active_revision_id = $1 WHERE id = 1`, params: [revision!.id] });
+  }
+
+  private async tableExists(tx: SqlDriver, name: string): Promise<boolean> {
+    const [row] = await tx.query<{ ok: boolean }>({ text: `SELECT to_regclass($1) IS NOT NULL AS ok`, params: [name] });
+    return !!row?.ok;
+  }
+
+  async captureLiveSnapshot(tx: SqlDriver = this.db): Promise<MetadataSnapshot> {
+    const models = await tx.query<SnapshotModel>({
+      text: `SELECT name, description, "order", rec_name, expression_hooks FROM nx_model ORDER BY id`, params: [],
+    });
+    const fields = await tx.query<SnapshotField>({
+      text: `SELECT model, name, ttype, string, help, required, readonly, "index", "unique", default_value, selection,
+        comodel, inverse_name, relation_table, ondelete, field_options FROM nx_field ORDER BY id`, params: [],
+    });
+    const mixins = await tx.query<SnapshotMixin>({
+      text: `SELECT model, mixin FROM nx_model_mixin ORDER BY id`, params: [],
+    });
+    const views = (await this.tableExists(tx, 'nx_view'))
+      ? await tx.query<SnapshotView>({
+        text: `SELECT module, xml_id, model, type, priority, arch, inherit_from, patches, groups
+               FROM nx_view WHERE module = 'studio' ORDER BY id`, params: [],
+      })
+      : [];
+    const actions = (await this.tableExists(tx, 'nx_action'))
+      ? await tx.query<SnapshotAction>({
+        text: `SELECT module, xml_id, type, name, model, view_types, domain, context, code
+               FROM nx_action WHERE module = 'studio' ORDER BY id`, params: [],
+      })
+      : [];
+    const menus = (await this.tableExists(tx, 'nx_menu'))
+      ? await tx.query<SnapshotMenu>({
+        text: `SELECT module, xml_id, name, parent, action, sequence, groups
+               FROM nx_menu WHERE module = 'studio' ORDER BY id`, params: [],
+      })
+      : [];
+    const access = (await this.tableExists(tx, 'nx_access'))
+      ? await tx.query<SnapshotAccess>({
+        text: `SELECT module, model, group_code, perm_read, perm_write, perm_create, perm_unlink
+               FROM nx_access WHERE module = 'studio' ORDER BY id`, params: [],
+      })
+      : [];
+    return { models, fields, mixins, views, actions, menus, access };
+  }
+
+  private async ensureActiveRevisionTx(tx: SqlDriver): Promise<MetadataRevision> {
+    await ensureMetadataTables(tx);
+    const state = await tx.query<{ active_revision_id: number | null }>({
+      text: `SELECT active_revision_id FROM nx_metadata_state WHERE id = 1 FOR UPDATE`, params: [],
+    });
+    if (state[0]?.active_revision_id) {
+      const [rev] = await tx.query<RevisionRow>({
+        text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+               FROM nx_metadata_revision WHERE id = $1`,
+        params: [state[0].active_revision_id],
+      });
+      if (rev) return toRevision(rev);
+    }
+    const snapshot = await this.captureLiveSnapshot(tx);
+    const [inserted] = await tx.query<RevisionRow>({
+      text: `INSERT INTO nx_metadata_revision (status, base_revision_id, summary, snapshot, published_at)
+             VALUES ('published', NULL, 'Initial live state', $1::jsonb, now())
+             RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+      params: [JSON.stringify(snapshot)],
+    });
+    await tx.query({
+      text: `INSERT INTO nx_metadata_state (id, active_revision_id) VALUES (1, $1)
+             ON CONFLICT (id) DO UPDATE SET active_revision_id = EXCLUDED.active_revision_id`,
+      params: [inserted!.id],
+    });
+    return toRevision(inserted!);
+  }
+
+  async listRevisions(): Promise<{ activeRevisionId: number | null; revisions: MetadataRevisionSummary[] }> {
+    await ensureMetadataTables(this.db);
+    const state = await this.db.query<{ active_revision_id: number | null }>({
+      text: `SELECT active_revision_id FROM nx_metadata_state WHERE id = 1`, params: [],
+    });
+    const rows = await this.db.query<Omit<RevisionRow, 'snapshot'>>({
+      text: `SELECT id, status, base_revision_id, author_id, summary, created_at, published_at
+             FROM nx_metadata_revision ORDER BY id DESC`, params: [],
+    });
+    return { activeRevisionId: state[0]?.active_revision_id ?? null, revisions: rows.map(toRevisionSummary) };
+  }
+
+  async getRevision(id: number): Promise<MetadataRevision | null> {
+    await ensureMetadataTables(this.db);
+    const [row] = await this.db.query<RevisionRow>({
+      text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+             FROM nx_metadata_revision WHERE id = $1`, params: [id],
+    });
+    return row ? toRevision(row) : null;
+  }
+
+  async getActiveRevision(): Promise<MetadataRevision> {
+    return this.db.transaction((tx) => this.ensureActiveRevisionTx(tx));
+  }
+
+  async getDraftRevision(): Promise<MetadataRevision | null> {
+    await ensureMetadataTables(this.db);
+    const [row] = await this.db.query<RevisionRow>({
+      text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+             FROM nx_metadata_revision WHERE status = 'draft' ORDER BY id DESC LIMIT 1`, params: [],
+    });
+    return row ? toRevision(row) : null;
+  }
+
+  async createDraft(opts: { authorId?: number; summary?: string } = {}): Promise<MetadataRevision> {
+    return withDriverLock(this.db, () =>
+      this.db.transaction(async (tx) => {
+        const active = await this.ensureActiveRevisionTx(tx);
+        const [existing] = await tx.query<RevisionRow>({
+          text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+                 FROM nx_metadata_revision WHERE status = 'draft' ORDER BY id DESC LIMIT 1 FOR UPDATE`, params: [],
+        });
+        if (existing) return toRevision(existing);
+        const [created] = await tx.query<RevisionRow>({
+          text: `INSERT INTO nx_metadata_revision (status, base_revision_id, author_id, summary, snapshot)
+                 VALUES ('draft', $1, $2, $3, $4::jsonb)
+                 RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+          params: [active.id, opts.authorId ?? null, opts.summary ?? null, JSON.stringify(active.snapshot)],
+        });
+        return toRevision(created!);
+      }),
+    );
+  }
+
+  async updateDraft(revisionId: number, mutate: (snapshot: MetadataSnapshot) => void | Promise<void>): Promise<MetadataRevision> {
+    return withDriverLock(this.db, () =>
+      this.db.transaction(async (tx) => {
+        await ensureMetadataTables(tx);
+        const [row] = await tx.query<RevisionRow>({
+          text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+                 FROM nx_metadata_revision WHERE id = $1 FOR UPDATE`, params: [revisionId],
+        });
+        if (!row) throw new ValidationError(`Unknown metadata revision ${revisionId}`);
+        if (row.status !== 'draft') throw new ValidationError(`Metadata revision ${revisionId} is '${row.status}', not 'draft'`);
+        const snapshot = structuredClone(row.snapshot);
+        await mutate(snapshot);
+        const [updated] = await tx.query<RevisionRow>({
+          text: `UPDATE nx_metadata_revision SET snapshot = $2::jsonb WHERE id = $1
+                 RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+          params: [revisionId, JSON.stringify(snapshot)],
+        });
+        return toRevision(updated!);
+      }),
+    );
+  }
+
+  async discardDraft(revisionId: number): Promise<void> {
+    await withDriverLock(this.db, () =>
+      this.db.transaction(async (tx) => {
+        await ensureMetadataTables(tx);
+        const [row] = await tx.query<{ status: string }>({
+          text: `SELECT status FROM nx_metadata_revision WHERE id = $1 FOR UPDATE`, params: [revisionId],
+        });
+        if (!row) throw new ValidationError(`Unknown metadata revision ${revisionId}`);
+        if (row.status !== 'draft') throw new ValidationError(`Metadata revision ${revisionId} is not a draft`);
+        await tx.query({ text: `UPDATE nx_metadata_revision SET status = 'archived' WHERE id = $1`, params: [revisionId] });
+      }),
+    );
+  }
+
+  async draftCreateModel(
+    revisionId: number,
+    input: CustomModelInput,
+    studioMeta?: { action?: SnapshotAction; menu?: SnapshotMenu; access?: SnapshotAccess },
+  ): Promise<MetadataRevision> {
+    if (!CUSTOM_MODEL_RE.test(input.name)) throw new ValidationError(`Custom model '${input.name}' must match ${CUSTOM_MODEL_RE}`);
+    const table = tableName(input.name);
+    if (table.length > 63) throw new ValidationError(`Custom model '${input.name}' produces a table name longer than 63 characters`);
+    if (!this.registry.models.has(input.name) && [...this.registry.models.values()].some((m) => m.table === table)) {
+      throw new ValidationError(`Custom model '${input.name}' conflicts with an existing table name`);
+    }
+    const fields = input.fields ?? {};
+    for (const [n, f] of Object.entries(fields)) validateField(input.name, n, f);
+    const expressions = modelExpressions(input.expressions ?? {});
+    if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
+    return this.updateDraft(revisionId, (snap) => {
+      if (snap.models.some((m) => m.name === input.name) || this.registry.models.has(input.name)) {
+        throw new ValidationError(`Model '${input.name}' already exists`);
+      }
+      snap.models.push({
+        name: input.name,
+        description: input.description ?? null,
+        order: input.order ?? null,
+        rec_name: input.recName ?? null,
+        expression_hooks: expressions,
+      });
+      for (const [n, f] of Object.entries(fields)) snap.fields.push(fieldDefToSnapshot(input.name, n, f));
+      if (studioMeta?.action) (snap.actions ??= []).push(studioMeta.action);
+      if (studioMeta?.menu) (snap.menus ??= []).push(studioMeta.menu);
+      if (studioMeta?.access) (snap.access ??= []).push(studioMeta.access);
+    });
+  }
+
+  async draftAddField(revisionId: number, model: string, name: string, def: FieldDef): Promise<MetadataRevision> {
+    validateField(model, name, def);
+    return this.updateDraft(revisionId, (snap) => {
+      const inSnap = snap.models.some((m) => m.name === model);
+      const inReg = this.registry.models.has(model);
+      if (!inSnap && !inReg) throw new ValidationError(`Unknown model '${model}'`);
+      if (snap.fields.some((f) => f.model === model && f.name === name)
+        || this.registry.models.get(model)?.fields.has(name)
+        || this.registry.models.get(model)?.companyDependentFields?.has(name)) {
+        throw new ValidationError(`Field '${model}.${name}' already exists`);
+      }
+      if (def.ondelete === 'cascade' && !inSnap && this.registry.models.get(model)?.def.origin !== 'custom') {
+        throw new ValidationError(`ondelete 'cascade' is only allowed on custom models; '${model}' is module-owned (use 'restrict' or 'set null')`);
+      }
+      if (def.comodel && def.comodel !== model && !this.registry.models.has(def.comodel) && !snap.models.some((m) => m.name === def.comodel)) {
+        throw new ValidationError(`Field '${model}.${name}' references unknown model '${def.comodel}'`);
+      }
+      snap.fields.push(fieldDefToSnapshot(model, name, def));
+    });
+  }
+
+  async draftSetRecName(revisionId: number, model: string, field: string | null): Promise<MetadataRevision> {
+    return this.updateDraft(revisionId, (snap) => {
+      const target = snap.models.find((m) => m.name === model);
+      if (!target) throw new ValidationError(`Unknown custom model '${model}'`);
+      if (field !== null) {
+        const snapField = snap.fields.find((f) => f.model === model && f.name === field);
+        checkRecName(model, field, snapField ? rowToField(snapField) : this.registry.models.get(model)?.def.fields[field]);
+      }
+      target.rec_name = field;
+    });
+  }
+
+  async draftSetExpressions(revisionId: number, model: string, input: CustomModelExpressions): Promise<MetadataRevision> {
+    const expressions = modelExpressions(input);
+    return this.updateDraft(revisionId, (snap) => {
+      const target = snap.models.find((m) => m.name === model);
+      if (!target) throw new ValidationError(`Unknown custom model '${model}'`);
+      target.expression_hooks = expressions;
+    });
+  }
+
+  async draftUpsertView(
+    revisionId: number, view: SnapshotView, validate?: (snapshot: MetadataSnapshot) => Promise<void>,
+  ): Promise<MetadataRevision> {
+    return this.updateDraft(revisionId, async (snap) => {
+      const isCustom = snap.models.some((m) => m.name === view.model) || this.registry.models.get(view.model)?.def.origin === 'custom';
+      if (!isCustom) throw new ValidationError('Studio views can only be added to custom models');
+      const knownFields = new Set<string>(this.registry.models.get(view.model)?.fields.keys() ?? []);
+      if (snap.models.some((m) => m.name === view.model)) {
+        for (const magic of ['id', 'create_date', 'write_date', 'create_uid', 'write_uid']) knownFields.add(magic);
+      }
+      for (const f of snap.fields) if (f.model === view.model) knownFields.add(f.name);
+      const visit = (node: { tag?: string; attrs?: Record<string, unknown>; children?: unknown[] }) => {
+        if (node.tag === 'field') {
+          const name = node.attrs?.name;
+          if (typeof name !== 'string' || !knownFields.has(name)) {
+            throw new ValidationError(`Unknown field '${String(name)}' on '${view.model}'`);
+          }
+        }
+        for (const child of node.children ?? []) visit(child as typeof node);
+      };
+      if (view.arch && typeof view.arch === 'object') visit(view.arch as { tag?: string; attrs?: Record<string, unknown>; children?: unknown[] });
+      // In draft mode, replacing the primary view for (model, type) or an existing xml_id is allowed.
+      snap.views = snap.views.filter((v) =>
+        v.xml_id !== view.xml_id && !(view.inherit_from === null && v.inherit_from === null && v.model === view.model && v.type === view.type),
+      );
+      snap.views.push(view);
+      await validate?.(snap);
+    });
+  }
+
+  async publishRevision(
+    revisionId: number,
+    opts: { allowDestructive?: boolean } = {},
+  ): Promise<{ revision: MetadataRevision; migrationOps: MigrationOp[] }> {
+    const result = await withDriverLock(this.db, async () => {
+      let migrationOps: MigrationOp[] = [];
+      let published!: MetadataRevision;
+      const next = await this.db.transaction(async (tx) => {
+        const active = await this.ensureActiveRevisionTx(tx);
+        const [row] = await tx.query<RevisionRow>({
+          text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+                 FROM nx_metadata_revision WHERE id = $1 FOR UPDATE`, params: [revisionId],
+        });
+        if (!row) throw new ValidationError(`Unknown metadata revision ${revisionId}`);
+        if (row.status !== 'draft') throw new ValidationError(`Metadata revision ${revisionId} is '${row.status}', not 'draft'`);
+        if (row.base_revision_id !== active.id) {
+          throw new ConcurrencyError(
+            `Draft revision ${revisionId} is based on revision ${row.base_revision_id}, but active revision is ${active.id}`,
+          );
+        }
+        const snap = row.snapshot;
+        this.validateSnapshot(snap);
+        const models = await this.applySnapshotTx(tx, snap, opts, (ops) => { migrationOps = ops; });
+        const [upd] = await tx.query<RevisionRow>({
+          text: `UPDATE nx_metadata_revision SET status = 'published', published_at = now(), snapshot = $2::jsonb WHERE id = $1
+                 RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+          params: [revisionId, JSON.stringify(snap)],
+        });
+        await tx.query({ text: `UPDATE nx_metadata_state SET active_revision_id = $1 WHERE id = 1`, params: [revisionId] });
+        published = toRevision(upd!);
+        return models;
+      });
+      this.registry.swap(next);
+      return { revision: published, migrationOps };
+    });
+    return result;
+  }
+
+  async rollbackToRevision(
+    targetRevisionId: number,
+    opts: { authorId?: number; summary?: string; allowDestructive?: boolean } = {},
+  ): Promise<{ revision: MetadataRevision; migrationOps: MigrationOp[] }> {
+    return withDriverLock(this.db, async () => {
+      let migrationOps: MigrationOp[] = [];
+      let published!: MetadataRevision;
+      const next = await this.db.transaction(async (tx) => {
+        const active = await this.ensureActiveRevisionTx(tx);
+        const [target] = await tx.query<RevisionRow>({
+          text: `SELECT id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at
+                 FROM nx_metadata_revision WHERE id = $1`, params: [targetRevisionId],
+        });
+        if (!target) throw new ValidationError(`Unknown metadata revision ${targetRevisionId}`);
+        if (target.published_at === null) throw new ValidationError(`Revision ${targetRevisionId} was never published`);
+        const snap = target.snapshot;
+        this.validateSnapshot(snap);
+        const models = await this.applySnapshotTx(tx, snap, opts, (ops) => { migrationOps = ops; });
+        const summary = opts.summary ?? `Rollback to revision #${targetRevisionId}`;
+        const [inserted] = await tx.query<RevisionRow>({
+          text: `INSERT INTO nx_metadata_revision (status, base_revision_id, author_id, summary, snapshot, published_at)
+                 VALUES ('published', $1, $2, $3, $4::jsonb, now())
+                 RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
+          params: [active.id, opts.authorId ?? null, summary, JSON.stringify(snap)],
+        });
+        await tx.query({ text: `UPDATE nx_metadata_state SET active_revision_id = $1 WHERE id = 1`, params: [inserted!.id] });
+        published = toRevision(inserted!);
+        return models;
+      });
+      this.registry.swap(next);
+      return { revision: published, migrationOps };
+    });
+  }
+
+  private validateSnapshot(snap: MetadataSnapshot): void {
+    const modelMap = new Map<string, SnapshotModel>();
+    for (const m of snap.models) {
+      if (!CUSTOM_MODEL_RE.test(m.name)) throw new ValidationError(`Custom model '${m.name}' must match ${CUSTOM_MODEL_RE}`);
+      if (tableName(m.name).length > 63) throw new ValidationError(`Custom model '${m.name}' produces a table name longer than 63 characters`);
+      if (modelMap.has(m.name)) throw new ValidationError(`Duplicate model '${m.name}' in snapshot`);
+      modelExpressions(m.expression_hooks ?? {});
+      modelMap.set(m.name, m);
+    }
+    const fieldsByModel = new Map<string, Record<string, FieldDef>>();
+    for (const f of snap.fields) {
+      const def = rowToField(f);
+      validateField(f.model, f.name, def);
+      let map = fieldsByModel.get(f.model);
+      if (!map) fieldsByModel.set(f.model, (map = {}));
+      map[f.name] = def;
+    }
+    for (const m of snap.models) {
+      if (m.rec_name !== null && m.rec_name !== undefined) {
+        checkRecName(m.name, m.rec_name, fieldsByModel.get(m.name)?.[m.rec_name]);
+      }
+    }
+    const primaryViews = new Set<string>();
+    for (const v of snap.views) {
+      if (v.inherit_from === null) {
+        const key = `${v.model}:${v.type}`;
+        if (primaryViews.has(key)) throw new ValidationError(`A primary ${v.type} view already exists for '${v.model}'`);
+        primaryViews.add(key);
+      }
+    }
+  }
+
+  private async applySnapshotTx(
+    tx: SqlDriver,
+    snap: MetadataSnapshot,
+    opts: { allowDestructive?: boolean },
+    onPlan: (ops: MigrationOp[]) => void,
+  ): Promise<Map<string, ResolvedModel>> {
+    const liveModelRows = await tx.query<{ name: string }>({ text: `SELECT name FROM nx_model`, params: [] });
+    const nextModelNames = new Set(snap.models.map((m) => m.name));
+    const dropTables: string[] = [];
+    for (const row of liveModelRows) {
+      if (!nextModelNames.has(row.name)) {
+        const tbl = this.registry.models.get(row.name)?.table ?? tableName(row.name);
+        for (const field of this.registry.models.get(row.name)?.companyDependentFields?.keys() ?? []) {
+          dropTables.push(companyValueTableName(tbl, field));
+        }
+        dropTables.push(tbl);
+      }
+    }
+    const nextFieldKeys = new Set(snap.fields.map((f) => `${f.model}.${f.name}`));
+    for (const [mName, resolved] of this.registry.models) {
+      if (!resolved.table || !resolved.companyDependentFields) continue;
+      for (const fName of resolved.companyDependentFields.keys()) {
+        if (!nextFieldKeys.has(`${mName}.${fName}`)) dropTables.push(companyValueTableName(resolved.table, fName));
+      }
+    }
+
+    await tx.query({ text: `DELETE FROM nx_model_mixin`, params: [] });
+    await tx.query({ text: `DELETE FROM nx_field`, params: [] });
+    await tx.query({ text: `DELETE FROM nx_model`, params: [] });
+    for (const m of snap.models) {
+      await tx.query({
+        text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        params: [m.name, m.description, m.order, m.rec_name, JSON.stringify(m.expression_hooks ?? {})],
+      });
+    }
+    for (const f of snap.fields) {
+      await tx.query({
+        text: `INSERT INTO nx_field (model, name, ttype, string, help, required, readonly, "index", "unique",
+          default_value, selection, comodel, inverse_name, relation_table, ondelete, field_options)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16::jsonb)`,
+        params: [
+          f.model, f.name, f.ttype, f.string, f.help, f.required, f.readonly, f.index, f.unique,
+          f.default_value === undefined || f.default_value === null ? null : JSON.stringify(f.default_value),
+          f.selection ? JSON.stringify(f.selection) : null,
+          f.comodel, f.inverse_name, f.relation_table, f.ondelete, JSON.stringify(f.field_options ?? {}),
+        ],
+      });
+    }
+    for (const mx of snap.mixins) {
+      await tx.query({ text: `INSERT INTO nx_model_mixin (model, mixin) VALUES ($1, $2)`, params: [mx.model, mx.mixin] });
+    }
+
+
+    if (await this.tableExists(tx, 'nx_action')) {
+      await tx.query({ text: `DELETE FROM nx_action WHERE module = 'studio'`, params: [] });
+      for (const a of snap.actions ?? []) {
+        await tx.query({
+          text: `INSERT INTO nx_action (module, xml_id, type, name, model, view_types, domain, context, code)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
+          params: [
+            a.module || 'studio', a.xml_id, a.type, a.name, a.model, a.view_types,
+            a.domain === null || a.domain === undefined ? null : JSON.stringify(a.domain),
+            a.context === null || a.context === undefined ? null : JSON.stringify(a.context),
+            a.code,
+          ],
+        });
+      }
+    }
+    if (await this.tableExists(tx, 'nx_menu')) {
+      await tx.query({ text: `DELETE FROM nx_menu WHERE module = 'studio'`, params: [] });
+      for (const mn of snap.menus ?? []) {
+        await tx.query({
+          text: `INSERT INTO nx_menu (module, xml_id, name, parent, action, sequence, groups)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          params: [mn.module || 'studio', mn.xml_id, mn.name, mn.parent, mn.action, mn.sequence ?? 10, mn.groups ?? []],
+        });
+      }
+    }
+    if (await this.tableExists(tx, 'nx_access')) {
+      await tx.query({ text: `DELETE FROM nx_access WHERE module = 'studio'`, params: [] });
+      for (const ac of snap.access ?? []) {
+        await tx.query({
+          text: `INSERT INTO nx_access (module, model, group_code, perm_read, perm_write, perm_create, perm_unlink)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          params: [ac.module || 'studio', ac.model, ac.group_code, ac.perm_read, ac.perm_write, ac.perm_create, ac.perm_unlink],
+        });
+      }
+    }
+
+    const models: Map<string, ResolvedModel> = await this.registry.build();
+    for (const m of models.values()) if (m.def.origin === 'custom' && m.table) compileOrder(m, undefined);
+    const plan = await planMigration(models, tx, { dropTables });
+    onPlan(plan.ops);
+    if (plan.ops.some((o) => o.destructive) && opts.allowDestructive !== true) {
+      throw new ValidationError('This revision drops existing columns or tables; pass confirmDestructive: true to apply');
+    }
+    await applyMigration(plan, tx, { allowDestructive: opts.allowDestructive === true });
+    if (await this.tableExists(tx, 'nx_view')) {
+      const tempRegistry = new ModelRegistry(async () => []);
+      tempRegistry.swap(models);
+      const tempEnv = new EnvImpl({ tenant: this.tenant, uid: SUPERUSER_ID, registry: tempRegistry, db: tx });
+      const buttons = new ButtonService(tempEnv);
+      const studioViews = new Map<string, { arch: ViewNode; groups: string[] }[]>();
+      for (const view of snap.views) {
+        if ((!view.module || view.module === 'studio') && view.arch) {
+          const list = studioViews.get(view.model) ?? [];
+          list.push({ arch: view.arch as ViewNode, groups: view.groups });
+          studioViews.set(view.model, list);
+        }
+      }
+      for (const [model, views] of studioViews) await buttons.validateViewButtons(model, views);
+      await tx.query({ text: `DELETE FROM nx_view WHERE module = 'studio'`, params: [] });
+      for (const v of snap.views) {
+        await tx.query({
+          text: `INSERT INTO nx_view (module, xml_id, model, type, priority, arch, inherit_from, patches, groups)
+                 VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9)`,
+          params: [
+            v.module || 'studio', v.xml_id, v.model, v.type, v.priority ?? 16,
+            v.arch === null || v.arch === undefined ? null : JSON.stringify(v.arch),
+            v.inherit_from, v.patches === null || v.patches === undefined ? null : JSON.stringify(v.patches),
+            v.groups ?? [],
+          ],
+        });
+      }
+      const dupPrimary = await tx.query<{ model: string; type: string }>({
+        text: `SELECT model, type FROM nx_view WHERE inherit_from IS NULL GROUP BY model, type HAVING COUNT(*) > 1`,
+        params: [],
+      });
+      if (dupPrimary.length) {
+        throw new ValidationError(`A primary ${dupPrimary[0]!.type} view already exists for '${dupPrimary[0]!.model}'`);
+      }
+      for (const v of snap.views) {
+        const type = VIEW_TYPES.find((candidate) => candidate === v.type);
+        if (!type) throw new ValidationError(`Unknown view type '${v.type}'`);
+        await validateViews(tempEnv, { model: v.model, type });
+      }
+    }
+    return models;
   }
 }
