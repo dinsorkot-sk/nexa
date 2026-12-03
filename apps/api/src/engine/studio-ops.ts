@@ -11,9 +11,16 @@ export const modelName = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/).ma
 export const studioModel = z.object({
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(63),
   description: z.string().max(200).optional(),
+  draft: z.boolean().optional(),
+  revisionId: z.number().int().positive().optional(),
 });
 /** Choose (or clear, with null) the field that names the records of a Studio model: display name and `name_search`. */
-export const studioRecName = z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable() });
+export const studioRecName = z.strictObject({
+  model: modelName,
+  field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable(),
+  draft: z.boolean().optional(),
+  revisionId: z.number().int().positive().optional(),
+});
 export const studioExpression = z.string().trim().min(1).max(10_000);
 export const studioFieldName = z.string().regex(/^[a-z][a-z0-9_]*$/).max(63);
 export const studioExpressions = z.strictObject({
@@ -25,6 +32,8 @@ export const studioExpressions = z.strictObject({
     fields: z.array(studioFieldName).max(100).optional(),
     message: z.string().max(200).optional(),
   })).max(100).optional(),
+  draft: z.boolean().optional(),
+  revisionId: z.number().int().positive().optional(),
 });
 export const studioField = z.object({
   model: modelName,
@@ -63,6 +72,8 @@ export const studioField = z.object({
   comodel: modelName.optional(),
   inverseName: z.string().regex(/^[a-z][a-z0-9_]*$/).max(63).optional(),
   selection: z.array(z.tuple([z.string().min(1).max(40), z.string().min(1).max(80)])).min(1).max(50).optional(),
+  draft: z.boolean().optional(),
+  revisionId: z.number().int().positive().optional(),
 }).superRefine((field, ctx) => {
   if (['many2one', 'one2many', 'many2many'].includes(field.type) && !field.comodel) {
     ctx.addIssue({ code: 'custom', path: ['comodel'], message: 'Relation fields require a related model.' });
@@ -108,11 +119,45 @@ export type StudioModelRequest = z.infer<typeof studioModel>;
 export type StudioRecNameRequest = z.infer<typeof studioRecName>;
 export type StudioFieldRequest = z.infer<typeof studioField>;
 
+async function resolveDraftId(store: MetadataStore, actorUid: number, req: { draft?: boolean; revisionId?: number }): Promise<number | null> {
+  if (req.revisionId !== undefined) return req.revisionId;
+  if (req.draft) return (await store.createDraft({ authorId: actorUid })).id;
+  return null;
+}
+
 /** Create a Studio model with its window action, Settings menu and Settings-only access. */
-export async function createStudioModel(handle: TenantHandle, req: StudioModelRequest): Promise<{ model: string }> {
+export async function createStudioModel(
+  handle: TenantHandle,
+  req: StudioModelRequest,
+  actorUid = 1,
+): Promise<{ model: string; revisionId?: number; draft?: boolean }> {
   const key = req.name;
+  const store = MetadataStore.for(handle);
+  const revisionId = await resolveDraftId(store, actorUid, req);
+  if (revisionId !== null) {
+    await store.draftCreateModel(
+      revisionId,
+      { name: req.name, ...(req.description ? { description: req.description } : {}) },
+      {
+        action: {
+          module: 'studio', xml_id: `studio.action_${key}`, type: 'window',
+          name: req.description || req.name, model: req.name, view_types: ['list', 'form'],
+          domain: null, context: null, code: null,
+        },
+        menu: {
+          module: 'studio', xml_id: `studio.menu_${key}`, name: req.description || req.name,
+          parent: 'base.menu_settings', action: `studio.action_${key}`, sequence: 50, groups: ['base.group_system'],
+        },
+        access: {
+          module: 'studio', model: req.name, group_code: 'base.group_system',
+          perm_read: true, perm_write: true, perm_create: true, perm_unlink: true,
+        },
+      },
+    );
+    return { model: req.name, revisionId, draft: true };
+  }
   try {
-    await MetadataStore.for(handle).createModel(
+    await store.createModel(
       { name: req.name, ...(req.description ? { description: req.description } : {}) },
       async (tx) => {
     await tx.query({
@@ -139,15 +184,35 @@ export async function createStudioModel(handle: TenantHandle, req: StudioModelRe
 }
 
 /** Set the record name of a Studio model; the engine checks that the field exists and is a stored text field. */
-export async function setStudioRecName(handle: TenantHandle, req: StudioRecNameRequest): Promise<{ model: string; field: string | null }> {
+export async function setStudioRecName(
+  handle: TenantHandle,
+  req: StudioRecNameRequest,
+  actorUid = 1,
+): Promise<{ model: string; field: string | null; revisionId?: number; draft?: boolean }> {
+  const store = MetadataStore.for(handle);
+  const revisionId = await resolveDraftId(store, actorUid, req);
+  if (revisionId !== null) {
+    await store.draftSetRecName(revisionId, req.model, req.field);
+    return { model: req.model, field: req.field, revisionId, draft: true };
+  }
   assertStudioTarget(handle, req.model);
-  await MetadataStore.for(handle).setModelRecName(req.model, req.field);
+  await store.setModelRecName(req.model, req.field);
   return { model: req.model, field: req.field };
 }
 
 /** Add a Studio field after the Studio target, option and relation checks. */
-export async function createStudioField(env: Env, handle: TenantHandle, req: StudioFieldRequest): Promise<{ model: string; field: string }> {
-  assertStudioTarget(handle, req.model, { field: true });
+export async function createStudioField(
+  env: Env,
+  handle: TenantHandle,
+  req: StudioFieldRequest,
+): Promise<{ model: string; field: string; revisionId?: number; draft?: boolean }> {
+  const store = MetadataStore.for(handle);
+  const revisionId = await resolveDraftId(store, env.uid, req);
+  if (revisionId === null || handle.registry.models.has(req.model)) {
+    assertStudioTarget(handle, req.model, { field: true });
+  } else if (!req.model.startsWith('x_')) {
+    throw new ValidationError(`Studio cannot modify the model '${req.model}'`);
+  }
   if (STUDIO_FIELD_ONLY_MODELS.has(req.model)
     && (req.companyDependent || req.required || req.unique || req.computeExpr || req.defaultExpr || req.checkCompany || req.ondelete === 'restrict'
       || req.type === 'one2many' || req.type === 'many2many')) {
@@ -164,12 +229,24 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     if (!count) throw new ValidationError(`Unknown decimal precision '${req.digits}'`);
   }
   if (req.type === 'one2many') {
-    // the comodel must be a concrete model with a stored many2one back to this model
+    // The comodel and inverse may both be staged in the same draft.
+    const draft = revisionId === null ? null : await store.getRevision(revisionId);
+    if (revisionId !== null && (!draft || draft.status !== 'draft')) {
+      throw new ValidationError(`Metadata revision ${revisionId} is not a draft`);
+    }
+    const draftComodel = draft?.snapshot.models.some((model) => model.name === req.comodel);
     const comodel = handle.registry.models.get(req.comodel!);
-    if (!comodel || comodel.def.abstract) throw new ValidationError(`Unknown related model '${req.comodel}'`);
-    const inverse = comodel.fields.get(req.inverseName!);
-    if (!inverse || inverse.type !== 'many2one' || inverse.comodel !== req.model || inverse.store === false
-      || inverse.compute || inverse.computeExpr || inverse.related) {
+    if (!draftComodel && (!comodel || comodel.def.abstract)) {
+      throw new ValidationError(`Unknown related model '${req.comodel}'`);
+    }
+    const draftInverse = draft?.snapshot.fields.find((field) => field.model === req.comodel && field.name === req.inverseName);
+    const liveInverse = comodel?.fields.get(req.inverseName!);
+    const inverseType = draftInverse?.ttype ?? liveInverse?.type;
+    const inverseComodel = draftInverse?.comodel ?? liveInverse?.comodel;
+    const inverseStored = draftInverse
+      ? draftInverse.field_options?.store !== false && !draftInverse.field_options?.computeExpr
+      : liveInverse?.store !== false && !liveInverse?.compute && !liveInverse?.computeExpr && !liveInverse?.related;
+    if (inverseType !== 'many2one' || inverseComodel !== req.model || !inverseStored) {
       throw new ValidationError(`'${req.comodel}.${req.inverseName}' must be a stored many2one field to '${req.model}'`);
     }
   }
@@ -205,8 +282,12 @@ export async function createStudioField(env: Env, handle: TenantHandle, req: Stu
     ...(req.inverseName ? { inverseName: req.inverseName } : {}),
     ...(req.selection ? { selection: req.selection } : {}),
   };
+  if (revisionId !== null) {
+    await store.draftAddField(revisionId, req.model, req.name, field);
+    return { model: req.model, field: req.name, revisionId, draft: true };
+  }
   try {
-    await MetadataStore.for(handle).addField(req.model, req.name, field);
+    await store.addField(req.model, req.name, field);
   } catch (err) {
     // defensive: a raw unique violation while building the index is a validation error, not a 500.
     // A stored-compute backfill collision is already a ValidationError ("Duplicate value…") from the ORM.

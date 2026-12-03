@@ -148,7 +148,7 @@ export function packMenusSuite(pgUrl?: string): void {
       expect((await names('acct')).filter((n) => n === 'Sneaky')).toHaveLength(0);
     });
 
-    it('refuses a tenant that applied an older version, and accepts the recorded current one', async () => {
+    it('refuses incompatible upgrades and downgrades, and accepts the recorded current version', async () => {
       const key = 'pack.th_accounting.version';
       const param = async (value: string | null) => {
         const model = su.model('ir.config_parameter');
@@ -185,10 +185,17 @@ export function packMenusSuite(pgUrl?: string): void {
       await param('1.3.0');
       expect((await apply()).status).toBe(200);
       expect(await value()).toBe('1.3.0');
-      // a newer recorded version is accepted and never written back to an older one
+      // A newer version can own different definitions. An older pack must leave its changes intact.
       await param('1.4.0');
-      expect((await apply()).status).toBe(200);
+      const db = (await app.get(EngineService).tenant(TENANT)).driver;
+      await db.query({ text: 'UPDATE nx_menu SET name = $1 WHERE xml_id = $2', params: ['Newer orders menu', 'pack_th_accounting.menu_orders'] });
+      const before = await menuTree('accmgr');
+      expect(flat(before).map((menu) => menu.name)).toContain('Newer orders menu');
+      const downgrade = await apply();
+      expect(downgrade.status, JSON.stringify(downgrade.body)).toBe(422);
+      expect(downgrade.body).toMatchObject({ error: { message: expect.stringContaining('cannot downgrade installed version 1.4.0') } });
       expect(await value()).toBe('1.4.0');
+      expect(await menuTree('accmgr')).toEqual(before);
     });
   });
 }
