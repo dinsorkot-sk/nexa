@@ -42,12 +42,15 @@ export const searchReadRequestSchema = z.object({
   context: modelContext,
 })
 
+const idempotencyKey = z.string().min(1).max(128)
+
 export const buttonRequestSchema = z.strictObject({
   ids: ids.min(1),
   action: z.string().regex(/^[a-z][a-z0-9_.-]{0,127}$/).optional(),
   method: z.string().regex(/^[a-z][a-zA-Z0-9_]*$/).max(80).optional(),
   args: z.array(z.unknown()).max(20).optional(),
   expected_link_id: id.optional(),
+  idempotency_key: idempotencyKey.optional(),
 }).refine((b) => (b.action === undefined) !== (b.method === undefined), { message: 'Exactly one of action or method is required' })
   .refine((b) => b.args === undefined || b.method !== undefined, { message: 'args only apply to method buttons' })
   .refine((b) => b.expected_link_id === undefined || (b.action !== undefined && b.ids.length === 2 && b.ids[0] !== b.ids[1]), {
@@ -56,7 +59,7 @@ export const buttonRequestSchema = z.strictObject({
 
 export const searchCountRequestSchema = z.object({ domain: domainSchema.default([]), context: modelContext })
 export const readRequestSchema = z.object({ ids, fields: fieldList.optional(), context: modelContext, with_row_version: z.boolean().optional() })
-export const createRequestSchema = z.object({ values: z.union([values, z.array(values).min(1).max(MAX_IDS)]), context: modelContext })
+export const createRequestSchema = z.object({ values: z.union([values, z.array(values).min(1).max(MAX_IDS)]), context: modelContext, idempotency_key: idempotencyKey.optional() })
 export const nameSearchRequestSchema = z.object({
   name: z.string().max(200).default(''),
   domain: domainSchema.default([]),
@@ -90,7 +93,7 @@ const writeTimestamp = z.string()
   .refine((stamp) => !stamp.startsWith('0000') && calendarDate.safeParse(stamp.slice(0, 10)).success, 'invalid calendar date')
 const checkWriteDate = z.record(z.string().regex(/^[1-9][0-9]{0,9}$/), writeTimestamp)
   .refine((map) => Object.keys(map).length <= MAX_IDS, 'too many records')
-export const writeRequestSchema = z.object({ ids: ids.min(1), values, context: modelContext, check_write_date: checkWriteDate.optional() })
+export const writeRequestSchema = z.object({ ids: ids.min(1), values, context: modelContext, check_write_date: checkWriteDate.optional(), idempotency_key: idempotencyKey.optional() })
 export const unlinkRequestSchema = z.object({ ids: ids.min(1) })
 export const callRequestSchema = z.object({ ids: ids.default([]), args: z.array(z.unknown()).max(20).default([]) })
 export const onchangeRequestSchema = z.object({ values, field: fieldName, context: modelContext })
