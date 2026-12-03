@@ -125,16 +125,26 @@ function output(v: Internal, tick: (count?: number) => void, maxCollectionSize: 
   return v as ExprValue;
 }
 
-export function evaluateAst(ast: ExprNode, environment: ExprEnvironment, options: ExprOptions = {}): ExprValue {
+export function evaluateAst(
+  ast: ExprNode, environment: ExprEnvironment, options: ExprOptions = {}, deadlineLimit = Infinity,
+): ExprValue {
   const maxSteps = Math.min(options.maxSteps ?? 20_000, 100_000);
-  const timeoutMs = Math.min(options.timeoutMs ?? 25, 1_000);
+  const timeoutMs = Math.min(options.timeoutMs ?? 250, 1_000);
   const maxCollectionSize = Math.min(options.maxCollectionSize ?? 2_000, 2_000);
   const maxDepth = Math.min(options.maxDepth ?? 128, 128);
   checkLocalHelperNames(options.helpers);
   if (![maxSteps, timeoutMs, maxCollectionSize, maxDepth].every((value) => Number.isFinite(value) && value > 0)) throw new RangeError('Expression runtime quotas must be positive finite values');
-  const deadline = Date.now() + timeoutMs;
+  // The step budget is the primary limit. The more generous monotonic clock is a backstop.
+  const deadline = Math.min(performance.now() + timeoutMs, deadlineLimit);
+  const checkTime = (): void => {
+    if (performance.now() >= deadline) throw new RangeError('Expression time quota exceeded');
+  };
   let steps = 0;
-  const tick = (count = 1): void => { steps += count; if (steps > maxSteps) throw new RangeError('Expression step quota exceeded'); if (Date.now() > deadline) throw new RangeError('Expression time quota exceeded'); };
+  const tick = (count = 1): void => {
+    steps += count;
+    if (steps > maxSteps) throw new RangeError('Expression step quota exceeded');
+    checkTime();
+  };
   const visit = (node: ExprNode): Internal => {
     tick();
     switch (node.kind) {
@@ -206,7 +216,10 @@ export function evaluateAst(ast: ExprNode, environment: ExprEnvironment, options
       case 'method': return collectionCall(visit(node.receiver), node.name, node.args.map(visit), maxCollectionSize, tick);
     }
   };
-  return output(visit(ast), tick, maxCollectionSize, maxDepth);
+  const result = output(visit(ast), tick, maxCollectionSize, maxDepth);
+  // A final helper or primitive can return without visiting another node.
+  checkTime();
+  return result;
 }
 
 function equal(a: Internal, b: Internal): boolean {

@@ -296,16 +296,17 @@ describe('review follow-ups', () => {
 
 describe('upgrade from the pre-T21 base and demo contacts', () => {
   it('moves res.partner to base and backfills partners, currency and computed fields', async () => {
-    const newModels = new Set(['res.currency', 'res.currency.rate', 'decimal.precision', 'res.country', 'res.country.state', 'res.country.group', 'res.lang', 'res.partner']);
-    const oldActions = baseModule.actions!.filter((a) => !newModels.has(a.model!));
+    const oldModels = [...securityModels, ...configModels];
+    const oldModelNames = new Set(oldModels.map((m) => m.name));
+    const oldActions = baseModule.actions!.filter((a) => !a.model || oldModelNames.has(a.model));
     const oldBase: ModuleManifest = {
       ...baseModule, version: '1.0.0', hooks: {},
-      models: [...securityModels, ...configModels],
+      models: oldModels,
       data: baseModule.data!.filter((d) => ['res.company', 'res.groups', 'res.users'].includes(d.model)
         && !['group_portal', 'group_public'].includes(d.xmlId))
         .map((d) => d.xmlId === 'main_company' ? { ...d, values: { name: 'My Company' } } : d),
-      access: baseModule.access!.filter((a) => !newModels.has(a.model)),
-      rules: baseModule.rules!.filter((r) => !newModels.has(r.model)),
+      access: baseModule.access!.filter((a) => oldModelNames.has(a.model)),
+      rules: baseModule.rules!.filter((r) => oldModelNames.has(r.model)),
       actions: oldActions,
       menus: baseModule.menus!.filter((m) => !m.action || oldActions.some((a) => a.xmlId === m.action)),
     };

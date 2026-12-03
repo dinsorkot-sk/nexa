@@ -80,9 +80,14 @@ export class RecordsetImpl implements Recordset {
     return (await this.search(domain, opts)).read(fields);
   }
 
+  /** Compile a user domain in this recordset's registry and security/company context without reading target rows. */
+  async validateSearchDomain(domain: Domain): Promise<void> {
+    await this.compileUserDomain(domain, []);
+  }
+
   async nameSearch(name: string, domain: Domain = [], opts: SearchOptions = {}): Promise<{ id: number; display_name: string }[]> {
     await this.checkAccess('read');
-    await this.compileUserDomain(domain, []);
+    await this.validateSearchDomain(domain);
     if (typeof name !== 'string') throw new ValidationError('Name search expects text');
     const recName = recNameField(this.meta) ?? 'id';
     const hidden = await hiddenFields(this.env, this.model);
@@ -163,8 +168,21 @@ export class RecordsetImpl implements Recordset {
       ['__count', row.__count],
       ...aggregates.map((aggregate, index) => {
         const value = row['__agg_' + index];
-        const numeric = typeof value === 'string' && ['count', 'count_distinct'].includes(aggregate.op) ? Number(value) : value;
-        return [aggregate.field + '_' + aggregate.op, typeof numeric === 'number' && !Number.isSafeInteger(numeric) ? value : numeric];
+        if (typeof value === 'string') {
+          if (['count', 'count_distinct'].includes(aggregate.op)) {
+            const numeric = Number(value);
+            return [aggregate.field + '_' + aggregate.op, Number.isSafeInteger(numeric) ? numeric : value];
+          }
+          const field = this.field(aggregate.field);
+          const numeric = Number(value);
+          if (field.type === 'float' || field.type === 'monetary' || aggregate.op === 'avg') {
+            return [aggregate.field + '_' + aggregate.op, Number.isFinite(numeric) ? numeric : value];
+          }
+          if (field.type === 'integer') {
+            return [aggregate.field + '_' + aggregate.op, Number.isSafeInteger(numeric) ? numeric : value];
+          }
+        }
+        return [aggregate.field + '_' + aggregate.op, value];
       }),
     ]));
   }
@@ -1415,8 +1433,8 @@ export async function sqlCall<T>(fn: () => Promise<T>): Promise<T> {
     if (code === '23503') throw new ValidationError('A referenced record is missing or still in use');
     if (code === '23502') throw new ValidationError(`Missing required value${col}`);
     // lock conflicts are retryable concurrency failures, not server errors
-    if (code === '55P03') throw new ConcurrencyError('The record is locked by another operation; try again');
-    if (code === '40P01') throw new ConcurrencyError('Concurrent update conflict (deadlock); try again');
+    if (code === '55P03') throw new ConcurrencyError('The record is locked by another operation; try again', { cause: err });
+    if (code === '40P01') throw new ConcurrencyError('Concurrent update conflict (deadlock); try again', { cause: err });
     throw err;
   }
 }
@@ -1469,6 +1487,6 @@ function normalize(f: ResolvedField, v: unknown, lang?: string): unknown {
     const translations = v as Record<string, unknown>;
     return translations[translationLanguage(lang)] ?? translations.en_US ?? null;
   }
-  if ((f.type === 'monetary' || (f.type === 'float' && f.digits)) && typeof v === 'string') return Number(v);
+  if ((f.type === 'monetary' || f.type === 'float') && typeof v === 'string') return Number(v);
   return v;
 }

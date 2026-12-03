@@ -23,7 +23,7 @@ export function columnType(f: FieldDef): string {
     case 'char': case 'text': case 'html': case 'selection': case 'reference': return 'TEXT';
     case 'integer': return 'INTEGER';
     case 'float': {
-      if (!f.digits || typeof f.digits === 'string') return 'DOUBLE PRECISION';
+      if (!f.digits || typeof f.digits === 'string') return 'NUMERIC';
       const [precision, scale] = f.digits;
       if (!Number.isInteger(precision) || precision < 1 || precision > 1000 || !Number.isInteger(scale) || scale < 0 || scale > precision) {
         throw new EngineError('Invalid float digits');
@@ -201,8 +201,9 @@ export async function planMigration(
       const ddlType = columnType(f);
       if (have === undefined) {
         ops.push({ kind: 'add_column', table, column: f.name, field: f, destructive: false });
-      } else if (isNaiveToTz(have.data_type, ddlType)) {
+      } else if (isNaiveToTz(have.data_type, ddlType) || isDoubleToNumeric(have.data_type, ddlType)) {
         // lossless: naive values were written in UTC (session TimeZone), reinterpreted as UTC instants
+        // lossless: double precision -> unconstrained NUMERIC preserves finite decimal/float values
         ops.push({ kind: 'alter_type', table, column: f.name, from: have.data_type, to: ddlType, destructive: false });
       } else if (have.data_type !== (ddlType.startsWith('NUMERIC(') ? 'numeric' : DATA_TYPE[ddlType]) ||
         (Array.isArray(f.digits) && (have.numeric_precision !== f.digits[0] || have.numeric_scale !== f.digits[1])) ||
@@ -300,6 +301,14 @@ export async function planMigration(
  */
 export function isNaiveToTz(from: string, to: string): boolean {
   return from === 'timestamp without time zone' && to === 'TIMESTAMP WITH TIME ZONE';
+}
+
+/**
+ * double precision -> unconstrained NUMERIC is lossless for finite values: existing float
+ * columns without `digits` (or with string `decimal.precision`) migrate non-destructively.
+ */
+export function isDoubleToNumeric(from: string, to: string): boolean {
+  return from === 'double precision' && to === 'NUMERIC';
 }
 
 /**

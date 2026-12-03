@@ -212,14 +212,37 @@ export const mailRules: RecordRule[] = [
   { name: 'mail_activity_admin', model: 'mail.activity', groups: [SYSTEM], perms: all, domain: [] },
 ];
 
+export const mailData: ModuleManifest['data'] = [
+  { xmlId: 'mt_comment', model: 'mail.message.subtype', values: { name: 'Discussions', sequence: 0, internal: false, default: true } },
+  { xmlId: 'mt_note', model: 'mail.message.subtype', values: { name: 'Note', sequence: 100, internal: true, default: false } },
+  { xmlId: 'mt_activities', model: 'mail.message.subtype', values: { name: 'Activities', sequence: 90, internal: true, default: true } },
+  { xmlId: 'mail_activity_data_todo', model: 'mail.activity.type', values: { name: 'To-Do', sequence: 1, delay_count: 5, delay_unit: 'days' }, noUpdate: true },
+  { xmlId: 'mail_activity_data_call', model: 'mail.activity.type', values: { name: 'Call', sequence: 2, delay_count: 2, delay_unit: 'days' }, noUpdate: true },
+  { xmlId: 'mail_activity_data_meeting', model: 'mail.activity.type', values: { name: 'Meeting', sequence: 3 }, noUpdate: true },
+];
+
+export const mailActions: ModuleManifest['actions'] = [
+  { xmlId: 'action_activity_types', type: 'window', name: 'Activity Types', model: 'mail.activity.type', viewTypes: ['list', 'form'] },
+  { xmlId: 'action_templates', type: 'window', name: 'Email Templates', model: 'mail.template', viewTypes: ['list', 'form'] },
+  { xmlId: 'action_subtypes', type: 'window', name: 'Message Subtypes', model: 'mail.message.subtype', viewTypes: ['list', 'form'] },
+];
+
+export const mailMenus: ModuleManifest['menus'] = [
+  { xmlId: 'menu_email', name: 'Discuss', parent: 'menu_technical', sequence: 20, groups: [SYSTEM] },
+  { xmlId: 'menu_activity_types', name: 'Activity Types', parent: 'menu_email', action: 'action_activity_types', sequence: 1 },
+  { xmlId: 'menu_templates', name: 'Email Templates', parent: 'menu_email', action: 'action_templates', sequence: 2 },
+  { xmlId: 'menu_subtypes', name: 'Subtypes', parent: 'menu_email', action: 'action_subtypes', sequence: 3 },
+];
+
+/**
+ * Compatibility alias: mail models, access, rules, data, actions and menus are bundled in `base`
+ * so core-only (`NEXA_MODULES=base`) supports mail templates and chatter.
+ */
 export const mailModule: ModuleManifest = {
   name: 'mail',
   version: '1.0.0',
   summary: 'Chatter, activities, templates, outgoing mail and inbound aliases',
   depends: ['base'],
-  models: mailModels,
-  access: mailAccess,
-  rules: mailRules,
   hooks: {
     async uninstall(env) {
       await tenantDriver(env).query({
@@ -228,23 +251,4 @@ export const mailModule: ModuleManifest = {
       });
     },
   },
-  data: [
-    { xmlId: 'mt_comment', model: 'mail.message.subtype', values: { name: 'Discussions', sequence: 0, internal: false, default: true } },
-    { xmlId: 'mt_note', model: 'mail.message.subtype', values: { name: 'Note', sequence: 100, internal: true, default: false } },
-    { xmlId: 'mt_activities', model: 'mail.message.subtype', values: { name: 'Activities', sequence: 90, internal: true, default: true } },
-    { xmlId: 'mail_activity_data_todo', model: 'mail.activity.type', values: { name: 'To-Do', sequence: 1, delay_count: 5, delay_unit: 'days' }, noUpdate: true },
-    { xmlId: 'mail_activity_data_call', model: 'mail.activity.type', values: { name: 'Call', sequence: 2, delay_count: 2, delay_unit: 'days' }, noUpdate: true },
-    { xmlId: 'mail_activity_data_meeting', model: 'mail.activity.type', values: { name: 'Meeting', sequence: 3 }, noUpdate: true },
-  ],
-  actions: [
-    { xmlId: 'action_activity_types', type: 'window', name: 'Activity Types', model: 'mail.activity.type', viewTypes: ['list', 'form'] },
-    { xmlId: 'action_templates', type: 'window', name: 'Email Templates', model: 'mail.template', viewTypes: ['list', 'form'] },
-    { xmlId: 'action_subtypes', type: 'window', name: 'Message Subtypes', model: 'mail.message.subtype', viewTypes: ['list', 'form'] },
-  ],
-  menus: [
-    { xmlId: 'menu_email', name: 'Discuss', parent: 'base.menu_technical', sequence: 20, groups: [SYSTEM] },
-    { xmlId: 'menu_activity_types', name: 'Activity Types', parent: 'menu_email', action: 'action_activity_types', sequence: 1 },
-    { xmlId: 'menu_templates', name: 'Email Templates', parent: 'menu_email', action: 'action_templates', sequence: 2 },
-    { xmlId: 'menu_subtypes', name: 'Subtypes', parent: 'menu_email', action: 'action_subtypes', sequence: 3 },
-  ],
 };

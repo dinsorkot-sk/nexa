@@ -61,8 +61,8 @@ class Refusal {
 
 function mapLockError(err: unknown): unknown {
   const code = (err as { code?: string }).code;
-  if (code === '55P03') return new ConcurrencyError('The record is locked by another operation; try again');
-  if (code === '40P01') return new ConcurrencyError('Concurrent update conflict (deadlock); try again');
+  if (code === '55P03') return new ConcurrencyError('The record is locked by another operation; try again', { cause: err });
+  if (code === '40P01') return new ConcurrencyError('Concurrent update conflict (deadlock); try again', { cause: err });
   return err;
 }
 async function lockErrors<T>(fn: () => Promise<T>): Promise<T> {

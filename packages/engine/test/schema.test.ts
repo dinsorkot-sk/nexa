@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  EngineError, MetadataStore, PgliteTenantManager, ValidationError, applyMigration, indexName, planMigration,
+  EngineError, MetadataStore, PgliteTenantManager, ValidationError, applyMigration, columnType, indexName, planMigration,
   type ModelDef, type TenantHandle,
 } from '../src/index.js';
 
@@ -126,5 +126,46 @@ describe('metadata store', () => {
     expect(h2.registry.get('res.partner').fields.has('x_nickname')).toBe(false);
     expect(await columns(h2, 'res_partner')).not.toContain('x_nickname');
     expect(await MetadataStore.for(h2).list()).toEqual([]);
+  });
+
+  it('maps float without digits (or with string digits) to NUMERIC and migrates DOUBLE PRECISION non-destructively', async () => {
+    expect(columnType({ type: 'float' })).toBe('NUMERIC');
+    expect(columnType({ type: 'float', digits: 'Product Price' })).toBe('NUMERIC');
+    expect(columnType({ type: 'float', digits: [10, 4] })).toBe('NUMERIC(10,4)');
+
+    await meta.addField('x_book', 'x_weight', { type: 'float' });
+    await meta.addField('x_book', 'x_rating', { type: 'float', digits: 'Product Price' });
+
+    const colTypes = await h.driver.query<{ column_name: string; data_type: string; numeric_precision: number | null }>({
+      text: `SELECT column_name, data_type, numeric_precision FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'x_book' AND column_name IN ('x_weight', 'x_rating')`,
+      params: [],
+    });
+    expect(colTypes).toEqual(expect.arrayContaining([
+      { column_name: 'x_weight', data_type: 'numeric', numeric_precision: null },
+      { column_name: 'x_rating', data_type: 'numeric', numeric_precision: null },
+    ]));
+
+    const book = await env().model('x_book').create({ x_title: 'FloatTest', x_weight: 1.25, x_rating: 4.5 });
+    const [row] = await book.read(['x_weight', 'x_rating']);
+    expect(typeof row.x_weight).toBe('number');
+    expect(row.x_weight).toBe(1.25);
+    expect(typeof row.x_rating).toBe('number');
+    expect(row.x_rating).toBe(4.5);
+
+    // Simulate a legacy DOUBLE PRECISION column and verify lossless non-destructive migration to NUMERIC
+    await h.driver.query({ text: 'ALTER TABLE x_book ALTER COLUMN x_weight TYPE DOUBLE PRECISION USING x_weight::DOUBLE PRECISION', params: [] });
+    const plan = await planMigration(h.registry, h.driver);
+    expect(plan.ops).toContainEqual({
+      kind: 'alter_type', table: 'x_book', column: 'x_weight', from: 'double precision', to: 'NUMERIC', destructive: false,
+    });
+    await applyMigration(plan, h.driver);
+
+    const [migrated] = await h.driver.query<{ data_type: string }>({
+      text: `SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x_book' AND column_name = 'x_weight'`,
+      params: [],
+    });
+    expect(migrated.data_type).toBe('numeric');
+    expect((await book.read(['x_weight']))[0].x_weight).toBe(1.25);
   });
 });

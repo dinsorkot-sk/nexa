@@ -217,7 +217,7 @@ describe('field model', () => {
     const updated = resolveModels([{ ...definitions[0], fields: { ...definitions[0].fields, quantity: { type: 'float', digits: [9, 3] } } }, definitions[1], ...definitions.slice(2)]);
     expect((await planMigration(updated, h.driver)).ops).toContainEqual(expect.objectContaining({ kind: 'alter_type', column: 'quantity', to: 'NUMERIC(9,3)', destructive: true }));
     const noDigits = resolveModels([{ ...definitions[0], fields: { ...definitions[0].fields, quantity: { type: 'float' } } }, definitions[1], ...definitions.slice(2)]);
-    expect((await planMigration(noDigits, h.driver)).ops).toContainEqual(expect.objectContaining({ kind: 'alter_type', column: 'quantity', to: 'DOUBLE PRECISION', destructive: true }));
+    expect((await planMigration(noDigits, h.driver)).ops).toContainEqual(expect.objectContaining({ kind: 'alter_type', column: 'quantity', to: 'NUMERIC', destructive: true }));
 
     await h.driver.query({ text: `ALTER TABLE x_item ALTER COLUMN title TYPE TEXT USING title->>'en_US'`, params: [] });
     await expect(syncSchema(h.registry, h.driver)).rejects.toThrow(/explicitly approved migration/);
