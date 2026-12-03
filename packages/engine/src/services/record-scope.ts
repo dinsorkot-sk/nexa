@@ -1,7 +1,9 @@
-import { AccessError, ValidationError, type Env } from '../contracts/index.js';
+import { AccessError, ValidationError, type Env, type FieldType } from '../contracts/index.js';
 import { extractDependencies, type ExprValue } from '../expr/index.js';
-import { evaluateEnvExpression } from '../orm/expr-helpers.js';
+import { evaluateEnvExpression, registerExpressionHelper } from '../orm/expr-helpers.js';
 import type { EnvImpl } from '../orm/env.js';
+import { isColumn } from '../orm/registry.js';
+import { hiddenFields, userSecurity } from '../security/access.js';
 
 /** Record-evaluation helpers shared by server actions and future policy/transition/match code. */
 
@@ -154,3 +156,76 @@ export async function evaluateFor(env: Env, source: string, record: Record<strin
   const scope = await relationalScope(env, source, record, options);
   return evaluateEnvExpression(env, source, { ...scope, record: scope }, readOnly);
 }
+
+const RULE_COLUMNS = ['branch', 'category', 'date_from', 'date_to'] as const;
+const RULE_COLUMN_TYPES: readonly (readonly FieldType[])[] = [
+  ['many2one'], ['char', 'selection', 'many2one'], ['char', 'selection', 'many2one'], ['date'], ['date'],
+];
+
+function lookupKey(value: ExprValue | undefined, type: FieldType): boolean {
+  return type === 'many2one'
+    ? typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2_147_483_647
+    : typeof value === 'string' && value.length > 0 && value.length <= 128;
+}
+
+/**
+ * rule_lookup(model, company, branch, category, day, field = 'id', columns = RULE_COLUMNS)
+ * Returns one stored field of the unique readable rule for [date_from, date_to).
+ * Optional columns are four local field names in branch / category / start / end order.
+ * The owner field is the registry's company_id, or x_company_id on a custom model
+ * without company_id.
+ * Uses the caller's active companies, ACL, record rules and ordinary active filter.
+ */
+registerExpressionHelper('rule_lookup', {
+  resolve: async (env, args) => {
+    const [model, company, branch, category, date, output = 'id', columns = RULE_COLUMNS] = args;
+    if (args.length < 5 || args.length > 7 || typeof model !== 'string' || typeof output !== 'string'
+      || !Array.isArray(columns) || columns.length !== RULE_COLUMNS.length || new Set(columns).size !== RULE_COLUMNS.length
+      || !lookupKey(company, 'many2one')) {
+      throw new ValidationError('Invalid rule_lookup arguments');
+    }
+    const day = typeof date === 'string' ? date.replace(/T00:00:00\.000Z$/, '') : '';
+    const parsed = new Date(`${day}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith('0000-')
+      || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day) {
+      throw new ValidationError('rule_lookup requires a valid calendar date');
+    }
+
+    const impl = env as EnvImpl;
+    if (!env.su && !(await userSecurity(impl)).companyIds.includes(company as number)) {
+      throw new AccessError('Rule lookup company is not allowed');
+    }
+    const meta = impl.registry.get(model);
+    const companyField = meta.def.origin === 'custom' && !meta.fields.has('company_id') ? 'x_company_id' : 'company_id';
+    if (columns.includes(companyField)) throw new ValidationError('Rule lookup owner cannot be a configurable selector');
+    const hidden = await hiddenFields(impl, model);
+    const fields = [companyField, ...columns].map((name, index) => {
+      if (typeof name === 'string' && hidden.has(name)) throw new AccessError(`Field '${model}.${name}' is restricted`);
+      const field = typeof name === 'string' ? meta.fields.get(name) : undefined;
+      if (!field || !isColumn(field) || field.translate
+        || !RULE_COLUMN_TYPES[index]!.includes(field.type) || (index === 0 && field.comodel !== 'res.company')) {
+        throw new ValidationError('Invalid rule_lookup selector column');
+      }
+      return field;
+    });
+    if (!lookupKey(branch, fields[1]!.type) || !lookupKey(category, fields[2]!.type)) {
+      throw new ValidationError('Invalid rule_lookup branch or category');
+    }
+    if (output !== 'id') {
+      const field = meta.fields.get(output);
+      if (!field || !isColumn(field) || field.type === 'binary' || field.type === 'json') {
+        throw new ValidationError('rule_lookup result must be a stored scalar or many2one field');
+      }
+    }
+
+    const [, branchField, categoryField, fromField, toField] = fields;
+    const rules = await env.model(model).search([
+      [companyField!, '=', company], [branchField!.name, '=', branch], [categoryField!.name, '=', category],
+      [fromField!.name, '<=', day], [toField!.name, '>', day],
+    ], { limit: 2, order: 'id' });
+    if (rules.ids.length !== 1) throw new ValidationError('rule_lookup requires exactly one matching rule');
+    const [row] = await rules.read([output]);
+    if (!row || !Object.hasOwn(row, output)) throw new AccessError('Rule lookup result is not readable');
+    return jsonValue(row[output]);
+  },
+});
