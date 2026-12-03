@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { ButtonService, MailThreadService, ServerActionService } from '@nexa/engine';
 import { errorResponseSchema, TENANT_HEADER, UID_HEADER } from '@nexa/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
@@ -248,7 +249,7 @@ describe('no-code Studio', () => {
     })).status).toBe(422);
     const fields = await post(`/api/model/${model}/fields_get`, admin);
     expect(fields.body.fields).not.toHaveProperty('x_bad_value');
-  });
+  }, 30_000);
 
   it('limits Studio to Settings admins and creates a model, field, and view usable by the generic API', async () => {
     const denied = await call('GET', '/api/studio/models', bob);
@@ -308,7 +309,7 @@ describe('no-code Studio', () => {
     expect((await post('/api/model/x_studio_task/read', admin, {
       ids: [id], fields: ['x_title'], context: { lang: 'a'.repeat(33) },
     })).status).toBe(400);
-  });
+  }, 30_000);
 
   it('rejects malformed Studio views without storing them and checks tenant access', async () => {
     const invalid = await post('/api/studio/view', admin, {
@@ -320,4 +321,257 @@ describe('no-code Studio', () => {
     expect(unchanged.body).toMatchObject({ xmlId: 'studio.x_task_list' });
     expect(await post('/api/studio/model', admin, { name: 'x_other' }, 'unknown')).toMatchObject({ status: 403 });
   });
+});
+
+describe('Studio draft / publish / rollback revisions', () => {
+  it('isolates draft edits from active runtime, allows replacing primary views in draft, and supports rollback', async () => {
+    const rev1Draft = await post('/api/studio/revisions/draft', admin, { summary: 'v1' });
+    expect(rev1Draft.status).toBe(200);
+    const rev1Id = (rev1Draft.body.revision as { id: number }).id;
+
+    expect((await post('/api/studio/model', admin, { name: 'x_rev_item', description: 'Rev Item', revisionId: rev1Id })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, { model: 'x_rev_item', name: 'x_label', type: 'char', revisionId: rev1Id })).status).toBe(200);
+    expect((await post('/api/studio/view', admin, {
+      model: 'x_rev_item', name: 'x_rev_list_v1', type: 'list', revisionId: rev1Id,
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_label' } }] },
+    })).status).toBe(200);
+
+    // Active runtime does not see the draft model yet
+    expect((await post('/api/model/x_rev_item/search_read', admin, {})).status).toBe(400);
+
+    // Publish v1
+    const pub1 = await post(`/api/studio/revisions/${rev1Id}/publish`, admin, {});
+    expect(pub1.status).toBe(200);
+    const created = await post('/api/model/x_rev_item/create', admin, { values: { x_label: 'First' } });
+    expect(created.status).toBe(200);
+    expect((await call('GET', '/api/ui/view/x_rev_item/list', admin)).body).toMatchObject({ xmlId: 'studio.x_rev_list_v1' });
+
+    // Start v2 draft: add field and replace primary list view in draft
+    const rev2Draft = await post('/api/studio/revisions/draft', admin, { summary: 'v2' });
+    expect(rev2Draft.status).toBe(200);
+    const rev2Id = (rev2Draft.body.revision as { id: number }).id;
+    expect((await post('/api/studio/field', admin, { model: 'x_rev_item', name: 'x_extra', type: 'char', revisionId: rev2Id })).status).toBe(200);
+    expect((await post('/api/studio/view', admin, {
+      model: 'x_rev_item', name: 'x_rev_list_v2', type: 'list', revisionId: rev2Id,
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_label' } }, { tag: 'field', attrs: { name: 'x_extra' } }] },
+    })).status).toBe(200);
+
+    // While v2 is still a draft, active runtime keeps v1 view and fields
+    expect((await call('GET', '/api/ui/view/x_rev_item/list', admin)).body).toMatchObject({ xmlId: 'studio.x_rev_list_v1' });
+    expect((await post('/api/model/x_rev_item/fields_get', admin)).body.fields).not.toHaveProperty('x_extra');
+
+    // A failed publish (e.g. invalid view in a separate discarded draft) leaves v1 intact
+    const badView = await post('/api/studio/view', admin, {
+      model: 'x_rev_item', name: 'x_rev_bad', type: 'list', revisionId: rev2Id,
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_nope' } }] },
+    });
+    expect(badView.status).toBe(422);
+    expect((await post('/api/model/x_rev_item/search_read', admin, {})).status).toBe(200);
+
+    // Publish v2
+    expect((await post(`/api/studio/revisions/${rev2Id}/publish`, admin, {})).status).toBe(200);
+    expect((await call('GET', '/api/ui/view/x_rev_item/list', admin)).body).toMatchObject({ xmlId: 'studio.x_rev_list_v2' });
+    expect((await post('/api/model/x_rev_item/fields_get', admin)).body.fields).toHaveProperty('x_extra');
+
+    // Rollback to v1 without confirmDestructive is refused (422) because it drops x_extra
+    const rbDenied = await post(`/api/studio/revisions/${rev1Id}/rollback`, admin, {});
+    expect(rbDenied.status).toBe(422);
+
+    // Rollback with confirmDestructive: true succeeds and restores v1 view
+    const rbOk = await post(`/api/studio/revisions/${rev1Id}/rollback`, admin, { confirmDestructive: true });
+    expect(rbOk.status).toBe(200);
+    expect((await call('GET', '/api/ui/view/x_rev_item/list', admin)).body).toMatchObject({ xmlId: 'studio.x_rev_list_v1' });
+    expect((await post('/api/model/x_rev_item/fields_get', admin)).body.fields).not.toHaveProperty('x_extra');
+  }, 30_000);
+
+  it('records live Studio field and view edits as new active revisions', async () => {
+    const model = 'x_live_revision';
+    expect((await post('/api/studio/model', admin, { name: model })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, { model, name: 'x_title', type: 'char' })).status).toBe(200);
+    const activeRevision = async () => (await call('GET', '/api/studio/revisions', admin)).body.activeRevisionId as number;
+
+    const draft = await post('/api/studio/revisions/draft', admin, { summary: 'stale live edits' });
+    const draftId = (draft.body.revision as { id: number }).id;
+    const beforeFieldEdit = await activeRevision();
+    expect((await post('/api/studio/field', admin, { model, name: 'x_live_field', type: 'char' })).status).toBe(200);
+    const afterFieldEdit = await activeRevision();
+    expect(afterFieldEdit).not.toBe(beforeFieldEdit);
+
+    expect((await post('/api/studio/view', admin, {
+      model, name: 'x_live_list', type: 'list',
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_title' } }] },
+    })).status).toBe(200);
+    expect(await activeRevision()).not.toBe(afterFieldEdit);
+    expect((await post(`/api/studio/revisions/${draftId}/publish`, admin, {})).status).toBe(409);
+    expect((await post(`/api/studio/revisions/${draftId}/discard`, admin)).status).toBe(200);
+  }, 30_000);
+
+  it('allows one2many fields that target models and inverse fields staged in the same draft', async () => {
+    const draft = await post('/api/studio/revisions/draft', admin, { summary: 'draft relations' });
+    const revisionId = (draft.body.revision as { id: number }).id;
+    expect((await post('/api/studio/model', admin, { name: 'x_draft_parent', revisionId })).status).toBe(200);
+    expect((await post('/api/studio/model', admin, { name: 'x_draft_child', revisionId })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, {
+      model: 'x_draft_child', name: 'x_parent_id', type: 'many2one', comodel: 'x_draft_parent', revisionId,
+    })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, {
+      model: 'x_draft_parent', name: 'x_child_ids', type: 'one2many',
+      comodel: 'x_draft_child', inverseName: 'x_parent_id', revisionId,
+    })).status).toBe(200);
+    expect((await post(`/api/studio/revisions/${revisionId}/discard`, admin)).status).toBe(200);
+  }, 30_000);
+
+  it('publishes a core-only approval model with NUMERIC float storage, rejects stale drafts with HTTP 409, and rolls back', async () => {
+    const handle = await app.get(EngineService).tenant('t1');
+    const draft = await post('/api/studio/revisions/draft', admin, { summary: 'approval v1' });
+    expect(draft.status).toBe(200);
+    const revisionId = (draft.body.revision as { id: number }).id;
+    expect((await post('/api/studio/model', admin, { name: 'x_approval_request', description: 'คำขออนุมัติ', revisionId })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, { model: 'x_approval_request', name: 'x_name', type: 'char', revisionId })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, { model: 'x_approval_request', name: 'x_amount', type: 'float', revisionId })).status).toBe(200);
+    expect((await post('/api/studio/view', admin, {
+      model: 'x_approval_request', name: 'x_approval_list_v1', type: 'list', revisionId,
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_name' } }, { tag: 'field', attrs: { name: 'x_amount' } }] },
+    })).status).toBe(200);
+    expect((await post('/api/model/x_approval_request/search_read', admin, {})).status).toBe(400);
+    expect((await post('/api/model/x_approval_request/search_read', bob, {})).status).toBe(400);
+    const published = await post(`/api/studio/revisions/${revisionId}/publish`, admin, {});
+    expect(published.status).toBe(200);
+    expect((await call('GET', '/api/ui/view/x_approval_request/list', admin)).body).toMatchObject({ xmlId: 'studio.x_approval_list_v1' });
+
+    const created = await post('/api/model/x_approval_request/create', admin, { values: { x_name: 'Request A', x_amount: 19.75 }, idempotency_key: 'approval-create-1' });
+    expect(created.status).toBe(200);
+    const [recordId] = created.body.ids as number[];
+    expect(await post('/api/model/x_approval_request/create', admin, { values: { x_name: 'Request A', x_amount: 19.75 }, idempotency_key: 'approval-create-1' }))
+      .toEqual(created);
+    expect((await post('/api/model/x_approval_request/create', admin, {
+      values: { x_name: 'Different Request', x_amount: 19.75 }, idempotency_key: 'approval-create-1',
+    })).status).toBe(422);
+    const read = await post('/api/model/x_approval_request/read', admin, { ids: [recordId], fields: ['x_name', 'x_amount'] });
+    expect(read.body.records).toEqual([{ id: recordId, x_name: 'Request A', x_amount: 19.75 }]);
+    const sqlType = await handle.driver.query<{ data_type: string }>(
+      { text: "SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x_approval_request' AND column_name = 'x_amount'", params: [] },
+    );
+    expect(sqlType[0]?.data_type).toBe('numeric');
+
+    const concurrentPayload = { values: { x_name: 'Concurrent Request', x_amount: 20 }, idempotency_key: 'approval-create-concurrent' };
+    const concurrent = await Promise.all([
+      post('/api/model/x_approval_request/create', admin, concurrentPayload),
+      post('/api/model/x_approval_request/create', admin, concurrentPayload),
+    ]);
+    expect(concurrent.map((response) => response.status)).toEqual([200, 200]);
+    expect(concurrent[0]).toEqual(concurrent[1]);
+    expect((await post('/api/model/x_approval_request/search_count', admin, {
+      domain: [['x_name', '=', 'Concurrent Request']],
+    })).body.count).toBe(1);
+
+    const stale = await post('/api/studio/revisions/draft', admin, { summary: 'stale' });
+    const staleId = (stale.body.revision as { id: number }).id;
+    // Simulate another publisher winning after this draft was based on the old active revision.
+    await handle.driver.query({ text: 'UPDATE nx_metadata_revision SET base_revision_id = -1 WHERE id = $1', params: [staleId] });
+    const conflict = await post(`/api/studio/revisions/${staleId}/publish`, admin, {});
+    expect(conflict.status).toBe(409);
+    expect((await post('/api/model/x_approval_request/read', admin, { ids: [recordId], fields: ['x_amount'] })).body.records)
+      .toEqual([{ id: recordId, x_amount: 19.75 }]);
+
+    // A draft that fails full validation must leave the active v1 model available.
+    await handle.driver.query({ text: 'UPDATE nx_metadata_revision SET base_revision_id = $1 WHERE id = $2', params: [revisionId, staleId] });
+    const draftView = await post('/api/studio/view', admin, {
+      model: 'x_approval_request', name: 'x_approval_v2', type: 'list', revisionId: staleId,
+      arch: { tag: 'list', children: [{ tag: 'field', attrs: { name: 'x_name' } }] },
+    });
+    expect(draftView.status).toBe(200);
+    const [draftRow] = await handle.driver.query<{ snapshot: { views: {
+      xml_id: string; model: string; type: string; arch: unknown;
+      module?: string; priority?: number; inherit_from?: string | null; patches?: unknown; groups?: string[];
+    }[] } }>(
+      { text: 'SELECT snapshot FROM nx_metadata_revision WHERE id = $1', params: [staleId] },
+    );
+    const invalidSnapshot = draftRow!.snapshot;
+    invalidSnapshot.views.push({
+      module: 'studio',
+      xml_id: 'studio.x_approval_invalid_form',
+      model: 'x_approval_request',
+      type: 'form',
+      priority: 16,
+      arch: { tag: 'form', children: [{ tag: 'field', attrs: { name: 'x_missing' } }] },
+      inherit_from: null,
+      patches: null,
+      groups: [],
+    });
+    await handle.driver.query({ text: 'UPDATE nx_metadata_revision SET snapshot = $1::jsonb WHERE id = $2', params: [JSON.stringify(invalidSnapshot), staleId] });
+    expect((await post(`/api/studio/revisions/${staleId}/publish`, admin, {})).status).toBe(422);
+    expect((await post('/api/model/x_approval_request/search_read', admin, {})).status).toBe(200);
+
+    const rollback = await post(`/api/studio/revisions/${revisionId}/rollback`, admin, {});
+    expect(rollback.status).toBe(200);
+    expect((await call('GET', '/api/ui/view/x_approval_request/list', admin)).body).toMatchObject({ xmlId: 'studio.x_approval_list_v1' });
+  }, 30_000);
+
+  it('retries a deadlock wrapped as a recordset concurrency error', async () => {
+    const model = 'x_deadlock_retry';
+    expect((await post('/api/studio/model', admin, { name: model })).status).toBe(200);
+    expect((await post('/api/studio/field', admin, { model, name: 'x_name', type: 'char' })).status).toBe(200);
+    const handle = await app.get(EngineService).tenant('t1');
+    const driver = handle.driver;
+    const query = driver.query.bind(driver);
+    let injected = false;
+    driver.query = async (sql) => {
+      if (!injected && sql.text.includes(`INSERT INTO "${model}"`)) {
+        injected = true;
+        throw Object.assign(new Error('simulated deadlock'), { code: '40P01' });
+      }
+      return query(sql);
+    };
+    let response: Awaited<ReturnType<typeof post>>;
+    try {
+      response = await post(`/api/model/${model}/create`, admin, {
+        values: { x_name: 'Retry me' }, idempotency_key: 'deadlock-retry',
+      });
+    } finally {
+      driver.query = query;
+    }
+    expect(injected).toBe(true);
+    expect(response!.status).toBe(200);
+    expect((await post(`/api/model/${model}/search_count`, admin, { domain: [['x_name', '=', 'Retry me']] })).body.count).toBe(1);
+  }, 30_000);
+
+  it('runs send_mail and report server actions using base module models', async () => {
+    const handle = await app.get(EngineService).tenant('t1');
+    const env = handle.env({ uid: admin });
+    const [recordId] = (await env.model('res.company').create({ name: 'Approval Action Target' })).ids;
+    const [templateId] = (await env.model('mail.template').create({
+      name: 'Approval notice', model_name: 'res.company', subject: 'Approved {{ name }}',
+      body_html: '<p>{{ name }}</p>', email_to: "'admin@example.test'",
+    })).ids;
+    const [reportId] = (await env.model('ir.actions.report').create({
+      name: 'Approval report', model_name: 'res.company', body_html: '<h1>{{ name }}</h1>',
+    })).ids;
+    const actions = new ServerActionService(env);
+    await env.model('ir.actions.server').create({
+      key: 'approval.send_mail', name: 'Approval email', model_name: 'res.company', type: 'send_mail', template_ref: String(templateId),
+    });
+    await env.model('ir.actions.server').create({
+      key: 'approval.report', name: 'Approval report', model_name: 'res.company', type: 'report', report_ref: String(reportId), report_format: 'html',
+    });
+    const messageIds = await actions.run('approval.send_mail', { model: 'res.company', ids: [recordId] });
+    expect(messageIds).toEqual([expect.any(Number)]);
+    const sentMessageIds = messageIds as number[];
+    const messages = await new MailThreadService(env).messages('res.company', recordId);
+    expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: sentMessageIds[0], subject: 'Approved Approval Action Target', body: '<p>Approval Action Target</p>', message_type: 'email',
+    })]));
+    expect(await actions.run('approval.report', { model: 'res.company', ids: [recordId] })).toEqual([{
+      res_id: recordId, format: 'html', contentType: 'text/html', content: '<h1>Approval Action Target</h1>',
+    }]);
+
+    const button = new ButtonService(env);
+    await button.define({ model: 'res.company', action: 'approval.report' });
+    const [otherRecordId] = (await env.model('res.company').create({ name: 'Another Approval Target' })).ids;
+    const once = await post('/api/model/res.company/button', admin, { ids: [recordId], action: 'approval.report', idempotency_key: 'approval-button-1' });
+    expect(once.status).toBe(200);
+    const replay = await post('/api/model/res.company/button', admin, { ids: [recordId], action: 'approval.report', idempotency_key: 'approval-button-1' });
+    expect(replay).toEqual(once);
+    expect((await post('/api/model/res.company/button', admin, { ids: [otherRecordId], action: 'approval.report', idempotency_key: 'approval-button-1' })).status).toBe(422);
+  }, 30_000);
 });

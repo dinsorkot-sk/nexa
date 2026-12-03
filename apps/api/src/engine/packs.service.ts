@@ -1,13 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConfigParameterService, ExternalIdService, MetadataStore, ModuleService, parseSelector, validateViews, ValidationError, VIEW_TYPES, type Env, type EnvImpl, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { AccessError, applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConcurrencyError, ConfigParameterService, EngineError, EnvImpl, ExternalIdService, MetadataStore, ModelRegistry, ModuleService, PgDriver, RecordsetImpl, parseSelector, resolveModels, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
+import { loadEngineConfig } from './config';
 import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel, studioRecName } from './studio-ops';
 
 /** Built-in starter packs shipped with the API (apps/api/packs/*.json). */
 const PACK_DIR = join(__dirname, '..', '..', 'packs');
 const PACK_NAME = /^[a-z][a-z0-9_]{0,40}$/;
+const COMPANY_SUFFIX = /_c[0-9]+$/;
 const RECORD_ID = /^[a-z0-9][a-z0-9_]{0,150}$/;
 const MAX_STEPS = 2000;
 /** largest JSON (characters) of one stored domain, context or view arch */
@@ -32,6 +34,37 @@ function nestsDeeperThan(value: unknown, max: number): boolean {
   return false;
 }
 const MAX_ARCH_DEPTH = 16;
+const packVersion = z.string().max(40).regex(/^[0-9]+(\.[0-9]+){0,3}$/);
+const packSearch = z.strictObject({ model: modelName, domain: z.array(z.unknown()).max(20) });
+
+async function resolvePackValue(
+  value: unknown, path: string, params: Record<string, number>,
+  ref: (raw: string, path: string) => Promise<number>, search: (arg: unknown, path: string) => Promise<number>,
+): Promise<unknown> {
+  const resolve = (v: unknown, at: string) => resolvePackValue(v, at, params, ref, search);
+  if (Array.isArray(value)) return Promise.all(value.map((v, i) => resolve(v, `${path}[${i}]`)));
+  if (value === null || typeof value !== 'object') return value;
+  const entries = Object.entries(value);
+  if (entries.length === 1) {
+    const [key, arg] = entries[0]!;
+    if (key === '$param') {
+      if (typeof arg !== 'string' || !Object.hasOwn(params, arg)) throw new ValidationError(`${path}: unknown parameter '${String(arg)}'`);
+      return params[arg];
+    }
+    if (key === '$jsonText') return JSON.stringify(await resolve(arg, path));
+    if (key === '$ref') {
+      if (typeof arg !== 'string' || !arg) throw new ValidationError(`${path}: $ref needs an external id`);
+      return ref(arg, path);
+    }
+    if (key === '$search') return search(arg, path);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, child] of entries) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new ValidationError(`${path}: invalid key '${key}'`);
+    out[key] = await resolve(child, `${path}.${key}`);
+  }
+  return out;
+}
 
 const recordStep = z.strictObject({
   id: z.string().regex(RECORD_ID),
@@ -136,10 +169,10 @@ const step = z.union([
   z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
 const packSchema = z.strictObject({
-  name: z.string().regex(PACK_NAME),
-  version: z.string().max(40),
+  name: z.string().regex(PACK_NAME).refine((name) => !COMPANY_SUFFIX.test(name), { message: "Pack name cannot end with the reserved company suffix _c<number>" }),
+  version: packVersion,
   /** tenants that applied an older version than this cannot be upgraded in place: they are refused */
-  freshFrom: z.string().regex(/^[0-9]+(\.[0-9]+){0,3}$/).optional(),
+  freshFrom: packVersion.optional(),
   title: z.string().max(200),
   description: z.string().max(2000),
   modules: z.array(z.string().max(80)).max(50),
@@ -160,13 +193,79 @@ export interface PackResult {
   updated: number; unchanged: number;
 }
 
+type PackStep = StarterPack['steps'][number];
+
+function stepLabel(step: PackStep, index: number): string {
+  const label = 'model' in step ? `model ${step.model.name}`
+    : 'field' in step ? `field ${step.field.model}.${step.field.name}`
+    : 'recName' in step ? `recName ${step.recName.model}`
+    : 'record' in step ? `record ${step.record.id}`
+    : 'menu' in step ? `menu ${step.menu.id}`
+    : 'view' in step ? `view ${step.view.id}` : `update ${step.update.model}`;
+  return `step ${index + 1} (${label})`;
+}
+
+function packFailure(pack: StarterPack, stage: string, completed: number, err: unknown): Error {
+  const progress = completed === 0 ? 'no steps completed' : `completed steps 1-${completed} of ${pack.steps.length}`;
+  const prefix = `Pack '${pack.name}' failed at ${stage}; ${progress}`;
+  if (err instanceof EngineError) {
+    const ErrorType = err.constructor as typeof EngineError;
+    return new ErrorType(`${prefix}: ${err.message}`, { cause: err });
+  }
+  return new InternalServerErrorException(`${prefix}: Internal server error`, { cause: err });
+}
+
+function recordNamespace(record: { id: string; perCompany?: boolean }, module: string, companyModule: string | undefined, where: string): string {
+  const ns = record.perCompany ? companyModule : module;
+  if (!ns) throw new ValidationError(`${where}: per-company record '${record.id}' needs the 'company' parameter`);
+  return ns;
+}
+
+function packRefCandidates(raw: string, module: string, companyModule?: string): [string, string][] {
+  if (raw.includes('.')) return [[raw.slice(0, raw.indexOf('.')), raw.slice(raw.indexOf('.') + 1)]];
+  return [...(companyModule ? [[companyModule, raw] as [string, string]] : []), [module, raw]];
+}
+
+/** A hidden record must not be mistaken for a deleted one and silently get a new id. */
+async function boundRecord(env: Env, ids: ExternalIdService, module: string, id: string, model: string): Promise<number | undefined> {
+  const bound = await ids.lookup(module, id);
+  if (!bound) return undefined;
+  if (bound.model !== model) throw new ValidationError(`External id '${module}.${id}' is already bound to '${bound.model}', expected '${model}'`);
+  const domain = [['id', '=', bound.resId]] as const;
+  const records = env.withContext({ activeTest: false });
+  if ((await records.model(model).search(domain)).ids.length) return bound.resId;
+  if ((await records.sudo().model(model).search(domain)).ids.length) throw new AccessError(`Pack record '${module}.${id}' is not readable`);
+  return undefined;
+}
+
+function checkFieldDefinition(f: z.infer<typeof studioField>, existing: NonNullable<ReturnType<ResolvedModel['fields']['get']>>, where: string): void {
+  const same = existing.type === f.type && f.comodel === existing.comodel && f.inverseName === existing.inverseName
+    && f.computeExpr === existing.computeExpr && Boolean(f.required) === Boolean(existing.required)
+    && Boolean(f.companyDependent) === Boolean(existing.companyDependent)
+    && sameJson((f.selection ?? []).map(([key]) => key), (existing.selection ?? []).map(([key]) => key));
+  if (!same) throw new ValidationError(`${where}: field '${f.model}.${f.name}' exists with a different definition`);
+}
+
+function packField(meta: ResolvedModel | undefined, name: string) {
+  return meta?.fields.get(name) ?? meta?.companyDependentFields?.get(name);
+}
+
+async function recordPackVersion(env: Env, key: string, version: string): Promise<void> {
+  await env.transaction(async (tx) => {
+    await (tx as EnvImpl).db.query({ text: 'SELECT pg_advisory_xact_lock(hashtext($1))', params: [`nx.pack.version:${key}`] });
+    const config = new ConfigParameterService(tx);
+    const recorded = await config.get(key);
+    if (recorded === null || compareVersions(recorded, version) < 0) await config.set(key, version);
+  });
+}
+
 /**
  * Applies a declarative starter pack with the caller's own rights (a Settings administrator):
  * Studio models and fields go through the same checks as the Studio endpoints, records through
  * the ORM (ACL, record rules, constraints and policy guards apply). Re-applying is idempotent:
  * existing models and fields are kept, records are found again by their external id
  * (`pack_<name>.<id>`, per company `pack_<name>_c<company>.<id>`) and rewritten unless `noupdate`.
- * Each step commits on its own; after a failure, fix the cause and apply again.
+ * Each step commits on its own; after a failure, fix the cause and replay the same pack and parameters.
  */
 @Injectable()
 export class PacksService {
@@ -192,6 +291,7 @@ export class PacksService {
    * steps need an Env that sees the new models and fields.
    */
   async apply(handle: TenantHandle, freshEnv: () => Promise<Env>, pack: StarterPack, params: Record<string, number>): Promise<PackResult> {
+    if (COMPANY_SUFFIX.test(pack.name)) throw new ValidationError('Pack name cannot end with the reserved company suffix _c<number>');
     const key = `${handle.tenant}:${pack.name}`;
     const previous = this.applyLocks.get(key) ?? Promise.resolve();
     let complete!: () => void;
@@ -199,21 +299,43 @@ export class PacksService {
     this.applyLocks.set(key, current);
     await previous;
     try {
-      return await this.applyLocked(handle, freshEnv, pack, params);
+      if (!(handle.driver instanceof PgDriver)) return await this.applyLocked(handle, freshEnv, pack, params);
+      const [{ database }] = await handle.driver.query<{ database: string }>({ text: 'SELECT current_database() AS database', params: [] });
+      const pgUrl = loadEngineConfig().pgUrl;
+      if (!pgUrl) throw new EngineError('PostgreSQL pack lock requires the tenant server configuration');
+      const url = new URL(pgUrl);
+      url.pathname = `/${encodeURIComponent(database)}`;
+      // Use a separate pool so the lock transaction cannot pin or roll back the pack's own step transactions.
+      const lock = await PgDriver.open({ connectionString: url.toString(), max: 1 });
+      try {
+        return await lock.transaction(async (tx) => {
+          await tx.query({ text: "SET LOCAL lock_timeout = '60s'; SET LOCAL idle_in_transaction_session_timeout = 0", params: [] });
+          try {
+            await tx.query({ text: "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", params: [`nx.pack.apply:${key}`] });
+          } catch (err) {
+            if ((err as { code?: string }).code === '55P03') throw new ConcurrencyError(`Pack '${pack.name}' is already being applied; try again`);
+            throw err;
+          }
+          // Another worker may have committed schema steps while this worker waited.
+          await handle.registry.reload();
+          const assertLocked = async () => { await tx.query({ text: 'SELECT 1', params: [] }); };
+          return await this.applyLocked(handle, freshEnv, pack, params, assertLocked);
+        });
+      } finally {
+        await lock.close();
+      }
     } finally {
       complete();
       if (this.applyLocks.get(key) === current) this.applyLocks.delete(key);
     }
   }
 
-  private async applyLocked(handle: TenantHandle, freshEnv: () => Promise<Env>, pack: StarterPack, params: Record<string, number>): Promise<PackResult> {
-    return this.applyLockedBody(handle, freshEnv, pack, params);
-  }
-
-  private async applyLockedBody(handle: TenantHandle, freshEnv: () => Promise<Env>, pack: StarterPack, params: Record<string, number>): Promise<PackResult> {
+  private async applyLocked(
+    handle: TenantHandle, freshEnv: () => Promise<Env>, pack: StarterPack, params: Record<string, number>, assertLocked?: () => Promise<void>,
+  ): Promise<PackResult> {
     let env = await freshEnv();
     await this.checkModules(handle, pack);
-    for (const name of Object.keys(params)) if (!(name in pack.params)) throw new ValidationError(`Unknown pack parameter '${name}'`);
+    for (const name of Object.keys(params)) if (!Object.hasOwn(pack.params, name)) throw new ValidationError(`Unknown pack parameter '${name}'`);
     for (const [name, spec] of Object.entries(pack.params)) {
       const id = params[name];
       if (id === undefined) throw new ValidationError(`Pack parameter '${name}' is required (${spec.label})`);
@@ -234,140 +356,255 @@ export class PacksService {
     const module = `pack_${pack.name}`;
     const companyModule = params.company !== undefined ? `pack_${pack.name}_c${params.company}` : undefined;
     const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0, menus: 0, views: 0 }, updated: 0, unchanged: 0 };
-    await this.checkVersion(env, pack);
+    const advanceVersion = await this.checkVersion(env, pack);
+    await this.preflight(handle, env, pack, params, module, companyModule);
+    const versionKey = `pack.${pack.name}.version`;
+    if (advanceVersion) {
+      // Reserve the version before any step can commit, including on a partially completed upgrade.
+      await assertLocked?.();
+      try { await recordPackVersion(env, versionKey, pack.version); }
+      catch (err) { throw packFailure(pack, 'version initialization', 0, err); }
+    }
     let stale = false;
     const current = async () => { if (stale) { env = await freshEnv(); stale = false; } return env; };
 
-    const resolve = async (value: unknown, path: string): Promise<unknown> => {
-      if (Array.isArray(value)) return Promise.all(value.map((v, i) => resolve(v, `${path}[${i}]`)));
-      if (value === null || typeof value !== 'object') return value;
-      const entries = Object.entries(value);
-      if (entries.length === 1) {
-        const [key, arg] = entries[0]!;
-        if (key === '$param') {
-          if (typeof arg !== 'string' || params[arg] === undefined) throw new ValidationError(`${path}: unknown parameter '${String(arg)}'`);
-          return params[arg];
-        }
-        if (key === '$jsonText') return JSON.stringify(await resolve(arg, path));
-        if (key === '$ref') return this.ref(await current(), String(arg), module, companyModule, path);
-        if (key === '$search') return this.search(await current(), arg, path);
-      }
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of entries) {
-        if (k === '__proto__' || k === 'constructor' || k === 'prototype') throw new ValidationError(`${path}: invalid key '${k}'`);
-        out[k] = await resolve(v, `${path}.${k}`);
-      }
-      return out;
-    };
+    const resolve = (e: Env, value: unknown, path: string) => resolvePackValue(value, path, params,
+      (raw, at) => this.ref(e, raw, module, companyModule, at), (arg, at) => this.search(e, arg, at));
 
-    for (const [index, s] of pack.steps.entries()) {
-      const where = `step ${index + 1}`;
-      if ('model' in s) {
-        const existing = handle.registry.models.get(s.model.name);
-        if (existing) {
-          if (existing.def.origin !== 'custom') throw new ValidationError(`${where}: '${s.model.name}' exists and is not a custom model`);
-          result.unchanged++;
-        } else {
-          await createStudioModel(handle, s.model);
-          result.created.models++; stale = true;
-        }
-      } else if ('field' in s) {
-        const existing = handle.registry.models.get(s.field.model)?.fields.get(s.field.name);
-        if (existing) {
-          const f = s.field;
-          const same = existing.type === f.type && (f.comodel ?? undefined) === (existing.comodel ?? undefined)
-            && (f.inverseName ?? undefined) === (existing.inverseName ?? undefined)
-            && (f.computeExpr ?? undefined) === (existing.computeExpr ?? undefined)
-            && Boolean(f.required) === Boolean(existing.required)
-            && JSON.stringify((f.selection ?? []).map(([k]) => k)) === JSON.stringify(((existing.selection as [string, string][] | undefined) ?? []).map(([k]) => k));
-          if (!same) throw new ValidationError(`${where}: field '${f.model}.${f.name}' exists with a different definition`);
-          result.unchanged++;
-        } else {
-          await createStudioField(await current(), handle, s.field);
-          result.created.fields++; stale = true;
-        }
-      } else if ('recName' in s) {
-        const { model, field } = s.recName;
-        const target = handle.registry.models.get(model);
-        if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
-        if ((target.def.recName ?? null) === field) {
-          result.unchanged++;
-        } else {
-          await MetadataStore.for(handle).setModelRecName(model, field);
-          result.updated++; stale = true;
-        }
-      } else if ('record' in s) {
-        const r = s.record;
-        const ns = r.perCompany ? companyModule : module;
-        if (!ns) throw new ValidationError(`${where}: per-company record '${r.id}' needs the 'company' parameter`);
-        const e = await current();
-        await e.transaction(async () => {
-          const values = await resolve(r.values, `${where} (${r.id})`) as Record<string, unknown>;
-          const ids = new ExternalIdService(e);
-          const bound = await ids.lookup(ns, r.id);
-          const alive = bound && bound.model === r.model
-            && (await e.withContext({ activeTest: false }).model(r.model).search([['id', '=', bound.resId]])).ids.length === 1;
-          if (bound && alive) {
-            if (r.noupdate) { result.unchanged++; return; }
-            await e.model(r.model).browse(bound.resId).write(values);
-            result.updated++;
-            return;
+    let completed = 0;
+    try {
+      for (const [index, s] of pack.steps.entries()) {
+        const where = stepLabel(s, index);
+        await assertLocked?.();
+        if ('model' in s) {
+          const existing = handle.registry.models.get(s.model.name);
+          if (existing) {
+            if (existing.def.origin !== 'custom') throw new ValidationError(`${where}: '${s.model.name}' exists and is not a custom model`);
+            result.unchanged++;
+          } else {
+            await createStudioModel(handle, s.model);
+            result.created.models++; stale = true;
           }
-          const created = (await e.model(r.model).create(values)).ids[0]!;
-          await ids.bind(ns, r.id, r.model, created, r.noupdate ?? false);
-          result.created.records++;
-        });
-      } else if ('menu' in s) {
-        const outcome = await upsertMenuEntry(await current(), handle, s.menu, module, where);
-        if (outcome === 'created') result.created.menus++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
-      } else if ('view' in s) {
-        const e = await current();
-        const view = s.view;
-        const outcome = view.type === 'gantt' || view.type === 'map'
-          ? await e.transaction(async (tx) => {
-            const saved = await upsertView(tx, handle, view, module, where);
-            await validateViews(tx, { model: view.model, type: view.type });
-            return saved;
-          })
-          : await upsertView(e, handle, view, module, where);
-        if (outcome === 'created') result.created.views++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
-      } else {
-        const e = await current();
-        await e.transaction(async () => {
-          const target = await resolve(s.update.target, `${where} target`);
-          if (typeof target !== 'number') throw new ValidationError(`${where}: update target must resolve to a record id`);
-          const values = await resolve(s.update.values, where) as Record<string, unknown>;
-          const [current] = await e.model(s.update.model).browse(target).read(Object.keys(values));
-          if (!current) throw new ValidationError(`${where}: update target ${target} is not readable`);
-          if (Object.entries(values).every(([k, v]) => JSON.stringify(current[k] ?? null) === JSON.stringify(v ?? null))) { result.unchanged++; return; }
-          await e.model(s.update.model).browse(target).write(values);
-          result.updated++;
-        });
+        } else if ('field' in s) {
+          const existing = packField(handle.registry.models.get(s.field.model), s.field.name);
+          if (existing) {
+            checkFieldDefinition(s.field, existing, where);
+            result.unchanged++;
+          } else {
+            await createStudioField(await current(), handle, s.field);
+            result.created.fields++; stale = true;
+          }
+        } else if ('recName' in s) {
+          const { model, field } = s.recName;
+          const target = handle.registry.models.get(model);
+          if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+          if ((target.def.recName ?? null) === field) {
+            result.unchanged++;
+          } else {
+            await MetadataStore.for(handle).setModelRecName(model, field);
+            result.updated++; stale = true;
+          }
+        } else if ('record' in s) {
+          const r = s.record;
+          const ns = recordNamespace(r, module, companyModule, where);
+          const e = await current();
+          const outcome = await e.transaction(async (tx) => {
+            // Serialize lookup + create + bind for this external id, including across PostgreSQL workers.
+            await (tx as EnvImpl).db.query({ text: 'SELECT pg_advisory_xact_lock(hashtext($1))', params: [`nx.pack.record:${ns}.${r.id}`] });
+            const ids = new ExternalIdService(tx);
+            const existing = await boundRecord(tx, ids, ns, r.id, r.model);
+            if (existing !== undefined && r.noupdate) return 'unchanged';
+            const values = await resolve(tx, r.values, where) as Record<string, unknown>;
+            if (existing !== undefined) {
+              const records = tx.withContext({ activeTest: false }).model(r.model).browse(existing);
+              // Compare only readable values; a field omitted by ACLs still goes through normal write checks.
+              const [stored] = await records.read(Object.keys(values));
+              if (stored && Object.entries(values).every(([key, value]) => Object.hasOwn(stored, key) && sameJson(stored[key], value))) return 'unchanged';
+              await records.write(values);
+              return 'updated';
+            }
+            const created = (await tx.model(r.model).create(values)).ids[0]!;
+            await ids.bind(ns, r.id, r.model, created, r.noupdate ?? false);
+            return 'created';
+          });
+          if (outcome === 'created') result.created.records++; else result[outcome]++;
+        } else if ('menu' in s) {
+          const e = await current();
+          const outcome = await e.transaction((tx) => upsertMenuEntry(tx, handle, s.menu, module, where));
+          if (outcome === 'created') result.created.menus++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
+        } else if ('view' in s) {
+          const e = await current();
+          const view = s.view;
+          const outcome = view.type === 'gantt' || view.type === 'map'
+            ? await e.transaction(async (tx) => {
+              const saved = await upsertView(tx, handle, view, module, where);
+              await validateViews(tx, { model: view.model, type: view.type });
+              return saved;
+            })
+            : await upsertView(e, handle, view, module, where);
+          if (outcome === 'created') result.created.views++; else result[outcome === 'updated' ? 'updated' : 'unchanged']++;
+        } else {
+          const e = await current();
+          const outcome = await e.transaction(async (tx) => {
+            const target = await resolve(tx, s.update.target, `${where} target`);
+            if (typeof target !== 'number') throw new ValidationError(`${where}: update target must resolve to a record id`);
+            const values = await resolve(tx, s.update.values, where) as Record<string, unknown>;
+            const [current] = await tx.model(s.update.model).browse(target).read(Object.keys(values));
+            if (!current) throw new ValidationError(`${where}: update target ${target} is not readable`);
+            if (Object.entries(values).every(([k, v]) => Object.hasOwn(current, k) && sameJson(current[k], v))) return 'unchanged';
+            await tx.model(s.update.model).browse(target).write(values);
+            return 'updated';
+          });
+          result[outcome]++;
+        }
+        completed++;
+      }
+      await assertLocked?.();
+    } catch (err) {
+      const next = pack.steps[completed];
+      throw packFailure(pack, next ? stepLabel(next, completed) : 'version finalization', completed, err);
+    }
+    return result;
+  }
+
+  /** Validate deterministic references against the metadata that will exist at each step. */
+  private async preflight(
+    handle: TenantHandle, env: Env, pack: StarterPack, params: Record<string, number>, module: string, companyModule?: string,
+  ): Promise<void> {
+    const models = new Map(handle.registry.models);
+    const registry = new ModelRegistry(async () => []);
+    registry.swap(models);
+    const db = (env as EnvImpl).db;
+    const projected = new EnvImpl({ tenant: env.tenant, uid: env.uid, companyIds: env.companyIds, context: { ...env.context, activeTest: false }, registry, db });
+    const ids = new ExternalIdService(env);
+    const plannedRecords = new Set<string>();
+    const plannedViews = new Map<string, ViewParent>();
+    const plannedMenus = new Map<string, MenuLocation & { parent: string | null }>();
+    const availableGroups = new Set<string>();
+
+    const checkGroups: CheckGroups = async (codes, where) => {
+      const missing = [...new Set(codes)].filter((code) => !availableGroups.has(code));
+      await assertGroupsExist(env, missing, where);
+      for (const code of missing) availableGroups.add(code);
+    };
+    const ref = async (raw: string, path: string) => {
+      for (const [ns, id] of packRefCandidates(raw, module, companyModule)) {
+        if (plannedRecords.has(`${ns}.${id}`)) return 1; // identity is assigned by the real record step
+        const bound = await ids.lookup(ns, id);
+        if (bound) return this.ref(env, `${ns}.${id}`, module, companyModule, path);
+      }
+      throw new ValidationError(`${path}: unknown reference '${raw}'`);
+    };
+    const search = async (arg: unknown, path: string) => {
+      const spec = packSearch.safeParse(arg);
+      if (!spec.success) throw new ValidationError(`${path}: $search needs { model, domain }`);
+      packModel(registry, spec.data.model, path);
+      try {
+        await new RecordsetImpl(projected, spec.data.model, []).validateSearchDomain(spec.data.domain as Domain);
+      } catch (err) {
+        if (!(err instanceof EngineError)) throw err;
+        throw new ValidationError(`${path}: invalid domain: ${err.message}`, { cause: err });
+      }
+      return 1; // matching rows can be changed by an earlier step; check cardinality at apply time
+    };
+    const resolve = (value: unknown, where: string) => resolvePackValue(value, where, params, ref, search);
+
+    for (const [index, step] of pack.steps.entries()) {
+      const where = stepLabel(step, index);
+      try {
+        if ('model' in step) {
+          const model = step.model;
+          if (model.draft || model.revisionId !== undefined) throw new ValidationError('Starter pack models must be live');
+          const existing = models.get(model.name);
+          if (existing && existing.def.origin !== 'custom') throw new ValidationError(`'${model.name}' exists and is not a custom model`);
+          if (!existing) models.set(model.name, resolveModels([{ name: model.name, origin: 'custom', fields: {} }]).get(model.name)!);
+        } else if ('field' in step) {
+          const f = step.field;
+          if (f.draft || f.revisionId !== undefined) throw new ValidationError('Starter pack fields must be live');
+          const meta = packModel(registry, f.model, where);
+          const existing = packField(meta, f.name);
+          if (existing) checkFieldDefinition(f, existing, where);
+          else {
+            assertStudioTarget({ ...handle, registry }, f.model, { field: true });
+            if (f.comodel) packModel(registry, f.comodel, where);
+            if (f.type === 'one2many') {
+              const inverse = models.get(f.comodel!)?.fields.get(f.inverseName!);
+              if (inverse?.type !== 'many2one' || inverse.comodel !== f.model || inverse.store === false || inverse.compute || inverse.computeExpr || inverse.related) {
+                throw new ValidationError(`'${f.comodel}.${f.inverseName}' must be a stored many2one field to '${f.model}'`);
+              }
+            }
+            const field = { ...f, model: f.model, name: f.name };
+            const fields = new Map(meta.fields);
+            const companyDependentFields = new Map(meta.companyDependentFields);
+            (f.companyDependent ? companyDependentFields : fields).set(f.name, field);
+            models.set(meta.name, { ...meta, fields, companyDependentFields });
+          }
+        } else if ('recName' in step) {
+          const { model, field } = step.recName;
+          const meta = packModel(registry, model, where);
+          if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
+          if (field !== null) {
+            const f = meta.fields.get(field);
+            if (!f || (f.type !== 'char' && f.type !== 'text') || f.store === false || f.computeExpr || f.companyDependent) {
+              throw new ValidationError(`Record name field '${model}.${field}' must be a stored text (char or text) field`);
+            }
+          }
+        } else if ('record' in step) {
+          const r = step.record;
+          const ns = recordNamespace(r, module, companyModule, where);
+          const key = `${ns}.${r.id}`;
+          if (plannedRecords.has(key)) throw new ValidationError(`Duplicate pack record '${key}'`);
+          const meta = packModel(registry, r.model, where);
+          const keep = r.noupdate && handle.registry.models.has(r.model) && await boundRecord(env, ids, ns, r.id, r.model) !== undefined;
+          if (!keep) {
+            checkReplayValues(registry, meta, await resolve(r.values, where) as Record<string, unknown>);
+            if (r.model === 'res.groups' && typeof r.values.code === 'string') availableGroups.add(r.values.code);
+          }
+          plannedRecords.add(key);
+        } else if ('update' in step) {
+          const meta = packModel(registry, step.update.model, where);
+          if (typeof await resolve(step.update.target, `${where} target`) !== 'number') throw new ValidationError('Update target must resolve to a record id');
+          checkReplayValues(registry, meta, await resolve(step.update.values, where) as Record<string, unknown>);
+          if (step.update.model === 'res.groups' && typeof step.update.values.code === 'string') availableGroups.add(step.update.values.code);
+        } else if ('menu' in step) {
+          const m = step.menu;
+          if (m.model) packModel(registry, m.model, `${where}: menu '${m.id}' opens`);
+          if (m.domain && m.model) assertDomain(registry, m.model, m.domain, where);
+          await checkGroups(m.groups ?? [], where);
+          const id = `${module}.menu_${m.id}`;
+          const parent = menuParent(m, module);
+          await validateMenuParent(id, parent, m.id, where, async (xmlId) => plannedMenus.get(xmlId) ?? await findMenuParent(db, xmlId));
+          const siblings = (await menuSiblings(db, parent, id)).filter((sibling) => !plannedMenus.has(sibling.xml_id));
+          for (const planned of plannedMenus.values()) if (planned.parent === parent && planned.xml_id !== id) siblings.push(planned);
+          validateMenuSlug(m, id, siblings, where);
+          plannedMenus.set(id, { xml_id: id, parent, slug: m.slug ?? null });
+        } else {
+          const v = step.view;
+          const view = await validatePackView(registry, v, module, where, checkGroups, async (xmlId) =>
+            plannedViews.get(xmlId) ?? await findViewParent(db, xmlId));
+          plannedViews.set(`${module}.view_${v.id}`, { model: v.model, arch: view.arch });
+        }
+      } catch (err) {
+        throw packFailure(pack, `preflight ${where}`, 0, err);
       }
     }
-    // record the version only when it moves forward: re-applying an older pack never makes the tenant look older
-    const config = new ConfigParameterService(await current());
-    const key = `pack.${pack.name}.version`;
-    const recorded = await config.get(key);
-    if (recorded === null || compareVersions(recorded, pack.version) < 0) await config.set(key, pack.version);
-    return result;
   }
 
   /**
    * A tenant that applied this pack before versions were recorded (it has pack records but no version parameter),
    * or at a version older than `freshFrom`, is refused: re-applying would keep its old access rights. A fresh tenant
-   * gets the version recorded at once, so a first apply that fails half way can be repeated.
+   * (or an allowed upgrade) gets the version recorded before any step so a partial apply can be repeated.
    */
-  private async checkVersion(env: Env, pack: StarterPack): Promise<void> {
+  private async checkVersion(env: Env, pack: StarterPack): Promise<boolean> {
     const config = new ConfigParameterService(env);
     const key = `pack.${pack.name}.version`;
     let stored = await config.get(key);
     if (stored === null) {
       const [row] = await (env as EnvImpl).db.query<{ n: number }>({
-        text: `SELECT count(*)::int AS n FROM nx_model_data WHERE module = $1 OR module LIKE $2`,
-        params: [`pack_${pack.name}`, `pack_${pack.name}_c%`],
+        text: `SELECT count(*)::int AS n FROM nx_model_data WHERE module = $1 OR module ~ $2`,
+        params: [`pack_${pack.name}`, `^pack_${pack.name}_c[0-9]+$`],
       });
-      if ((row?.n ?? 0) === 0) { await config.set(key, pack.version); return; }
+      if ((row?.n ?? 0) === 0) return true;
       stored = '0';
     }
     if (pack.freshFrom && compareVersions(stored, pack.freshFrom) < 0) {
@@ -376,6 +613,9 @@ export class PacksService {
         `Pack '${pack.name}' ${pack.version} cannot be applied over an older install (${stored === '0' ? 'unversioned' : stored}); create a new tenant`,
       );
     }
+    const order = compareVersions(pack.version, stored);
+    if (order < 0) throw new ValidationError(`Pack '${pack.name}' ${pack.version} cannot downgrade installed version ${stored}`);
+    return order > 0;
   }
 
   private parse(text: string, file: string): StarterPack {
@@ -391,10 +631,7 @@ export class PacksService {
   /** `id` = a record of this pack (company scope first), `module.name` = any external id. */
   private async ref(env: Env, raw: string, module: string, companyModule: string | undefined, path: string): Promise<number> {
     const ids = new ExternalIdService(env);
-    const candidates: [string, string][] = raw.includes('.')
-      ? [[raw.slice(0, raw.indexOf('.')), raw.slice(raw.indexOf('.') + 1)]]
-      : [...(companyModule ? [[companyModule, raw] as [string, string]] : []), [module, raw]];
-    for (const [m, n] of candidates) {
+    for (const [m, n] of packRefCandidates(raw, module, companyModule)) {
       const row = await ids.lookup(m, n);
       if (row) {
         if ((await env.withContext({ activeTest: false }).model(row.model).search([['id', '=', row.resId]])).ids.length !== 1) {
@@ -407,7 +644,7 @@ export class PacksService {
   }
 
   private async search(env: Env, arg: unknown, path: string): Promise<number> {
-    const spec = z.strictObject({ model: modelName, domain: z.array(z.unknown()).max(20) }).safeParse(arg);
+    const spec = packSearch.safeParse(arg);
     if (!spec.success) throw new ValidationError(`${path}: $search needs { model, domain }`);
     const found = await env.withContext({ activeTest: false }).model(spec.data.model).search(spec.data.domain as never, { limit: 2 });
     if (found.ids.length !== 1) throw new ValidationError(`${path}: $search on '${spec.data.model}' must match exactly one record (found ${found.ids.length})`);
@@ -429,6 +666,37 @@ function compareVersions(a: string, b: string): number {
 type UiOutcome = 'created' | 'updated' | 'unchanged';
 type MenuSpec = z.infer<typeof menuStep>;
 type ViewSpec = z.infer<typeof viewStep>;
+type CheckGroups = (codes: readonly string[], where: string) => Promise<void>;
+type MenuLocation = { xml_id: string; slug: string | null };
+type ViewParent = { model: string; arch: ViewNode | null };
+
+function packModel(registry: Registry, model: string, where: string): ResolvedModel {
+  const target = registry.models.get(model);
+  if (!target || target.def.abstract || !target.table) {
+    throw new ValidationError(`${where} ใช้โมเดลที่ไม่รู้จัก '${model}' / unknown model '${model}'`);
+  }
+  return target;
+}
+
+function checkReplayValues(registry: Registry, meta: ResolvedModel, values: Record<string, unknown>): void {
+  for (const [name, value] of Object.entries(values)) {
+    const field = packField(meta, name);
+    if (!field) throw new ValidationError(`Unknown field '${meta.name}.${name}'`);
+    if ((field.type !== 'one2many' && field.type !== 'many2many') || !Array.isArray(value)) continue;
+    for (const command of value as unknown[]) {
+      if (command === null || typeof command !== 'object' || !('op' in command)) continue;
+      if (command.op === 'create') {
+        throw new ValidationError(`Field '${meta.name}.${name}' cannot use a create command in a replayable step; declare the child as a pack record with an external ID`);
+      }
+      if (command.op === 'delete' || command.op === 'unlink') {
+        throw new ValidationError(`Field '${meta.name}.${name}' cannot use a ${command.op} command in a replayable step; use the final list of related IDs to change the relation`);
+      }
+      if (command.op === 'update' && 'values' in command && command.values && typeof command.values === 'object') {
+        checkReplayValues(registry, packModel(registry, field.comodel!, `${meta.name}.${name}`), command.values as Record<string, unknown>);
+      }
+    }
+  }
+}
 /** JSON with object keys sorted: the database (jsonb) does not keep the key order we wrote. */
 function canonical(value: unknown): string {
   return JSON.stringify(value ?? null, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
@@ -437,10 +705,9 @@ function canonical(value: unknown): string {
 const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /** The domain must compile against the model (field names, operators): a bad one would only fail when somebody opens the screen. */
-function assertDomain(handle: TenantHandle, model: string, domain: unknown, where: string): void {
-  const meta = handle.registry.models.get(model);
-  if (!meta) return;
-  try { compileDomain(handle.registry, meta, domain as never, []); } catch (err) {
+function assertDomain(registry: Registry, model: string, domain: unknown, where: string): void {
+  const meta = packModel(registry, model, where);
+  try { compileDomain(registry, meta, domain as never, []); } catch (err) {
     throw new ValidationError(`${where}: domain ไม่ถูกต้อง / invalid domain: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
@@ -448,6 +715,41 @@ function assertDomain(handle: TenantHandle, model: string, domain: unknown, wher
 async function assertGroupsExist(env: Env, codes: readonly string[], where: string): Promise<void> {
   for (const code of new Set(codes)) {
     if ((await env.sudo().model('res.groups').search([['code', '=', code]])).ids.length !== 1) throw new ValidationError(`${where}: ไม่พบกลุ่ม '${code}' / unknown group '${code}'`);
+  }
+}
+
+function menuParent(menu: MenuSpec, module: string): string | null {
+  return menu.parent ? (menu.parent.includes('.') ? menu.parent : `${module}.menu_${menu.parent}`) : null;
+}
+
+async function findMenuParent(db: SqlDriver, id: string): Promise<{ parent: string | null } | undefined> {
+  return (await db.query<{ parent: string | null }>({ text: 'SELECT parent FROM nx_menu WHERE xml_id = $1', params: [id] }))[0];
+}
+
+function menuSiblings(db: SqlDriver, parent: string | null, id: string): Promise<MenuLocation[]> {
+  return db.query<MenuLocation>({
+    text: 'SELECT xml_id, slug FROM nx_menu WHERE parent IS NOT DISTINCT FROM $1 AND xml_id <> $2', params: [parent, id],
+  });
+}
+
+function validateMenuSlug(menu: MenuSpec, id: string, siblings: readonly MenuLocation[], where: string): void {
+  if (menu.slug) assertSlug(menu.slug, `${where}: menu '${menu.id}'`);
+  const wanted = menuSlug(id, menu.slug);
+  const clash = siblings.find((sibling) => menuSlug(sibling.xml_id, sibling.slug) === wanted);
+  if (clash) throw new ValidationError(`${where}: เมนู '${menu.id}' ใช้ slug '${wanted}' ซ้ำกับเมนู '${clash.xml_id}' / slug '${wanted}' is already used by '${clash.xml_id}'`);
+}
+
+async function validateMenuParent(
+  menuId: string, parent: string | null, name: string, where: string,
+  getMenu: (id: string) => Promise<{ parent: string | null } | undefined>,
+): Promise<void> {
+  const seen = new Set([menuId]);
+  for (let at = parent; at !== null;) {
+    if (seen.has(at)) throw new ValidationError(`${where}: menu '${name}' cannot be placed under itself or a cyclic parent`);
+    seen.add(at);
+    const row = await getMenu(at);
+    if (!row) throw new ValidationError(`${where}: เมนู '${name}' ไม่พบเมนูแม่ '${at}' / menu '${name}' has unknown parent '${at}'`);
+    at = row.parent;
   }
 }
 
@@ -462,33 +764,16 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
   }
   const db = (env as EnvImpl).db;
   await assertGroupsExist(env, m.groups ?? [], `${where}: menu '${m.id}'`);
-  if (m.domain && m.model) assertDomain(handle, m.model, m.domain, `${where}: menu '${m.id}'`);
+  if (m.domain && m.model) assertDomain(handle.registry, m.model, m.domain, `${where}: menu '${m.id}'`);
   const menuId = `${module}.menu_${m.id}`;
   const actionId = m.model ? `${module}.action_${m.id}` : null;
-  let parent: string | null = null;
-  if (m.parent) {
-    parent = m.parent.includes('.') ? m.parent : `${module}.menu_${m.parent}`;
-    if (!(await db.query({ text: 'SELECT 1 FROM nx_menu WHERE xml_id = $1', params: [parent] })).length) throw new ValidationError(`${where}: เมนู '${m.id}' ไม่พบเมนูแม่ '${m.parent}' / menu '${m.id}' has unknown parent '${m.parent}'`);
-    // a menu may not sit under itself or under one of its own descendants (it would vanish from the tree)
-    let at: string | null = parent;
-    for (let depth = 0; at && depth < 20; depth++) {
-      if (at === menuId) throw new ValidationError(`${where}: เมนู '${m.id}' อยู่ใต้ตัวเองไม่ได้ / menu '${m.id}' cannot be placed under itself`);
-      const rows: { parent: string | null }[] = await db.query<{ parent: string | null }>({ text: 'SELECT parent FROM nx_menu WHERE xml_id = $1', params: [at] });
-      at = rows[0]?.parent ?? null;
-    }
-  }
+  const parent = menuParent(m, module);
+  await validateMenuParent(menuId, parent, m.id, where, (xmlId) => findMenuParent(db, xmlId));
   const groups = m.groups ?? [];
   const sequence = m.sequence ?? 10;
   const viewTypes = m.viewTypes ?? ['list', 'form'];
   const slug = m.slug ?? null;
-  if (slug) assertSlug(slug, `${where}: menu '${m.id}'`);
-  // the URL segment must be unique among the siblings (its own or derived from the xml id)
-  const wanted = menuSlug(menuId, slug);
-  const siblings = await db.query<{ xml_id: string; slug: string | null }>({
-    text: 'SELECT xml_id, slug FROM nx_menu WHERE parent IS NOT DISTINCT FROM $1 AND xml_id <> $2', params: [parent, menuId],
-  });
-  const clash = siblings.find((s) => menuSlug(s.xml_id, s.slug) === wanted);
-  if (clash) throw new ValidationError(`${where}: เมนู '${m.id}' ใช้ slug '${wanted}' ซ้ำกับเมนู '${clash.xml_id}' / slug '${wanted}' is already used by '${clash.xml_id}'`);
+  validateMenuSlug(m, menuId, await menuSiblings(db, parent, menuId), where);
   const [before] = await db.query<{ name: string; parent: string | null; action: string | null; sequence: number; groups: string[]; slug: string | null }>({
     text: 'SELECT name, parent, action, sequence, groups, slug FROM nx_menu WHERE xml_id = $1', params: [menuId],
   });
@@ -520,7 +805,7 @@ export async function upsertMenuEntry(env: Env, handle: TenantHandle, m: MenuSpe
 }
 
 /** Walks an arch: size and depth limits, every `field` node names a field of the model, `attrs.groups` are existing group codes. */
-async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<string>, model: string, where: string, budget: { nodes: number }, domainCheck: (domain: unknown) => void, depth = 1): Promise<void> {
+async function checkViewTree(checkGroups: CheckGroups, node: ViewNode, fields: ReadonlySet<string>, model: string, where: string, budget: { nodes: number }, domainCheck: (domain: unknown) => void, depth = 1): Promise<void> {
   if (++budget.nodes > MAX_ARCH_NODES) throw new ValidationError(`${where}: view ใหญ่เกิน ${MAX_ARCH_NODES} node / view has more than ${MAX_ARCH_NODES} nodes`);
   if (depth > MAX_ARCH_DEPTH) throw new ValidationError(`${where}: view ซ้อนลึกเกิน ${MAX_ARCH_DEPTH} ชั้น / view is nested deeper than ${MAX_ARCH_DEPTH}`);
   if (node.tag === 'field') {
@@ -532,46 +817,62 @@ async function checkViewTree(env: Env, node: ViewNode, fields: ReadonlySet<strin
     if (!Array.isArray(groups) || !groups.every((g) => typeof g === 'string' && /^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/.test(g))) {
       throw new ValidationError(`${where}: attrs.groups ต้องเป็นรายการรหัสกลุ่ม เช่น ['th_acc.accountant'] / attrs.groups must be a list of group codes`);
     }
-    await assertGroupsExist(env, groups as string[], where);
+    await checkGroups(groups as string[], where);
   }
-  if (node.tag === 'filter' && Array.isArray(node.attrs?.domain)) domainCheck(node.attrs.domain);
-  for (const child of node.children ?? []) await checkViewTree(env, child, fields, model, where, budget, domainCheck, depth + 1);
+  if (node.tag === 'filter' && node.attrs?.domain !== undefined) domainCheck(node.attrs.domain);
+  for (const child of node.children ?? []) await checkViewTree(checkGroups, child, fields, model, where, budget, domainCheck, depth + 1);
 }
 
 /**
  * Creates or updates a view as `<module>.view_<id>`. An arch is checked against the model (unknown fields, bad group codes) and
  * an inheriting view against its parent (the patch targets must exist), with Thai and English messages. Idempotent.
  */
-async function upsertView(env: Env, handle: TenantHandle, v: ViewSpec, module: string, where: string): Promise<UiOutcome> {
+async function validatePackView(
+  registry: Registry, v: ViewSpec, module: string, where: string, checkGroups: CheckGroups,
+  getParent: (id: string) => Promise<ViewParent | undefined>,
+): Promise<{ inheritFrom: string | null; arch: ViewNode | null }> {
   const here = `${where}: view '${v.id}'`;
-  const meta = handle.registry.models.get(v.model);
-  if (!meta || meta.def.abstract || !meta.table) throw new ValidationError(`${here} ใช้โมเดลที่ไม่รู้จัก '${v.model}' / unknown model '${v.model}'`);
+  const meta = packModel(registry, v.model, here);
   const fieldNames = new Set(meta.fields.keys());
-  await assertGroupsExist(env, v.groups ?? [], here);
-  const db = (env as EnvImpl).db;
+  await checkGroups(v.groups ?? [], here);
   const budget = { nodes: 0 };
-  const domainCheck = (domain: unknown) => assertDomain(handle, v.model, domain, here);
+  const domainCheck = (domain: unknown) => assertDomain(registry, v.model, domain, here);
   let inheritFrom: string | null = null;
+  let arch = v.arch ?? null;
   if (v.arch) {
+    if (v.arch.tag !== v.type) throw new ValidationError(`${here}: view root must be '${v.type}'`);
     if (jsonSize(v.arch) > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
-    await checkViewTree(env, v.arch, fieldNames, v.model, here, budget, domainCheck);
+    await checkViewTree(checkGroups, v.arch, fieldNames, v.model, here, budget, domainCheck);
   } else if (v.inherit) {
     if (jsonSize(v.inherit) > MAX_UI_JSON) throw new ValidationError(`${here}: view ใหญ่เกินไป / view is too large`);
     inheritFrom = v.inherit.from.includes('.') ? v.inherit.from : `${module}.view_${v.inherit.from}`;
-    const [parent] = await db.query<{ model: string; arch: ViewNode | null }>({ text: 'SELECT model, arch FROM nx_view WHERE xml_id = $1', params: [inheritFrom] });
+    if (inheritFrom === `${module}.view_${v.id}`) throw new ValidationError(`${here}: a view cannot inherit itself`);
+    const parent = await getParent(inheritFrom);
     if (!parent) throw new ValidationError(`${here}: ไม่พบ view แม่ '${v.inherit.from}' / unknown parent view '${v.inherit.from}'`);
     if (parent.model !== v.model) throw new ValidationError(`${here}: view แม่เป็นของโมเดล '${parent.model}' / the parent view belongs to '${parent.model}'`);
     for (const p of v.inherit.patches) {
       parseSelector(p.target);
-      if (p.node) await checkViewTree(env, p.node, fieldNames, v.model, here, budget, domainCheck);
-      if (p.attrs?.groups !== undefined) await checkViewTree(env, { tag: 'x', attrs: { groups: p.attrs.groups } }, fieldNames, v.model, here, budget, domainCheck);
+      if (p.node) await checkViewTree(checkGroups, p.node, fieldNames, v.model, here, budget, domainCheck);
+      if (p.attrs?.groups !== undefined) await checkViewTree(checkGroups, { tag: 'x', attrs: { groups: p.attrs.groups } }, fieldNames, v.model, here, budget, domainCheck);
     }
     if (parent.arch) {
-      try { applyPatches(parent.arch, v.inherit.patches as ViewPatch[], here); } catch (err) {
+      try { arch = applyPatches(parent.arch, v.inherit.patches as ViewPatch[], here); } catch (err) {
         throw new ValidationError(`${here}: ใช้ patch กับ view แม่ไม่ได้ / the patches do not apply: ${err instanceof Error ? err.message : String(err)}`);
       }
+      await checkViewTree(checkGroups, arch, fieldNames, v.model, here, { nodes: 0 }, domainCheck);
     }
   }
+  return { inheritFrom, arch };
+}
+
+async function findViewParent(db: SqlDriver, id: string): Promise<ViewParent | undefined> {
+  return (await db.query<ViewParent>({ text: 'SELECT model, arch FROM nx_view WHERE xml_id = $1', params: [id] }))[0];
+}
+
+async function upsertView(env: Env, handle: TenantHandle, v: ViewSpec, module: string, where: string): Promise<UiOutcome> {
+  const db = (env as EnvImpl).db;
+  const { inheritFrom } = await validatePackView(handle.registry, v, module, where,
+    (groups, at) => assertGroupsExist(env, groups, at), (id) => findViewParent(db, id));
   const xmlId = `${module}.view_${v.id}`;
   const row = {
     model: v.model, type: v.type, priority: v.priority ?? 16, groups: v.groups ?? [],
