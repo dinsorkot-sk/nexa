@@ -66,13 +66,14 @@ export function validateRuleExpression(source: string): void {
 export function evaluateRuleExpression(source: string, identity: RuleIdentity): Domain {
   try {
     validateRuleExpression(source);
+    // Allow for brief host pauses while retaining the tighter rule-specific step limit.
     const value = evaluateExpression(source, {
       user: { id: identity.uid, company_id: identity.companyId ?? false },
       company: { id: identity.companyId ?? false },
       companies: identity.companyIds.map((id) => ({ id })),
       companyIds: [...identity.companyIds],
       context: { lang: 'en_US' },
-    }, { maxLength: 2_000, maxTokens: 1_000, maxDepth: 32, maxSteps: 2_000, timeoutMs: 5, maxCollectionSize: 500 });
+    }, { maxLength: 2_000, maxTokens: 1_000, maxDepth: 32, maxSteps: 2_000, timeoutMs: 25, maxCollectionSize: 500 });
     validateDomain(value);
     return value;
   } catch (error) {
