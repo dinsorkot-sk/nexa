@@ -129,7 +129,33 @@ export function b2SalesCashSuite(pgUrl?: string): void {
   }
 
   describe(`B2.1 sales-to-cash over HTTP (${pgUrl ? 'PostgreSQL' : 'PGlite'})`, { timeout: 180_000 }, () => {
-    it.todo('executes a button or probe under a second company context (companyIds is not supported on button/probe endpoints yet)');
+    it('probes and posts a second-company invoice as a user whose primary company is A', async () => {
+      const order = await newOrder('B', 2000, token.clerkB!);
+      const invoice = Number((await search('x_invoice', [['x_order_id', '=', order]], ['id'], token.clerkB!))[0]!.id);
+      const idsToPost = [invoice];
+      const action = 'th_acc.invoice_post';
+      for (const response of [
+        await call('ui/buttons/x_invoice', { ids: idsToPost }),
+        await button('x_invoice', idsToPost, action, token.admin!),
+      ]) {
+        expect(response.status).toBe(403);
+        expect(response.body).toMatchObject({ error: { type: 'access' } });
+      }
+
+      const context = { companyIds: [ids.companyB] };
+      const before = await sequenceNext('th_acc.tax_invoice', ids.companyB);
+      const probed = await ok('ui/buttons/x_invoice', { ids: idsToPost, context });
+      expect(probed.buttons).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action, records: { [invoice]: { enabled: true } } }),
+      ]));
+      expect(await read('x_invoice', invoice, ['x_state'], token.clerkB!)).toMatchObject({ x_state: 'draft' });
+      expect(await sequenceNext('th_acc.tax_invoice', ids.companyB)).toBe(before);
+      assert200(await call('model/x_invoice/button', { ids: idsToPost, action, context }));
+      expect(await read('x_invoice', invoice, ['x_state', 'x_name'], token.clerkB!)).toMatchObject({
+        x_state: 'posted', x_name: `INV/B/2026/${String(before).padStart(4, '0')}`,
+      });
+      await ledgerBalanced(invoice, token.clerkB!);
+    });
     it('posts concurrently and replays an idempotency key without duplicate numbers or ledger rows', async () => {
       const order = await newOrder('A', 1000);
       const invoice = await invoiceFor(order);

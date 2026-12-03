@@ -15,9 +15,16 @@ const ids = z.array(id).max(MAX_IDS)
 const fieldName = z.string().regex(/^[a-z][a-z0-9_]*$/)
 const values = z.record(z.string(), z.unknown())
 const fieldList = z.array(fieldName).max(200)
+const companyIds = z.array(id.max(2_147_483_647)).min(1).max(100).optional()
+
+/** Same company selection as generic model calls, without other model-specific options. */
+export const buttonCompanyContextSchema = z.strictObject({
+  companyIds: companyIds.refine((list) => list === undefined || new Set(list).size === list.length, 'Company IDs must be unique'),
+}).optional()
+
 const modelContext = z.strictObject({
   lang: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).optional(),
-  companyIds: z.array(id.max(2_147_483_647)).min(1).max(100).optional(),
+  companyIds,
   activeTest: z.boolean().optional(),
   defaults: z.record(fieldName, z.unknown()).refine((defaults) => Object.keys(defaults).length <= 200).optional(),
 }).optional()
@@ -50,6 +57,7 @@ export const buttonRequestSchema = z.strictObject({
   method: z.string().regex(/^[a-z][a-zA-Z0-9_]*$/).max(80).optional(),
   args: z.array(z.unknown()).max(20).optional(),
   expected_link_id: id.optional(),
+  context: buttonCompanyContextSchema,
   idempotency_key: idempotencyKey.optional(),
 }).refine((b) => (b.action === undefined) !== (b.method === undefined), { message: 'Exactly one of action or method is required' })
   .refine((b) => b.args === undefined || b.method !== undefined, { message: 'args only apply to method buttons' })

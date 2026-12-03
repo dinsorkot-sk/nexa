@@ -220,9 +220,19 @@ async function runIdempotent<T extends Record<string, unknown>>(
   if (!key) return withTxRetry(() => env.transaction(fn));
   await ensureServiceTables(env);
   const requestHash = hashRequestPayload(payload);
-  const scopeKey = `${env.uid}:${endpoint}:${model}:${key}`;
+  const legacyScopeKey = `${env.uid}:${endpoint}:${model}:${key}`;
+  const buttonEnv = endpoint === 'button' ? env as EnvImpl : undefined;
+  // Keep implicit rights intact while pinning the numbering company beyond security cache refreshes.
+  const implicitCompany = buttonEnv && !buttonEnv.companyIds.length ? (await userSecurity(buttonEnv)).valueCompanyId : undefined;
+  const scopeEnv = buttonEnv && implicitCompany !== undefined ? buttonEnv.withPinnedSequenceCompany(implicitCompany) : env;
+  const companyScope = buttonEnv && (implicitCompany === undefined
+    ? `explicit:${JSON.stringify(buttonEnv.companyIds)}`
+    : `implicit:${implicitCompany ?? 'none'}`);
+  const scopeKey = companyScope
+    ? `${env.uid}:button-company:${companyScope}:${model}:${key}`
+    : legacyScopeKey;
   return withTxRetry(() =>
-    env.transaction(async (txEnv) => {
+    scopeEnv.transaction(async (txEnv) => {
       const db = (txEnv as Env & { db: SqlDriver }).db;
       await db.query({ text: 'SELECT pg_advisory_xact_lock(hashtext($1))', params: [scopeKey] });
       const existing = await db.query<{ request_hash: string; response_json: T }>({
@@ -235,6 +245,14 @@ async function runIdempotent<T extends Record<string, unknown>>(
         }
         await authorizeReplay?.(txEnv);
         return existing[0]!.response_json;
+      }
+      if (buttonEnv) {
+        // Old rows have no company metadata. Replaying them could leak another company's result;
+        // executing them again could duplicate a previously committed action.
+        const legacy = await db.query({
+          text: 'SELECT 1 FROM nx_api_idempotency WHERE scope_key = $1', params: [legacyScopeKey],
+        });
+        if (legacy.length) throw new ValidationError('This button idempotency key predates company scoping; verify the previous operation before using a new key');
       }
       const response = await fn(txEnv);
       await db.query({
@@ -811,7 +829,7 @@ export class EngineController {
     const req = buttonRequestSchema.parse(body ?? {});
     const key = resolveIdempotencyKey(idempotencyHeader, req.idempotency_key);
     const parsedModel = modelName.parse(model);
-    const env = await this.env(c);
+    const env = await this.env(c, req.context?.companyIds);
     const call = {
       ...(req.action !== undefined ? { action: req.action } : {}),
       ...(req.method !== undefined ? { method: req.method, args: req.args ?? [] } : {}),
@@ -852,7 +870,7 @@ export class EngineController {
   @HttpCode(200)
   async buttons(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = uiButtonsRequest.parse(body ?? {});
-    return uiButtons(await this.env(c), modelName.parse(model), req.ids);
+    return uiButtons(await this.env(c, req.context?.companyIds), modelName.parse(model), req.ids);
   }
 
   @Get('ui/view/:model/:type')

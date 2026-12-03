@@ -1,5 +1,6 @@
 import { BadRequestException, Logger, RequestTimeoutException } from '@nestjs/common';
 import { AccessError, ButtonService, EngineError, UserError, userSecurity, ValidationError, type Env, type EnvImpl } from '@nexa/engine';
+import { buttonCompanyContextSchema } from '@nexa/shared';
 import { z } from 'zod';
 
 /**
@@ -14,6 +15,7 @@ const MAX_BUTTONS = 50;
 
 export const uiButtonsRequest = z.strictObject({
   ids: z.array(z.number().int().positive().max(2_147_483_647)).max(MAX_BUTTON_PROBE_IDS).optional(),
+  context: buttonCompanyContextSchema,
 });
 
 export interface MeResponse {
@@ -37,7 +39,7 @@ export async function authMe(env: Env): Promise<MeResponse> {
     name: typeof user?.name === 'string' ? user.name : '',
     groups: [...security.groups].sort(),
     companyId: security.companyId,
-    // the companies the user may work in (the active selection is a request header concern, not a right)
+    // Companies this user may select in request context.
     companyIds: [...security.allowedCompanyIds].sort((a, b) => a - b),
   };
 }

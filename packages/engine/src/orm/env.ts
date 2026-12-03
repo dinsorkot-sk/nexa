@@ -39,6 +39,7 @@ export interface EnvInit {
   tenant: string;
   uid: number;
   companyIds?: number[];
+  pinnedSequenceCompanyId?: number | null | undefined;
   context?: Context;
   su?: boolean;
   registry: Registry;
@@ -123,6 +124,8 @@ export class EnvImpl implements Env {
   readonly tenant: string;
   readonly uid: number;
   readonly companyIds: number[];
+  /** Default company for numbering during a keyed action, independent of the permission cache. */
+  readonly pinnedSequenceCompanyId: number | null | undefined;
   readonly context: Context;
   readonly su: boolean;
   readonly registry: Registry;
@@ -143,6 +146,7 @@ export class EnvImpl implements Env {
       throw new ValidationError('Company selections must contain positive integer ids');
     }
     this.companyIds = companyIds;
+    this.pinnedSequenceCompanyId = init.pinnedSequenceCompanyId;
     Object.freeze(this.companyIds);
     this.context = Object.freeze({ ...init.context });
     this.su = init.su ?? init.uid === SUPERUSER_ID;
@@ -158,6 +162,7 @@ export class EnvImpl implements Env {
   private derive(patch: Partial<EnvInit>): EnvImpl {
     return new EnvImpl({
       tenant: this.tenant, uid: this.uid, companyIds: this.companyIds, context: this.context,
+      pinnedSequenceCompanyId: this.pinnedSequenceCompanyId,
       su: this.su, registry: this.registry, db: this.db, cache: this.cache, security: this.security,
       automationStack: this.automationStack, actionState: this.actionState, forbidCompanyValues: this.forbidCompanyValues, ...patch,
     });
@@ -170,6 +175,11 @@ export class EnvImpl implements Env {
 
   sudo(): Env {
     return this.derive({ su: true });
+  }
+
+  /** Freeze the default numbering company without narrowing the companies this caller may act for. */
+  withPinnedSequenceCompany(companyId: number | null): EnvImpl {
+    return this.derive({ pinnedSequenceCompanyId: companyId });
   }
 
   /** Env marked as running automation rule `key` (used to stop self-triggering). */
