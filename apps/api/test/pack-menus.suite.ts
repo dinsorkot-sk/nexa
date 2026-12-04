@@ -181,20 +181,20 @@ export function packMenusSuite(pgUrl?: string): void {
       const labels = await apply();
       expect(labels.status, JSON.stringify(labels.body)).toBe(422);
       expect(JSON.stringify(labels.body)).toMatch(/create a new tenant/);
-      // the current version is accepted and the record stays at it
+      // the previous supported version is upgraded
       await param('1.3.0');
       expect((await apply()).status).toBe(200);
-      expect(await value()).toBe('1.3.0');
+      expect(await value()).toBe('1.4.0');
       // A newer version can own different definitions. An older pack must leave its changes intact.
-      await param('1.4.0');
+      await param('1.5.0');
       const db = (await app.get(EngineService).tenant(TENANT)).driver;
       await db.query({ text: 'UPDATE nx_menu SET name = $1 WHERE xml_id = $2', params: ['Newer orders menu', 'pack_th_accounting.menu_orders'] });
       const before = await menuTree('accmgr');
       expect(flat(before).map((menu) => menu.name)).toContain('Newer orders menu');
       const downgrade = await apply();
       expect(downgrade.status, JSON.stringify(downgrade.body)).toBe(422);
-      expect(downgrade.body).toMatchObject({ error: { message: expect.stringContaining('cannot downgrade installed version 1.4.0') } });
-      expect(await value()).toBe('1.4.0');
+      expect(downgrade.body).toMatchObject({ error: { message: expect.stringContaining('cannot downgrade installed version 1.5.0') } });
+      expect(await value()).toBe('1.5.0');
       expect(await menuTree('accmgr')).toEqual(before);
     });
   });

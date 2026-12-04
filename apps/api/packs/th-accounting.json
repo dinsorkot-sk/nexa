@@ -1,9 +1,9 @@
 {
  "name": "th_accounting",
- "version": "1.3.0",
+ "version": "1.4.0",
  "freshFrom": "1.3.0",
- "title": "Thailand accounting starter (VAT 7%, tax invoices, credit/debit notes)",
- "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout.",
+ "title": "Thailand accounting starter (effective-dated VAT and tax documents)",
+ "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout. B3.1 assumptions pending accountant approval: document date is the tax point, VAT rounds per line in THB, and zero-rated, exempt and out-of-scope are distinct. Configure approved per-branch rules and unique numbering prefixes before posting. Non-head-office invoices require a company-specific journal sequence with code th_acc.journal.<branch>. Legacy 1.3.0 documents without per-line VAT snapshots can be reversed in full using posted totals. Partial credit/debit requires verifiable original line snapshots. This handling awaits accountant confirmation.",
  "modules": [
   "base",
   "uom",
@@ -3456,6 +3456,243 @@
    }
   },
   {
+   "model": {
+    "name": "x_vat_rule",
+    "description": "Effective-dated VAT rules"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_branch",
+    "type": "char",
+    "required": true,
+    "label": "รหัสสาขา"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_category",
+    "type": "selection",
+    "selection": [
+     [
+      "standard",
+      "อัตราปกติ"
+     ],
+     [
+      "zero",
+      "อัตราศูนย์"
+     ],
+     [
+      "exempt",
+      "ยกเว้นภาษี"
+     ],
+     [
+      "out_of_scope",
+      "นอกขอบเขตภาษี"
+     ]
+    ],
+    "required": true,
+    "label": "หมวดภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_date_from",
+    "type": "date",
+    "required": true,
+    "label": "วันที่เริ่มมีผล"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_date_to",
+    "type": "date",
+    "required": true,
+    "label": "วันสิ้นสุดที่ไม่รวม"
+   }
+  },
+  {
+   "field": {
+    "model": "x_vat_rule",
+    "name": "x_tax_id",
+    "type": "many2one",
+    "comodel": "account.tax",
+    "ondelete": "restrict",
+    "label": "ภาษีที่ใช้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_branch",
+    "type": "char",
+    "label": "สาขาผู้ออกเอกสาร"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_posted_branch",
+    "type": "char",
+    "label": "รหัสสาขาที่ออกเอกสาร"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_seller_tax_id",
+    "type": "char",
+    "label": "เลขประจำตัวผู้เสียภาษีผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_buyer_tax_id",
+    "type": "char",
+    "label": "เลขประจำตัวผู้เสียภาษีผู้ซื้อ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_buyer_branch",
+    "type": "char",
+    "label": "รหัสสาขาผู้ซื้อ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_original_tax_number",
+    "type": "char",
+    "label": "เลขเอกสารภาษีต้นฉบับ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_posted_vat_category",
+    "type": "char",
+    "label": "หมวดภาษีที่ใช้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_category",
+    "type": "selection",
+    "selection": [
+     [
+      "standard",
+      "อัตราปกติ"
+     ],
+     [
+      "zero",
+      "อัตราศูนย์"
+     ],
+     [
+      "exempt",
+      "ยกเว้นภาษี"
+     ],
+     [
+      "out_of_scope",
+      "นอกขอบเขตภาษี"
+     ]
+    ],
+    "label": "หมวดภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_rule_id",
+    "type": "many2one",
+    "comodel": "x_vat_rule",
+    "ondelete": "restrict",
+    "label": "กฎภาษีที่ใช้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_mapping_valid",
+    "type": "boolean",
+    "computeExpr": "((x_posted_vat_category == 'standard' && x_vat_rule_id.x_tax_id.amount_type == 'percent' && x_vat_rule_id.x_tax_id.amount > 0) || (x_posted_vat_category == 'zero' && x_vat_rule_id.x_tax_id.amount_type == 'percent' && x_vat_rule_id.x_tax_id.amount == 0) || ((x_posted_vat_category == 'exempt' || x_posted_vat_category == 'out_of_scope') && x_vat_rule_id.x_tax_id.id == null))",
+    "label": "กฎภาษีถูกต้อง"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_rate",
+    "type": "float",
+    "label": "อัตราภาษีที่ใช้",
+    "digits": [
+     16,
+     2
+    ]
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_inclusive",
+    "type": "boolean",
+    "label": "ราคารวมภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_input",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ราคาก่อนคำนวณภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ฐานภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_amount",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีต่อรายการ"
+   }
+  },
+  {
    "record": {
     "id": "lifecycle_link",
     "model": "ir.lifecycle",
@@ -3483,6 +3720,132 @@
    }
   },
   {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_tax_serial",
+    "type": "char",
+    "label": "เลขลำดับภายใน"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_origin_line_id",
+    "type": "many2one",
+    "label": "บรรทัดภาษีต้นฉบับ",
+    "comodel": "x_invoice_item",
+    "ondelete": "restrict"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_cancel_origin_key",
+    "type": "char",
+    "label": "กุญแจบรรทัดยกเลิก",
+    "unique": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_origin_valid",
+    "type": "boolean",
+    "label": "ตรวจบรรทัดภาษีต้นฉบับ",
+    "computeExpr": "x_vat_origin_line_id.x_is_base == true && x_vat_origin_line_id.x_invoice_id.id == x_invoice_id.x_origin_id.id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_origin_known",
+    "type": "boolean",
+    "label": "มีอัตราภาษีต้นฉบับ",
+    "computeExpr": "x_vat_origin_line_id.x_vat_rate != null"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_adjustment_ids",
+    "type": "one2many",
+    "label": "รายการปรับภาษีของบรรทัด",
+    "comodel": "x_invoice_item",
+    "inverseName": "x_vat_origin_line_id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_cn_posted",
+    "type": "boolean",
+    "label": "บรรทัดใบลดหนี้ที่ลงบัญชีแล้ว",
+    "computeExpr": "x_is_base && x_invoice_id.x_counted"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_cn_used_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ฐานภาษีที่ลดแล้ว",
+    "computeExpr": "x_vat_adjustment_ids.filtered('x_vat_cn_posted').sum('x_vat_base')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_cn_used_tax",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีที่คืนแล้ว",
+    "computeExpr": "x_vat_adjustment_ids.filtered('x_vat_cn_posted').sum('x_vat_amount')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_cn_within_line",
+    "type": "boolean",
+    "label": "ยอดใบลดหนี้อยู่ในยอดคงเหลือของบรรทัด",
+    "computeExpr": "!x_is_base || (x_vat_origin_valid && x_vat_origin_known && x_vat_base >= 0 && x_vat_amount >= 0 && float_compare(x_vat_base + x_vat_origin_line_id.x_vat_cn_used_base, abs(x_vat_origin_line_id.x_vat_base)) <= 0 && float_compare(x_vat_amount + x_vat_origin_line_id.x_vat_cn_used_tax, abs(x_vat_origin_line_id.x_vat_amount)) <= 0)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_cancel_exact_line",
+    "type": "boolean",
+    "label": "กลับยอดบรรทัดต้นฉบับครบ",
+    "computeExpr": "x_vat_origin_line_id.id != null && x_vat_input == -(x_vat_origin_line_id.x_vat_input == null ? x_vat_origin_line_id.x_amount : x_vat_origin_line_id.x_vat_input) && x_tax_id.id == x_vat_origin_line_id.x_tax_id.id"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_base_line_count",
+    "type": "integer",
+    "label": "จำนวนบรรทัดฐานภาษี",
+    "computeExpr": "x_item_ids.filtered('x_is_base').count()"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_single_line_id",
+    "type": "integer",
+    "label": "รหัสบรรทัดฐานภาษีเดียว",
+    "computeExpr": "x_item_ids.filtered('x_is_base').count() == 1 ? x_item_ids.filtered('x_is_base').mapped('id').min() : null"
+   }
+  },
+  {
    "record": {
     "id": "lifecycle_invoice",
     "model": "ir.lifecycle",
@@ -3491,7 +3854,13 @@
      "state_field": "x_state",
      "initial_state": "draft",
      "engine_fields": [
-      "x_name"
+      "x_name",
+      "x_posted_branch",
+      "x_seller_tax_id",
+      "x_buyer_tax_id",
+      "x_buyer_branch",
+      "x_original_tax_number",
+      "x_tax_serial"
      ],
      "locks": [
       {
@@ -3576,13 +3945,23 @@
      "name": "Journal entries",
      "code": "th_acc.journal",
      "prefix": "JV/%(year)s/",
+     "suffix": {
+      "$concat": [
+       "/C",
+       {
+        "$param": "company"
+       },
+       "/B00000"
+      ]
+     },
      "padding": 4,
      "implementation": "no_gap",
      "company_id": {
       "$param": "company"
      }
     },
-    "perCompany": true
+    "perCompany": true,
+    "noupdate": true
    }
   },
   {
@@ -3592,14 +3971,15 @@
     "values": {
      "name": "Tax invoices",
      "code": "th_acc.tax_invoice",
-     "prefix": "INV/%(year)s/",
+     "prefix": "%(year)s/",
      "padding": 4,
      "implementation": "no_gap",
      "company_id": {
       "$param": "company"
      }
     },
-    "perCompany": true
+    "perCompany": true,
+    "noupdate": true
    }
   },
   {
@@ -3609,14 +3989,15 @@
     "values": {
      "name": "Credit notes",
      "code": "th_acc.credit_note",
-     "prefix": "CN/%(year)s/",
+     "prefix": "%(year)s/",
      "padding": 4,
      "implementation": "no_gap",
      "company_id": {
       "$param": "company"
      }
     },
-    "perCompany": true
+    "perCompany": true,
+    "noupdate": true
    }
   },
   {
@@ -3626,14 +4007,15 @@
     "values": {
      "name": "Debit notes",
      "code": "th_acc.debit_note",
-     "prefix": "DN/%(year)s/",
+     "prefix": "%(year)s/",
      "padding": 4,
      "implementation": "no_gap",
      "company_id": {
       "$param": "company"
      }
     },
-    "perCompany": true
+    "perCompany": true,
+    "noupdate": true
    }
   },
   {
@@ -3674,9 +4056,10 @@
       {
        "type": "sequence",
        "field": "x_name",
-       "code": "'th_acc.journal'",
+       "code": "'th_acc.journal' + (x_invoice_id.x_posted_branch != null && x_invoice_id.x_posted_branch != '00000' ? '.' + x_invoice_id.x_posted_branch : '')",
        "date": "x_date",
-       "company": "x_company_id"
+       "company": "x_company_id",
+       "strictCompany": true
       },
       {
        "type": "child_set",
@@ -3698,6 +4081,186 @@
   },
   {
    "record": {
+    "id": "lifecycle_invoice_vat_item",
+    "model": "ir.lifecycle",
+    "values": {
+     "model": "x_invoice_item",
+     "engine_fields": [
+      "x_vat_rule_id",
+      "x_posted_vat_category",
+      "x_vat_input",
+      "x_vat_rate",
+      "x_vat_inclusive",
+      "x_vat_base",
+      "x_vat_amount",
+      "x_cancel_origin_key"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_vat_select",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "vat_select",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_currency_id.name == 'THB' && x_company_currency_id.name == 'THB' && x_company_id.currency_id.id == x_company_currency_id.id",
+       "message": "Tax documents require THB"
+      },
+      {
+       "expr": "is_digits((x_vat_branch == null ? x_company_id.x_branch : x_vat_branch), 5) && is_digits(x_partner_id.x_branch, 5)",
+       "message": "Seller and buyer branch codes must contain five digits"
+      },
+      {
+       "expr": "x_item_ids.count() != 0 && x_item_ids.count() == x_item_ids.filtered('x_is_base').count()",
+       "message": "Only base lines can be supplied before tax calculation"
+      },
+      {
+       "expr": "x_type != 'debit' || (x_origin_id.id != null && x_origin_id.x_company_id.id == x_company_id.id && x_origin_id.x_partner_id.id == x_partner_id.id && x_origin_id.x_currency_id.id == x_currency_id.id && x_origin_id.x_type == 'invoice' && x_origin_id.x_state == 'posted' && x_date >= x_origin_id.x_date)",
+       "message": "Debit notes must refer to a posted original invoice for the same company, buyer and currency"
+      },
+      {
+       "expr": "x_type == 'invoice' || x_origin_id.x_posted_branch == null || (x_vat_branch == null ? x_company_id.x_branch : x_vat_branch) == x_origin_id.x_posted_branch",
+       "message": "Credit and debit notes must use the original invoice branch"
+      },
+      {
+       "expr": "x_type == 'invoice' || (x_origin_id != null && x_reason != null)",
+       "message": "Credit and debit notes need the original invoice and a reason"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_type == 'invoice'",
+       "message": "ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_type != 'refund' || x_origin_id.x_state == 'posted'",
+       "message": "ใบกำกับภาษีเดิมต้องลงบัญชีแล้วจึงออกใบลดหนี้ได้"
+      },
+      {
+       "expr": "x_type != 'refund' || (x_company_id == x_origin_id.x_company_id && x_partner_id == x_origin_id.x_partner_id && x_currency_id == x_origin_id.x_currency_id)",
+       "message": "ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินตรงกับใบกำกับภาษีเดิม"
+      }
+     ],
+     "effects": [
+      {
+       "type": "set",
+       "values": {
+        "x_posted_branch": "(x_vat_branch == null ? x_company_id.x_branch : x_vat_branch)",
+        "x_seller_tax_id": "x_company_id.x_vat",
+        "x_buyer_tax_id": "x_partner_id.x_vat",
+        "x_buyer_branch": "x_partner_id.x_branch",
+        "x_original_tax_number": "x_type == 'invoice' ? null : x_origin_id.x_name"
+       }
+      },
+      {
+       "type": "child_set",
+       "field": "x_item_ids",
+       "values": {
+        "x_vat_rule_id": "x_invoice_id.x_type == 'invoice' ? rule_lookup('x_vat_rule', x_invoice_id.x_company_id.id, (x_invoice_id.x_vat_branch == null ? x_invoice_id.x_company_id.x_branch : x_invoice_id.x_vat_branch), (x_vat_category != null ? x_vat_category : (x_tax_id.id == null ? 'out_of_scope' : (x_tax_id.amount == 0 ? 'zero' : 'standard'))), x_invoice_id.x_date, 'id', ['x_branch', 'x_category', 'x_date_from', 'x_date_to']) : null",
+        "x_posted_vat_category": "(x_vat_category != null ? x_vat_category : (x_tax_id.id == null ? 'out_of_scope' : (x_tax_id.amount == 0 ? 'zero' : 'standard')))",
+        "x_vat_input": "x_amount",
+        "x_vat_origin_line_id": "x_invoice_id.x_type == 'invoice' ? null : (x_vat_origin_line_id.id == null ? x_invoice_id.x_origin_id.x_vat_single_line_id : x_vat_origin_line_id.id)"
+       }
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_vat_compute",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "vat_compute",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_type != 'invoice' || x_item_ids.all('x_vat_mapping_valid')",
+       "message": "VAT rule tax must be an approved positive or zero percentage, or absent for exempt and out-of-scope lines"
+      },
+      {
+       "expr": "x_type == 'invoice' || x_item_ids.all('x_vat_origin_valid')",
+       "message": "ต้องระบุบรรทัดฐานภาษีของใบกำกับต้นฉบับที่อ้างถึง"
+      },
+      {
+       "expr": "x_type == 'invoice' || x_is_cancel == true || x_item_ids.all('x_vat_origin_known')",
+       "message": "ไม่พบอัตราภาษีรายบรรทัดที่ยืนยันได้จากเอกสารต้นฉบับ จึงออกใบลดหนี้หรือใบเพิ่มหนี้บางส่วนไม่ได้"
+      },
+      {
+       "expr": "x_is_cancel != true || x_item_ids.all('x_cancel_exact_line')",
+       "message": "ภาษีและยอดรวมของใบยกเลิกต้องเท่ากับใบกำกับภาษีเดิม"
+      },
+      {
+       "expr": "x_is_cancel != true || x_vat_base_line_count == x_origin_id.x_vat_base_line_count",
+       "message": "ใบยกเลิกต้องกลับครบทุกรายการของใบกำกับภาษีเดิม"
+      }
+     ],
+     "effects": [
+      {
+       "type": "child_set",
+       "field": "x_item_ids",
+       "values": {
+        "x_vat_rate": "x_invoice_id.x_type == 'invoice' ? (x_vat_rule_id.x_tax_id.id == null ? 0 : x_vat_rule_id.x_tax_id.amount) : (x_vat_origin_line_id.x_vat_rate)",
+        "x_vat_inclusive": "x_invoice_id.x_type == 'invoice' ? (x_vat_rule_id.x_tax_id.price_include == true) : (x_vat_origin_line_id.x_vat_inclusive == true)",
+        "x_vat_base": "x_invoice_id.x_type == 'invoice' ? ([tax_compute((x_vat_rule_id.x_tax_id.id == null ? [] : [x_vat_rule_id.x_tax_id.id]), x_vat_input, 1, null, null, x_invoice_id.x_currency_id)].sum('untaxed')) : (x_invoice_id.x_is_cancel == true ? -x_vat_origin_line_id.x_amount : (x_vat_origin_line_id.x_vat_inclusive == true ? float_round(x_vat_input / (1 + x_vat_origin_line_id.x_vat_rate / 100), 2) : x_vat_input))",
+        "x_vat_amount": "x_invoice_id.x_type == 'invoice' ? ([tax_compute((x_vat_rule_id.x_tax_id.id == null ? [] : [x_vat_rule_id.x_tax_id.id]), x_vat_input, 1, null, null, x_invoice_id.x_currency_id)].sum('tax')) : (x_invoice_id.x_is_cancel == true ? (x_vat_origin_line_id.x_vat_amount == null ? null : -x_vat_origin_line_id.x_vat_amount) : (x_vat_origin_line_id.x_vat_inclusive == true ? float_round(x_vat_input - (x_vat_origin_line_id.x_vat_inclusive == true ? float_round(x_vat_input / (1 + x_vat_origin_line_id.x_vat_rate / 100), 2) : x_vat_input), 2) : float_round(x_vat_input * x_vat_origin_line_id.x_vat_rate / 100, 2)))",
+        "x_amount": "x_invoice_id.x_type == 'invoice' ? ([tax_compute((x_vat_rule_id.x_tax_id.id == null ? [] : [x_vat_rule_id.x_tax_id.id]), x_vat_input, 1, null, null, x_invoice_id.x_currency_id)].sum('untaxed')) : (x_invoice_id.x_is_cancel == true ? -x_vat_origin_line_id.x_amount : (x_vat_origin_line_id.x_vat_inclusive == true ? float_round(x_vat_input / (1 + x_vat_origin_line_id.x_vat_rate / 100), 2) : x_vat_input))",
+        "x_posted_vat_category": "x_invoice_id.x_type == 'invoice' ? x_posted_vat_category : x_vat_origin_line_id.x_posted_vat_category",
+        "x_cancel_origin_key": "x_invoice_id.x_type == 'refund' ? x_invoice_id.id + ':' + x_vat_origin_line_id.id : null"
+       }
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_invoice_allocate_tax_serial",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_invoice",
+     "key": "allocate_tax_serial",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "effects": [
+      {
+       "type": "sequence",
+       "field": "x_tax_serial",
+       "date": "x_date",
+       "company": "x_company_id",
+       "code": "(x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')) + (x_posted_branch == '00000' ? '' : '.' + x_posted_branch)",
+       "strictCompany": true
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
     "id": "transition_invoice_post",
     "model": "ir.transition",
     "values": {
@@ -3708,6 +4271,10 @@
      ],
      "to": "posted",
      "checks": [
+      {
+       "expr": "is_digits(x_posted_branch, 5)",
+       "message": "Tax snapshot is required before numbering"
+      },
       {
        "expr": "x_item_ids.count() >= 2",
        "message": "Nothing to post"
@@ -3753,21 +4320,28 @@
        "message": "ใบลดหนี้ที่ลดจนครบเต็มจำนวนคือการยกเลิกใบกำกับภาษี ซึ่งทำได้เฉพาะผู้จัดการบัญชีและเฉพาะใบที่ยังไม่เคยถูกลดหนี้ ใบนี้ลดได้ไม่เกินยอดที่ลดได้อีก (ฟิลด์ x_refundable ของใบเดิม)"
       },
       {
+       "expr": "x_type != 'refund' || x_item_ids.all('x_vat_cn_within_line')",
+       "message": "ฐานภาษีหรือภาษีใบลดหนี้เกินยอดคงเหลือของบรรทัดต้นฉบับ"
+      },
+      {
        "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
        "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังลงบัญชีไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
       },
       {
        "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
        "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถลงบัญชีเอกสารที่ลงวันที่ภายในงวดที่ล็อก (วันล็อกกำหนดโดยผู้จัดการบัญชี)"
+      },
+      {
+       "expr": "x_type != 'refund' || x_date >= x_origin_id.x_date",
+       "message": "Credit note date cannot precede the original invoice date"
       }
      ],
      "effects": [
       {
-       "type": "sequence",
-       "field": "x_name",
-       "date": "x_date",
-       "company": "x_company_id",
-       "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
+       "type": "set",
+       "values": {
+        "x_name": "((x_type == 'refund' ? 'CN/' : (x_type == 'debit' ? 'DN/' : 'INV/')) in x_tax_serial) ? x_tax_serial : (x_type == 'refund' ? 'CN/' : (x_type == 'debit' ? 'DN/' : 'INV/')) + x_tax_serial + '/C' + x_company_id + '/B' + x_posted_branch"
+       }
       }
      ],
      "groups": [
@@ -3813,6 +4387,10 @@
      ],
      "to": "posted",
      "checks": [
+      {
+       "expr": "is_digits(x_posted_branch, 5)",
+       "message": "Tax snapshot is required before numbering"
+      },
       {
        "expr": "x_is_cancel == true",
        "message": "ใช้ได้เฉพาะใบยกเลิกใบกำกับภาษี"
@@ -3888,11 +4466,10 @@
      ],
      "effects": [
       {
-       "type": "sequence",
-       "field": "x_name",
-       "date": "x_date",
-       "company": "x_company_id",
-       "code": "x_type == 'refund' ? 'th_acc.credit_note' : (x_type == 'debit' ? 'th_acc.debit_note' : 'th_acc.tax_invoice')"
+       "type": "set",
+       "values": {
+        "x_name": "((x_type == 'refund' ? 'CN/' : (x_type == 'debit' ? 'DN/' : 'INV/')) in x_tax_serial) ? x_tax_serial : (x_type == 'refund' ? 'CN/' : (x_type == 'debit' ? 'DN/' : 'INV/')) + x_tax_serial + '/C' + x_company_id + '/B' + x_posted_branch"
+       }
       }
      ],
      "groups": [
@@ -4143,6 +4720,30 @@
   },
   {
    "record": {
+    "id": "action_invoice_vat_select",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_vat_select",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "vat_select"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_invoice_vat_compute",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_vat_compute",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "vat_compute"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_invoice_vat",
     "model": "ir.actions.server",
     "values": {
@@ -4156,7 +4757,7 @@
        "x_name": "'VAT'",
        "x_role": "'tax'",
        "x_account_id": "record.x_company_id.x_output_vat_account_id",
-       "x_amount": "[tax_compute([record.x_company_id.x_vat_tax_id.id], record.x_item_ids.filtered('x_vat_taxed').sum('x_amount'), 1, null, null, record.x_currency_id)].sum('tax')"
+       "x_amount": "record.x_is_cancel == true && record.x_origin_id.x_posted_branch == null ? record.x_origin_id.x_amount_tax : record.x_item_ids.filtered('x_is_base').sum('x_vat_amount')"
       }
      }
     }
@@ -4259,13 +4860,25 @@
   },
   {
    "record": {
+    "id": "action_invoice_allocate_tax_serial",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.invoice_allocate_tax_serial",
+     "model_name": "x_invoice",
+     "type": "transition",
+     "transition": "allocate_tax_serial"
+    }
+   }
+  },
+  {
+   "record": {
     "id": "action_th_acc_invoice_post",
     "model": "ir.actions.server",
     "values": {
      "key": "th_acc.invoice_post",
      "model_name": "x_invoice",
      "type": "multi",
-     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_state"
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat_select,th_acc.invoice_vat_compute,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_allocate_tax_serial,th_acc.invoice_state"
     }
    }
   },
@@ -4277,7 +4890,7 @@
      "key": "th_acc.invoice_post_cancel",
      "model_name": "x_invoice",
      "type": "multi",
-     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_cancel_state"
+     "child_keys": "th_acc.invoice_lock_check,th_acc.invoice_vat_select,th_acc.invoice_vat_compute,th_acc.invoice_vat,th_acc.invoice_receivable,th_acc.invoice_entry,th_acc.invoice_allocate_tax_serial,th_acc.invoice_cancel_state"
     }
    }
   },
@@ -4325,7 +4938,8 @@
        "x_origin_id": "record.id",
        "x_receivable_id": "record.x_receivable_id",
        "x_user_id": "record.x_user_id",
-       "x_team_id": "record.x_team_id"
+       "x_team_id": "record.x_team_id",
+       "x_vat_branch": "record.x_posted_branch == null ? record.x_vat_branch : record.x_posted_branch"
       }
      },
      "lines_values_json": {
@@ -4333,7 +4947,9 @@
        "x_name": "line.x_name",
        "x_account_id": "line.x_account_id",
        "x_tax_id": "line.x_tax_id",
-       "x_amount": "-line.x_amount"
+       "x_amount": "-(line.x_vat_input == null ? line.x_amount : line.x_vat_input)",
+       "x_vat_category": "line.x_vat_category",
+       "x_vat_origin_line_id": "line.id"
       }
      }
     }
@@ -4363,7 +4979,8 @@
        "x_user_id": "record.x_user_id",
        "x_team_id": "record.x_team_id",
        "x_is_cancel": "true",
-       "x_reason": "'ยกเลิกใบกำกับภาษี'"
+       "x_reason": "'ยกเลิกใบกำกับภาษี'",
+       "x_vat_branch": "record.x_posted_branch == null ? record.x_vat_branch : record.x_posted_branch"
       }
      },
      "lines_values_json": {
@@ -4371,7 +4988,9 @@
        "x_name": "line.x_name",
        "x_account_id": "line.x_account_id",
        "x_tax_id": "line.x_tax_id",
-       "x_amount": "-line.x_amount"
+       "x_amount": "-(line.x_vat_input == null ? line.x_amount : line.x_vat_input)",
+       "x_vat_category": "line.x_vat_category",
+       "x_vat_origin_line_id": "line.id"
       }
      }
     }
@@ -4645,6 +5264,239 @@
      "amount_type": "percent",
      "amount": 0
     },
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "access_vat_rule_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "VAT rules accountant",
+     "model_name": "x_vat_rule",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": false,
+     "perm_create": false,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_vat_rule_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "VAT rules manager",
+     "model_name": "x_vat_rule",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_vat_rule_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "VAT rules system",
+     "model_name": "x_vat_rule",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_vat_rule_company",
+    "model": "ir.rule",
+    "values": {
+     "name": "VAT rules by company",
+     "model_name": "x_vat_rule",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_standard_2025",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "standard",
+     "x_date_from": "2025-10-01",
+     "x_date_to": "2026-10-01",
+     "x_tax_id": {
+      "$ref": "tax_vat7"
+     }
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_standard_2026",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "standard",
+     "x_date_from": "2026-10-01",
+     "x_date_to": "2027-10-01",
+     "x_tax_id": {
+      "$ref": "tax_vat7"
+     }
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_zero_2025",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "zero",
+     "x_date_from": "2025-10-01",
+     "x_date_to": "2026-10-01",
+     "x_tax_id": {
+      "$ref": "tax_vat0"
+     }
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_zero_2026",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "zero",
+     "x_date_from": "2026-10-01",
+     "x_date_to": "2027-10-01",
+     "x_tax_id": {
+      "$ref": "tax_vat0"
+     }
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_exempt_2025",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "exempt",
+     "x_date_from": "2025-10-01",
+     "x_date_to": "2026-10-01"
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_exempt_2026",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "exempt",
+     "x_date_from": "2026-10-01",
+     "x_date_to": "2027-10-01"
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_out_of_scope_2025",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "out_of_scope",
+     "x_date_from": "2025-10-01",
+     "x_date_to": "2026-10-01"
+    },
+    "perCompany": true,
+    "noupdate": true
+   }
+  },
+  {
+   "record": {
+    "id": "vat_head_out_of_scope_2026",
+    "model": "x_vat_rule",
+    "values": {
+     "x_company_id": {
+      "$param": "company"
+     },
+     "x_branch": "00000",
+     "x_category": "out_of_scope",
+     "x_date_from": "2026-10-01",
+     "x_date_to": "2027-10-01"
+    },
+    "perCompany": true,
     "noupdate": true
    }
   },

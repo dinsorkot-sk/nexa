@@ -106,7 +106,8 @@ export function thPackSuite(pgUrl?: string): void {
       rejected(await post('packs/th_accounting/apply', { params: { company: wrongCurrency } }), /requires currency 'THB'/);
 
       const first = await ok('packs/th_accounting/apply', { params: { company: ids.company } });
-      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 13 } });
+      // B3.1 adds x_vat_rule to the previous 13 models.
+      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 14 } });
       expect((first.created as Json).fields as number).toBeGreaterThan(60);
       expect((first.created as Json).records as number).toBeGreaterThan(50);
 
@@ -154,10 +155,11 @@ export function thPackSuite(pgUrl?: string): void {
       expect((await button('x_sale_order', [order], 'th_acc.order_confirm')).status).toBe(200);
       expect((await button('x_sale_order', [order], 'th_acc.order_invoice')).status).toBe(200);
       ids.invoice = (await searchRead('x_invoice', [['x_order_id', '=', order]], ['id']))[0]!.id as number;
-      expect((await button('x_invoice', [ids.invoice], 'th_acc.invoice_post')).status).toBe(200);
+      const posting = await button('x_invoice', [ids.invoice], 'th_acc.invoice_post');
+      expect(posting.status, JSON.stringify(posting.body)).toBe(200);
       expect(await read('x_invoice', ids.invoice, ['x_name', 'x_amount_untaxed', 'x_amount_tax', 'x_amount_total', 'x_payment_state']))
-        .toMatchObject({ x_name: 'INV/2026/0001', x_amount_untaxed: 1100, x_amount_tax: 70, x_amount_total: 1170, x_payment_state: 'not_paid' });
-      expect((await searchRead('x_ledger_move', [['x_invoice_id', '=', ids.invoice]], ['x_name']))[0]).toMatchObject({ x_name: 'JV/2026/0001' });
+        .toMatchObject({ x_name: `INV/2026/0001/C${ids.company}/B00000`, x_amount_untaxed: 1100, x_amount_tax: 70, x_amount_total: 1170, x_payment_state: 'not_paid' });
+      expect((await searchRead('x_ledger_move', [['x_invoice_id', '=', ids.invoice]], ['x_name']))[0]).toMatchObject({ x_name: `JV/2026/0001/C${ids.company}/B00000` });
 
       const payment = await create('x_payment', { ...header, x_amount: 1170, x_wht_amount: 30, x_bank_account_id: ids.bank, x_receivable_id: ids.receivable }, tokens.clerk);
       rejected(await button('x_payment', [payment], 'th_acc.payment_post'), /not allowed for record \d+ in its current state/);
@@ -176,7 +178,8 @@ export function thPackSuite(pgUrl?: string): void {
       const invoice = await create('x_invoice', { x_company_id: ids.company, x_currency_id: ids.thb, x_company_currency_id: ids.thb, x_partner_id: ids.buyer,
         x_date: '2026-03-11', x_receivable_id: ids.receivable,
         x_item_ids: [{ op: 'create', values: { x_name: 'Service', x_account_id: ids.revenue, x_amount: -1000, x_tax_id: ids.vat } }] }, tokens.clerk);
-      expect((await button('x_invoice', [invoice], 'th_acc.invoice_post')).status).toBe(200);
+      const posting = await button('x_invoice', [invoice], 'th_acc.invoice_post');
+      expect(posting.status, JSON.stringify(posting.body)).toBe(200);
       expect((await button('x_invoice', [invoice], 'th_acc.credit_note')).status).toBe(200);
       const note = (await searchRead('x_invoice', [['x_origin_id', '=', invoice]], ['id']))[0]!.id as number;
       rejected(await button('x_invoice', [note], 'th_acc.invoice_post'), /need the original invoice and a reason/);
@@ -186,8 +189,8 @@ export function thPackSuite(pgUrl?: string): void {
       const [item] = (await searchRead('x_invoice_item', [['x_invoice_id', '=', note], ['x_is_base', '=', true]], ['id'])).map((r) => r.id as number);
       await ok('model/x_invoice_item/write', { ids: [item!], values: { x_amount: 900 } }, tokens.clerk);
       expect((await button('x_invoice', [note], 'th_acc.invoice_post')).status).toBe(200);
-      const posted = await read('x_invoice', note, ['x_name', 'x_amount_total']);
-      expect(posted.x_name).toMatch(/^CN\/\d{4}\/0001$/);
+      const posted = await read('x_invoice', note, ['x_name', 'x_date', 'x_amount_total']);
+      expect(posted.x_name).toBe(`CN/${String(posted.x_date).slice(0, 4)}/0001/C${ids.company}/B00000`);
       expect(posted.x_amount_total).toBe(-963);
     });
   });

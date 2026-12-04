@@ -97,6 +97,13 @@ export function b2SalesCashSuite(pgUrl?: string): void {
       ids[`vat${key}`] = await find('account.tax', [['name', '=', 'VAT 7%']]);
     }
     await su.model('res.company').browse([ids.companyB]).write({ x_revenue_account_id: ids.revB, x_vat_tax_id: ids.vatB, x_output_vat_account_id: ids.vatAcctB });
+    const rulesA = await su.model('x_vat_rule').search([['x_company_id', '=', ids.companyA]]);
+    const datesAndTax = ['x_branch', 'x_category', 'x_date_from', 'x_date_to', 'x_tax_id'];
+    const rulesForB = (await rulesA.read(datesAndTax)).map((row) => ({
+      ...Object.fromEntries(datesAndTax.map((field) => [field, row[field]])),
+      x_company_id: ids.companyB,
+    }));
+    await su.model('x_vat_rule').create(rulesForB);
     const lockB = (await su.model('x_period_lock').create({ x_company_id: ids.companyB })).ids[0]!;
     await su.model('res.company').browse([ids.companyB]).write({ x_lock_id: lockB });
     for (const [code, prefix, name] of [['th_acc.journal', 'JV/B/%(year)s/', 'Journal entries B'], ['th_acc.tax_invoice', 'INV/B/%(year)s/', 'Tax invoices B']]) {
@@ -171,12 +178,12 @@ export function b2SalesCashSuite(pgUrl?: string): void {
       assert200(await button('x_invoice', [invoice], 'th_acc.invoice_post', token.clerkA!, key));
       const posted = await read('x_invoice', invoice, ['x_name', 'x_state']);
       expect(posted).toMatchObject({ x_state: 'posted' });
-      expect(posted.x_name).toBe(`INV/2026/${String(beforeInvoiceSeq).padStart(4, '0')}`);
+      expect(posted.x_name).toBe(`INV/2026/${String(beforeInvoiceSeq).padStart(4, '0')}/C${ids.companyA}/B00000`);
       expect(await sequenceNext('th_acc.tax_invoice', ids.companyA)).toBe(beforeInvoiceSeq + 1);
       expect(await sequenceNext('th_acc.journal', ids.companyA)).toBe(beforeJournalSeq + 1);
       const invoiceMoves = await search('x_ledger_move', [['x_invoice_id', '=', invoice]], ['id', 'x_name']);
       expect(invoiceMoves).toHaveLength(1);
-      expect(invoiceMoves[0]!.x_name).toBe(`JV/2026/${String(beforeJournalSeq).padStart(4, '0')}`);
+      expect(invoiceMoves[0]!.x_name).toBe(`JV/2026/${String(beforeJournalSeq).padStart(4, '0')}/C${ids.companyA}/B00000`);
       const movesAfter = await allMoveIds();
       expect(movesAfter.filter((id) => !movesBefore.includes(id))).toEqual([Number(invoiceMoves[0]!.id)]);
       expect((await search('x_invoice', [['x_order_id', '=', order]], ['id']))).toHaveLength(1);
