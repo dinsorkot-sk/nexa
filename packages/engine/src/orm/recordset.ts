@@ -16,6 +16,9 @@ import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
 import { recNameField } from './rec-name.js';
 import { companyColumns, companyDomainColumns, companyForValues, writeCompanyValues } from './company-values.js';
+import {
+  capturePeriodCompanyWrite, checkCreatedPeriodRules, checkPeriodDeleteEffects, checkPeriodDependents, checkPeriodRelationWrite, checkRecordBeforeWrite,
+} from '../policy/guards.js';
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
 const MAX_ONCHANGE_ROUNDS = 10;
@@ -498,8 +501,8 @@ export class RecordsetImpl implements Recordset {
           + `VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}${keys.length ? ', ' : ''}now(), now()) RETURNING id`;
         const [r] = await sqlCall(() => this.env.db.query<{ id: number }>({ text, params }));
         ids.push(r.id);
-        if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues));
-        for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds);
+        if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues, 'create'));
+        for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds, 'create');
       }
       this.env.cache.invalidate();
       if (this.hasParentPath()) for (const id of ids) await this.repathSubtree(id);
@@ -512,6 +515,7 @@ export class RecordsetImpl implements Recordset {
       const done = await recompute(this.env, mergeTodo(own, await affected(this.env, this.model, 'all', ids)));
       await created.checkConstraints('all');
       await validateRecomputed(this.env, done);
+      await checkCreatedPeriodRules(this.env, this.model, ids);
       await recordHooks()?.afterCreate(this.env, this.model, ids);
       return created;
     });
@@ -564,7 +568,8 @@ export class RecordsetImpl implements Recordset {
         await checkRecordRules(this.env, this.model, this.ids, 'write');
       }
       await this.checkWriteDates(opts);
-      await recordGuards()?.beforeWrite(this.env, this.model, this.ids, vals);
+      const periodDependents = await checkRecordBeforeWrite(this.env, this.model, this.ids, vals);
+      const periodSnapshot = await capturePeriodCompanyWrite(this.env, this.model, this.ids, vals);
       const hooks = recordHooks();
       const hookState = await hooks?.beforeWrite(this.env, this.model, this.ids, vals);
       const adminCount = await beginAdminStateChange(this.env.db, this.env.registry, this.model, Object.keys(vals));
@@ -593,7 +598,9 @@ export class RecordsetImpl implements Recordset {
         }));
         if (rows.length !== this.ids.length) throw new MissingRecordError(`Some ${this.model} records no longer exist`);
       }
-      if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, this.ids, companyValues));
+      if (companyValues.size || periodSnapshot) {
+        await sqlCall(() => writeCompanyValues(this.env, this.meta, this.ids, companyValues, 'write', periodSnapshot));
+      }
       for (const id of this.ids) for (const [fname, cmds] of x2many) await this.applyCommands(id, this.field(fname), cmds);
       if (this.hasParentPath() && 'parent_id' in vals) for (const id of this.ids) await this.repathSubtree(id);
       // the new values must keep the records inside the user's rules (e.g. no moving to another company)
@@ -603,6 +610,7 @@ export class RecordsetImpl implements Recordset {
       const done = await recompute(this.env, todo);
       await this.checkConstraints(changed);
       await validateRecomputed(this.env, done);
+      await checkPeriodDependents(this.env, periodDependents, true);
       await assertAdminRemains(this.env.db, adminCount);
       await hooks?.afterWrite(this.env, this.model, this.ids, vals, hookState);
     });
@@ -658,6 +666,7 @@ export class RecordsetImpl implements Recordset {
       if (this.hasParentPath()) await this.lockHierarchy();
       await recordGuards()?.beforeUnlink(this.env, this.model, this.ids);
       await recordHooks()?.beforeUnlink(this.env, this.model, this.ids);
+      const periodDependents = await checkPeriodDeleteEffects(this.env, this.model, this.ids);
       const { todo } = await cascadeAffected(this.env, this.model, this.ids);
       const oldPaths = this.hasParentPath() ? (await this.env.db.query<{ parent_path: string | null }>({
         text: `SELECT parent_path FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]],
@@ -665,6 +674,7 @@ export class RecordsetImpl implements Recordset {
       await sqlCall(() => this.env.db.query({ text: `DELETE FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]] }));
       // ON DELETE CASCADE / SET NULL may change rows of other models: drop the whole cache.
       this.env.cache.invalidate();
+      await checkPeriodDependents(this.env, periodDependents, true);
       if (this.hasParentPath()) await this.repathOrphans(oldPaths);
       await validateRecomputed(this.env, await recompute(this.env, todo));
       await assertAdminRemains(this.env.db, adminCount);
@@ -975,7 +985,7 @@ export class RecordsetImpl implements Recordset {
     }
   }
 
-  private async applyCommands(id: number, f: ResolvedField, cmds: X2ManyCommand[]): Promise<void> {
+  private async applyCommands(id: number, f: ResolvedField, cmds: X2ManyCommand[], op: 'create' | 'write' = 'write'): Promise<void> {
     const co = this.env.model(f.comodel!) as RecordsetImpl;
     if (f.type === 'one2many') {
       const inv = f.inverseName!;
@@ -1022,6 +1032,7 @@ export class RecordsetImpl implements Recordset {
       const ok = await visible(ids);
       const bad = ids.filter((x) => !ok.has(x));
       if (bad.length) throw new AccessError(`Cannot link ${co.model}(${bad.join(',')}): missing or not readable`);
+      await checkPeriodRelationWrite(this.env, f, id, op, true, ids);
       await sqlCall(() => this.env.db.query({
         text: `INSERT INTO ${rel} (${c1}, ${c2}) SELECT $1, x FROM unnest($2::int[]) x ON CONFLICT DO NOTHING`, params: [id, ids],
       }));
@@ -1033,6 +1044,7 @@ export class RecordsetImpl implements Recordset {
         })).map((r) => r.x);
         ids = current.length ? [...(await visible(current))] : [];
       }
+      await checkPeriodRelationWrite(this.env, f, id, op, false, ids);
       await this.env.db.query(ids === null
         ? { text: `DELETE FROM ${rel} WHERE ${c1} = $1`, params: [id] }
         : { text: `DELETE FROM ${rel} WHERE ${c1} = $1 AND ${c2} = ANY($2)`, params: [id, ids] });
