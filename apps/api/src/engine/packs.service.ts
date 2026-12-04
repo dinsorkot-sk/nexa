@@ -37,7 +37,7 @@ const MAX_ARCH_DEPTH = 16;
 const packVersion = z.string().max(40).regex(/^[0-9]+(\.[0-9]+){0,3}$/);
 const packSearch = z.strictObject({ model: modelName, domain: z.array(z.unknown()).max(20) });
 
-async function resolvePackValue(
+export async function resolvePackValue(
   value: unknown, path: string, params: Record<string, number>,
   ref: (raw: string, path: string) => Promise<number>, search: (arg: unknown, path: string) => Promise<number>,
 ): Promise<unknown> {
@@ -50,6 +50,19 @@ async function resolvePackValue(
     if (key === '$param') {
       if (typeof arg !== 'string' || !Object.hasOwn(params, arg)) throw new ValidationError(`${path}: unknown parameter '${String(arg)}'`);
       return params[arg];
+    }
+    if (key === '$concat') {
+      if (!Array.isArray(arg)) throw new ValidationError(`${path}: $concat needs a list of parts`);
+      const parts: string[] = [];
+      for (const [i, part] of arg.entries()) {
+        const partPath = `${path}.$concat[${i}]`;
+        const resolved = await resolve(part, partPath);
+        if (typeof resolved !== 'string' && !(typeof resolved === 'number' && Number.isFinite(resolved))) {
+          throw new ValidationError(`${partPath}: $concat parts must resolve to strings or finite numbers`);
+        }
+        parts.push(String(resolved));
+      }
+      return parts.join('');
     }
     if (key === '$jsonText') return JSON.stringify(await resolve(arg, path));
     if (key === '$ref') {
