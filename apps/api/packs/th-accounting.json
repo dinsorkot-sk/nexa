@@ -1,9 +1,9 @@
 {
  "name": "th_accounting",
- "version": "1.4.0",
+ "version": "1.5.0",
  "freshFrom": "1.3.0",
- "title": "Thailand accounting starter (effective-dated VAT and tax documents)",
- "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout. B3.1 assumptions pending accountant approval: document date is the tax point, VAT rounds per line in THB, and zero-rated, exempt and out-of-scope are distinct. Configure approved per-branch rules and unique numbering prefixes before posting. Non-head-office invoices require a company-specific journal sequence with code th_acc.journal.<branch>. Legacy 1.3.0 documents without per-line VAT snapshots can be reversed in full using posted totals. Partial credit/debit requires verifiable original line snapshots. This handling awaits accountant confirmation.",
+ "title": "Thailand accounting starter (effective-dated VAT, tax documents and monthly VAT reports)",
+ "description": "Sales order to tax invoice, ledger, payment and reconciliation for one Thai company, built on generic primitives. Not a statutory-compliance claim: no e-Tax Invoice, P.P.30 / P.N.D. filings, WHT certificates or Thai PDF layout. B3.1 assumptions pending accountant approval: document date is the tax point, VAT rounds per line in THB, and zero-rated, exempt and out-of-scope are distinct. Configure approved per-branch rules and unique numbering prefixes before posting. Non-head-office invoices require a company-specific journal sequence with code th_acc.journal.<branch>. Legacy 1.3.0 documents without per-line VAT snapshots can be reversed in full using posted totals. Partial credit/debit requires verifiable original line snapshots. This handling awaits accountant confirmation. B3.2 (1.5.0): งวดภาษีมูลค่าเพิ่มรายเดือนต่อบริษัทและสาขา รายงานภาษีขาย/ภาษีซื้อแยกอัตราปกติ อัตราศูนย์ ยกเว้น นอกขอบเขต สรุปข้อมูลเตรียม ภ.พ.30 และภาษีซื้อแบบบันทึกเอง ข้อสมมติทั้งหมดรอนักบัญชียืนยัน: วันที่เอกสารคือจุดความรับผิดทางภาษี, ปัดเศษสตางค์รายบรรทัด, ภ.พ.30 แยกรายสาขา (ไม่รวมสาขา), รูปแบบรายงานเป็นข้อมูลเตรียมการ ไม่ใช่แบบฟอร์มกรมสรรพากรและไม่ยืนยันความถูกต้องตามกฎหมาย THB เท่านั้น",
  "modules": [
   "base",
   "uom",
@@ -7766,6 +7766,2044 @@
       "$param": "company"
      }
     }
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_is_standard",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_base == true && x_posted_vat_category == 'standard' && x_vat_base != null && x_vat_amount != null",
+    "label": "บรรทัดฐานภาษีอัตราปกติ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_is_zero",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_base == true && x_posted_vat_category == 'zero' && x_vat_base != null && x_vat_amount != null",
+    "label": "บรรทัดฐานภาษีอัตราศูนย์"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_is_exempt",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_base == true && x_posted_vat_category == 'exempt' && x_vat_base != null && x_vat_amount != null",
+    "label": "บรรทัดฐานภาษียกเว้นภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_is_out_of_scope",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_base == true && x_posted_vat_category == 'out_of_scope' && x_vat_base != null && x_vat_amount != null",
+    "label": "บรรทัดฐานภาษีนอกขอบเขตภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice_item",
+    "name": "x_vat_is_unclassified",
+    "type": "boolean",
+    "store": true,
+    "computeExpr": "x_is_base == true && (x_posted_vat_category == null || x_vat_base == null || x_vat_amount == null)",
+    "label": "บรรทัดฐานภาษีที่ไม่มีหมวดภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_standard_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "มูลค่าฐานภาษีอัตราปกติ",
+    "store": true,
+    "computeExpr": "-x_item_ids.filtered('x_vat_is_standard').sum('x_vat_base')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_standard_tax",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีขายอัตราปกติ",
+    "store": true,
+    "computeExpr": "-x_item_ids.filtered('x_vat_is_standard').sum('x_vat_amount')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_zero_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "มูลค่าอัตราศูนย์",
+    "store": true,
+    "computeExpr": "-x_item_ids.filtered('x_vat_is_zero').sum('x_vat_base')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_exempt_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "มูลค่ายกเว้นภาษี",
+    "store": true,
+    "computeExpr": "-x_item_ids.filtered('x_vat_is_exempt').sum('x_vat_base')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_out_of_scope_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "มูลค่านอกขอบเขตภาษี",
+    "store": true,
+    "computeExpr": "-x_item_ids.filtered('x_vat_is_out_of_scope').sum('x_vat_base')"
+   }
+  },
+  {
+   "field": {
+    "model": "x_invoice",
+    "name": "x_vat_unclassified_count",
+    "type": "integer",
+    "store": true,
+    "computeExpr": "x_item_ids.filtered('x_vat_is_unclassified').count()",
+    "label": "จำนวนบรรทัดที่ไม่มีหมวดภาษี"
+   }
+  },
+  {
+   "model": {
+    "name": "x_purchase_vat",
+    "description": "ภาษีซื้อ (บันทึกเองจนกว่าจะมีระบบจัดซื้อ B4; รอนักบัญชียืนยัน)"
+   }
+  },
+  {
+   "record": {
+    "id": "access_purchase_vat_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_purchase_vat access_purchase_vat_accountant",
+     "model_name": "x_purchase_vat",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_purchase_vat_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_purchase_vat access_purchase_vat_acc_manager",
+     "model_name": "x_purchase_vat",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_purchase_vat_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_purchase_vat access_purchase_vat_system",
+     "model_name": "x_purchase_vat",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "ondelete": "restrict",
+    "defaultExpr": "company.id",
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_branch",
+    "type": "char",
+    "required": true,
+    "label": "รหัสสาขาของเราที่ใช้สิทธิ์ (5 หลัก)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_date",
+    "type": "date",
+    "required": true,
+    "label": "วันที่ใช้สิทธิ์ภาษีซื้อ (รอนักบัญชียืนยัน)",
+    "help": "ข้อสมมติ: เดือนภาษีของภาษีซื้อคือวันที่นี้ รอนักบัญชียืนยัน"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_name",
+    "type": "char",
+    "required": true,
+    "label": "เลขที่ใบกำกับภาษีของผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_document_date",
+    "type": "date",
+    "label": "วันที่ในใบกำกับภาษีของผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_supplier_name",
+    "type": "char",
+    "required": true,
+    "label": "ชื่อผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_supplier_tax_id",
+    "type": "char",
+    "required": true,
+    "label": "เลขประจำตัวผู้เสียภาษีของผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_supplier_branch",
+    "type": "char",
+    "required": true,
+    "label": "รหัสสาขาของผู้ขาย"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_category",
+    "type": "selection",
+    "selection": [
+     [
+      "standard",
+      "อัตราปกติ"
+     ],
+     [
+      "zero",
+      "อัตราศูนย์"
+     ],
+     [
+      "exempt",
+      "ยกเว้นภาษี"
+     ],
+     [
+      "out_of_scope",
+      "นอกขอบเขตภาษี"
+     ]
+    ],
+    "required": true,
+    "default": "standard",
+    "label": "หมวดภาษี"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "มูลค่าสินค้าหรือบริการ (ก่อนภาษี)",
+    "required": true
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_vat",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีซื้อ",
+    "required": true,
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_state",
+    "type": "selection",
+    "selection": [
+     [
+      "draft",
+      "ร่าง"
+     ],
+     [
+      "confirmed",
+      "ยืนยันแล้ว"
+     ]
+    ],
+    "default": "draft",
+    "required": true,
+    "label": "สถานะ"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_vat_rule_id",
+    "type": "many2one",
+    "comodel": "x_vat_rule",
+    "ondelete": "restrict",
+    "label": "กฎภาษีที่ใช้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_vat_rate",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "อัตราภาษีที่ใช้"
+   }
+  },
+  {
+   "field": {
+    "model": "x_purchase_vat",
+    "name": "x_note",
+    "type": "char",
+    "label": "หมายเหตุ"
+   }
+  },
+  {
+   "record": {
+    "id": "rule_purchase_vat_company",
+    "model": "ir.rule",
+    "values": {
+     "name": "ภาษีซื้อตามบริษัท",
+     "model_name": "x_purchase_vat",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "lifecycle_purchase_vat",
+    "model": "ir.lifecycle",
+    "values": {
+     "model": "x_purchase_vat",
+     "state_field": "x_state",
+     "initial_state": "draft",
+     "engine_fields": [
+      "x_vat_rule_id",
+      "x_vat_rate"
+     ],
+     "locks": [
+      {
+       "states": [
+        "confirmed"
+       ],
+       "writable": [],
+       "unlink": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_purchase_vat_select",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_purchase_vat",
+     "key": "vat_select",
+     "from": [
+      "draft"
+     ],
+     "to": "draft",
+     "checks": [
+      {
+       "expr": "x_company_id.currency_id.name == 'THB'",
+       "message": "ภาษีซื้อรองรับเฉพาะบริษัทที่ใช้สกุลเงินบาท (THB)"
+      },
+      {
+       "expr": "is_digits(x_branch, 5) && is_digits(x_supplier_branch, 5)",
+       "message": "รหัสสาขาของเราและของผู้ขายต้องเป็นตัวเลข 5 หลัก"
+      },
+      {
+       "expr": "is_digits(x_supplier_tax_id, 13)",
+       "message": "เลขประจำตัวผู้เสียภาษีของผู้ขายต้องเป็นตัวเลข 13 หลัก"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_company_id == x_company_id.id",
+       "message": "ไม่พบแถววันล็อกบัญชีของบริษัทนี้ หรือถูกชี้ไปบริษัทอื่น จึงยังยืนยันไม่ได้ ให้ผู้ดูแลระบบ apply pack ใหม่เพื่อคืนค่า"
+      },
+      {
+       "expr": "x_company_id.x_lock_id.x_lock_date == null || x_date > x_company_id.x_lock_id.x_lock_date",
+       "message": "งวดบัญชีถูกล็อกแล้ว ไม่สามารถยืนยันภาษีซื้อที่ลงวันที่ภายในงวดที่ล็อก"
+      }
+     ],
+     "effects": [
+      {
+       "type": "set",
+       "values": {
+        "x_vat_rule_id": "rule_lookup('x_vat_rule', x_company_id.id, x_branch, x_category, x_date, 'id', ['x_branch', 'x_category', 'x_date_from', 'x_date_to'])"
+       }
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "transition_purchase_vat_confirm",
+    "model": "ir.transition",
+    "values": {
+     "model": "x_purchase_vat",
+     "key": "confirm",
+     "from": [
+      "draft"
+     ],
+     "to": "confirmed",
+     "checks": [
+      {
+       "expr": "x_vat_rule_id.id != null",
+       "message": "ไม่พบกฎภาษีของบริษัท สาขา หมวดภาษี และวันที่นี้"
+      },
+      {
+       "expr": "(x_category == 'standard' && x_vat_rule_id.x_tax_id.amount_type == 'percent' && x_vat_rule_id.x_tax_id.amount > 0) || (x_category == 'zero' && x_vat_rule_id.x_tax_id.amount_type == 'percent' && x_vat_rule_id.x_tax_id.amount == 0) || ((x_category == 'exempt' || x_category == 'out_of_scope') && x_vat_rule_id.x_tax_id.id == null)",
+       "message": "กฎภาษีที่พบไม่ตรงกับหมวดภาษีที่เลือก"
+      },
+      {
+       "expr": "x_base != 0",
+       "message": "มูลค่าก่อนภาษีต้องไม่เป็นศูนย์ (ใช้ค่าติดลบสำหรับใบลดหนี้จากผู้ขาย)"
+      },
+      {
+       "expr": "x_category == 'standard' || x_vat == 0",
+       "message": "ภาษีซื้อของหมวดอัตราศูนย์ ยกเว้นภาษี และนอกขอบเขตภาษีต้องเป็นศูนย์"
+      },
+      {
+       "expr": "x_category != 'standard' || (x_vat != 0 && (x_vat > 0) == (x_base > 0))",
+       "message": "ภาษีซื้อต้องไม่เป็นศูนย์และมีเครื่องหมายเดียวกับมูลค่าก่อนภาษี"
+      },
+      {
+       "expr": "x_category != 'standard' || float_compare(abs(x_vat - x_base * x_vat_rule_id.x_tax_id.amount / 100), 0.01, 0.001) <= 0",
+       "message": "ภาษีซื้อต่างจากมูลค่าคูณอัตราภาษีเกิน 0.01 บาท (ยอมให้ต่างจากการปัดเศษสตางค์ได้ 0.01 บาท; รอนักบัญชียืนยัน)"
+      }
+     ],
+     "effects": [
+      {
+       "type": "set",
+       "values": {
+        "x_vat_rate": "x_vat_rule_id.x_tax_id.id == null ? 0 : x_vat_rule_id.x_tax_id.amount"
+       }
+      }
+     ],
+     "groups": [
+      "th_acc.accountant",
+      "th_acc.acc_manager"
+     ]
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_purchase_vat_select",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.purchase_vat_select",
+     "model_name": "x_purchase_vat",
+     "type": "transition",
+     "transition": "vat_select"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_purchase_vat_confirm_state",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.purchase_vat_confirm_state",
+     "model_name": "x_purchase_vat",
+     "type": "transition",
+     "transition": "confirm"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_purchase_vat_confirm",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.purchase_vat_confirm",
+     "model_name": "x_purchase_vat",
+     "type": "multi",
+     "child_keys": "th_acc.purchase_vat_select,th_acc.purchase_vat_confirm_state"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_purchase_vat_confirm",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_purchase_vat",
+     "action": "th_acc.purchase_vat_confirm",
+     "guard": "x_state == 'draft'"
+    }
+   }
+  },
+  {
+   "model": {
+    "name": "x_tax_period",
+    "description": "งวดภาษีมูลค่าเพิ่มรายเดือนต่อบริษัทและสาขา พร้อมสรุปข้อมูลเตรียม ภ.พ.30 (ไม่ใช่แบบฟอร์มกรมสรรพากร; รอนักบัญชียืนยัน)"
+   }
+  },
+  {
+   "record": {
+    "id": "access_tax_period_accountant",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_tax_period access_tax_period_accountant",
+     "model_name": "x_tax_period",
+     "group_id": {
+      "$ref": "group_accountant"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": false
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_tax_period_acc_manager",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_tax_period access_tax_period_acc_manager",
+     "model_name": "x_tax_period",
+     "group_id": {
+      "$ref": "group_acc_manager"
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "access_tax_period_system",
+    "model": "ir.model.access",
+    "values": {
+     "name": "x_tax_period access_tax_period_system",
+     "model_name": "x_tax_period",
+     "group_id": {
+      "$search": {
+       "model": "res.groups",
+       "domain": [
+        [
+         "code",
+         "=",
+         "base.group_system"
+        ]
+       ]
+      }
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_name",
+    "type": "char",
+    "required": true,
+    "label": "งวดภาษี (เช่น 2026-03)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_company_id",
+    "type": "many2one",
+    "comodel": "res.company",
+    "required": true,
+    "ondelete": "restrict",
+    "defaultExpr": "company.id",
+    "label": "บริษัท"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_branch",
+    "type": "char",
+    "required": true,
+    "label": "รหัสสาขา (5 หลัก)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_date_from",
+    "type": "date",
+    "required": true,
+    "label": "วันที่เริ่มงวด (รวมวันนั้น)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_date_to",
+    "type": "date",
+    "required": true,
+    "label": "วันที่สิ้นงวด (ไม่รวมวันนั้น คือวันที่ 1 ของเดือนถัดไป)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_closed",
+    "type": "boolean",
+    "default": false,
+    "writeGroups": [
+     "th_acc.acc_manager"
+    ],
+    "label": "ปิดงวดแล้ว"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_period_key",
+    "type": "char",
+    "store": true,
+    "unique": true,
+    "computeExpr": "x_company_id + '/' + x_branch + '/' + x_date_from",
+    "label": "กุญแจงวด (บริษัท/สาขา/วันเริ่ม)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_standard_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดขายอัตราปกติ (ฐานภาษี)",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_standard_vat",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีขาย",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_zero_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดขายอัตราศูนย์",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_exempt_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดขายที่ได้รับยกเว้น",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_out_of_scope_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดขายนอกขอบเขตภาษี",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_standard_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดซื้ออัตราปกติ (ฐานภาษี)",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_standard_vat",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีซื้อ",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_zero_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดซื้ออัตราศูนย์",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_exempt_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดซื้อที่ได้รับยกเว้น",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_out_of_scope_base",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ยอดซื้อนอกขอบเขตภาษี",
+    "default": 0
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_unclassified_count",
+    "type": "integer",
+    "default": 0,
+    "label": "เอกสารหรือบรรทัดที่ไม่มีหมวดภาษีหรือสาขา (ไม่รวมในสรุป)"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_sale_count",
+    "type": "integer",
+    "default": 0,
+    "label": "จำนวนเอกสารขายที่สรุป"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_purchase_count",
+    "type": "integer",
+    "default": 0,
+    "label": "จำนวนรายการภาษีซื้อที่สรุป"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_summarized",
+    "type": "boolean",
+    "default": false,
+    "label": "สรุปแล้ว"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_vat_payable",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีที่ต้องชำระ",
+    "store": true,
+    "computeExpr": "x_sale_standard_vat - x_purchase_standard_vat > 0 ? round(x_sale_standard_vat - x_purchase_standard_vat, 2) : 0"
+   }
+  },
+  {
+   "field": {
+    "model": "x_tax_period",
+    "name": "x_vat_credit",
+    "type": "float",
+    "digits": [
+     16,
+     2
+    ],
+    "label": "ภาษีชำระเกิน (เครดิต)",
+    "store": true,
+    "computeExpr": "x_purchase_standard_vat - x_sale_standard_vat > 0 ? round(x_purchase_standard_vat - x_sale_standard_vat, 2) : 0"
+   }
+  },
+  {
+   "record": {
+    "id": "rule_tax_period_company",
+    "model": "ir.rule",
+    "values": {
+     "name": "งวดภาษีตามบริษัท",
+     "model_name": "x_tax_period",
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_company_id",
+        "in",
+        {
+         "$ctx": "company_ids"
+        }
+       ]
+      ]
+     },
+     "perm_read": true,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_tax_period_accountant",
+    "model": "ir.rule",
+    "values": {
+     "name": "นักบัญชีแก้ได้เฉพาะงวดที่ยังไม่ปิด",
+     "model_name": "x_tax_period",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_accountant"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_closed",
+        "=",
+        false
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_tax_period_system",
+    "model": "ir.rule",
+    "values": {
+     "name": "ผู้ดูแลระบบแก้ได้เฉพาะงวดที่ยังไม่ปิด",
+     "model_name": "x_tax_period",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$search": {
+          "model": "res.groups",
+          "domain": [
+           [
+            "code",
+            "=",
+            "base.group_system"
+           ]
+          ]
+         }
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": [
+       [
+        "x_closed",
+        "=",
+        false
+       ]
+      ]
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "rule_tax_period_acc_manager",
+    "model": "ir.rule",
+    "values": {
+     "name": "ผู้จัดการบัญชีปิดและเปิดงวด",
+     "model_name": "x_tax_period",
+     "group_ids": [
+      {
+       "op": "set",
+       "ids": [
+        {
+         "$ref": "group_acc_manager"
+        }
+       ]
+      }
+     ],
+     "domain_force": {
+      "$jsonText": []
+     },
+     "perm_read": false,
+     "perm_write": true,
+     "perm_create": true,
+     "perm_unlink": true
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_tax_period_summarize",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.tax_period_summarize",
+     "model_name": "x_tax_period",
+     "type": "script",
+     "code": "const periods = env.model('x_tax_period').search([['id', 'in', records.ids]], { fields: ['x_company_id', 'x_branch', 'x_date_from', 'x_date_to', 'x_closed'] });\nconst idOf = (v) => Array.isArray(v) ? v[0] : (v && typeof v === 'object' ? v.id : v);\nconst day = (v) => String(v).slice(0, 10);\nconst satang = (v) => Math.round((Number(v) || 0) * 100);\nconst total = (rows, name) => rows.reduce((sum, row) => sum + satang(row[name]), 0) / 100;\nfor (const p of periods) {\n  if (p.x_closed) raise('งวดภาษีนี้ปิดแล้ว สรุปใหม่ไม่ได้');\n  if (!/^[0-9]{5}$/.test(p.x_branch || '')) raise('รหัสสาขาของงวดภาษีต้องเป็นตัวเลข 5 หลัก');\n  const from = day(p.x_date_from);\n  const to = day(p.x_date_to);\n  const [y, m, d] = from.split('-').map(Number);\n  const next = m === 12 ? (y + 1) + '-01-01' : y + '-' + String(m + 1).padStart(2, '0') + '-01';\n  if (d !== 1 || to !== next) raise('งวดภาษีต้องเริ่มวันที่ 1 และสิ้นสุด (ไม่รวม) วันที่ 1 ของเดือนถัดไป');\n  const company = idOf(p.x_company_id);\n  const range = [['x_company_id', '=', company], ['x_date', '>=', from], ['x_date', '<', to]];\n  const sales = env.model('x_invoice').search([...range, ['x_state', '=', 'posted'], ['x_posted_branch', '=', p.x_branch]], {\n    fields: ['x_vat_standard_base', 'x_vat_standard_tax', 'x_vat_zero_base', 'x_vat_exempt_base', 'x_vat_out_of_scope_base', 'x_vat_unclassified_count'],\n  });\n  const legacy = env.model('x_invoice').search([...range, ['x_state', '=', 'posted'], ['x_posted_branch', '=', false]], { fields: ['id'] });\n  const purchases = env.model('x_purchase_vat').search([...range, ['x_state', '=', 'confirmed'], ['x_branch', '=', p.x_branch]], {\n    fields: ['x_category', 'x_base', 'x_vat'],\n  });\n  const kind = (key) => purchases.filter((row) => row.x_category === key);\n  env.model('x_tax_period').write([p.id], {\n    x_sale_standard_base: total(sales, 'x_vat_standard_base'),\n    x_sale_standard_vat: total(sales, 'x_vat_standard_tax'),\n    x_sale_zero_base: total(sales, 'x_vat_zero_base'),\n    x_sale_exempt_base: total(sales, 'x_vat_exempt_base'),\n    x_sale_out_of_scope_base: total(sales, 'x_vat_out_of_scope_base'),\n    x_purchase_standard_base: total(kind('standard'), 'x_base'),\n    x_purchase_standard_vat: total(kind('standard'), 'x_vat'),\n    x_purchase_zero_base: total(kind('zero'), 'x_base'),\n    x_purchase_exempt_base: total(kind('exempt'), 'x_base'),\n    x_purchase_out_of_scope_base: total(kind('out_of_scope'), 'x_base'),\n    x_unclassified_count: legacy.length + sales.reduce((sum, row) => sum + (Number(row.x_vat_unclassified_count) || 0), 0),\n    x_sale_count: sales.length,\n    x_purchase_count: purchases.length,\n    x_summarized: true,\n  });\n}\ntrue;"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_tax_period_set_closed",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.tax_period_set_closed",
+     "model_name": "x_tax_period",
+     "type": "update_record",
+     "values_json": {
+      "$jsonText": {
+       "x_closed": "true"
+      }
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_tax_period_close",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.tax_period_close",
+     "model_name": "x_tax_period",
+     "type": "multi",
+     "child_keys": "th_acc.tax_period_summarize,th_acc.tax_period_set_closed"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "action_tax_period_reopen",
+    "model": "ir.actions.server",
+    "values": {
+     "key": "th_acc.tax_period_reopen",
+     "model_name": "x_tax_period",
+     "type": "update_record",
+     "values_json": {
+      "$jsonText": {
+       "x_closed": "false"
+      }
+     }
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_tax_period_summarize",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_tax_period",
+     "action": "th_acc.tax_period_summarize",
+     "guard": "x_closed == false"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_tax_period_close",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_tax_period",
+     "action": "th_acc.tax_period_close",
+     "guard": "x_closed == false"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "button_tax_period_reopen",
+    "model": "ir.button",
+    "values": {
+     "model_name": "x_tax_period",
+     "action": "th_acc.tax_period_reopen",
+     "guard": "x_closed == true"
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "date_lock_vat_invoice",
+    "model": "ir.date.lock",
+    "values": {
+     "model": "x_invoice",
+     "date": "x_date",
+     "when": "x_state == 'posted' && x_posted_branch != null",
+     "period": {
+      "model": "x_tax_period",
+      "company": "x_company_id",
+      "branchField": "x_branch",
+      "fromField": "x_date_from",
+      "toField": "x_date_to",
+      "closedField": "x_closed",
+      "missing": "allow",
+      "branch": "x_posted_branch"
+     },
+     "message": "งวดภาษีมูลค่าเพิ่มของบริษัทและสาขานี้ปิดแล้ว ไม่สามารถลงบัญชี แก้ไข หรือลบเอกสารภาษีที่ลงวันที่ในงวดนี้ได้ (ผู้จัดการบัญชีเปิดงวดได้)",
+     "bypass_groups": []
+    }
+   }
+  },
+  {
+   "record": {
+    "id": "date_lock_vat_purchase",
+    "model": "ir.date.lock",
+    "values": {
+     "model": "x_purchase_vat",
+     "date": "x_date",
+     "when": "x_state == 'confirmed'",
+     "period": {
+      "model": "x_tax_period",
+      "company": "x_company_id",
+      "branchField": "x_branch",
+      "fromField": "x_date_from",
+      "toField": "x_date_to",
+      "closedField": "x_closed",
+      "missing": "allow",
+      "branch": "x_branch"
+     },
+     "message": "งวดภาษีมูลค่าเพิ่มของบริษัทและสาขานี้ปิดแล้ว ไม่สามารถลงบัญชี แก้ไข หรือลบเอกสารภาษีที่ลงวันที่ในงวดนี้ได้ (ผู้จัดการบัญชีเปิดงวดได้)",
+     "bypass_groups": []
+    }
+   }
+  },
+  {
+   "menu": {
+    "id": "vat",
+    "name": "ภาษีมูลค่าเพิ่ม",
+    "sequence": 30,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "tax_periods",
+    "name": "งวดภาษีและสรุป ภ.พ.30",
+    "parent": "vat",
+    "model": "x_tax_period",
+    "sequence": 10,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "sales_vat_report",
+    "name": "รายงานภาษีขาย",
+    "parent": "vat",
+    "model": "x_invoice",
+    "sequence": 20,
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "viewTypes": [
+     "pivot",
+     "list"
+    ],
+    "domain": [
+     [
+      "x_state",
+      "=",
+      "posted"
+     ],
+     [
+      "x_posted_branch",
+      "!=",
+      false
+     ]
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "purchase_vat_report",
+    "name": "รายงานภาษีซื้อ",
+    "parent": "vat",
+    "model": "x_purchase_vat",
+    "sequence": 30,
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "viewTypes": [
+     "pivot",
+     "list"
+    ],
+    "domain": [
+     [
+      "x_state",
+      "=",
+      "confirmed"
+     ]
+    ]
+   }
+  },
+  {
+   "menu": {
+    "id": "purchase_vat",
+    "name": "บันทึกภาษีซื้อ",
+    "parent": "vat",
+    "model": "x_purchase_vat",
+    "sequence": 40,
+    "groups": [
+     "th_acc.accountant"
+    ]
+   }
+  },
+  {
+   "view": {
+    "id": "tax_period_list",
+    "model": "x_tax_period",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date_from"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date_to"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_closed"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_sale_standard_vat"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_purchase_standard_vat"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_payable"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_credit"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "tax_period_search",
+    "model": "x_tax_period",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "open",
+        "string": "ยังไม่ปิด",
+        "domain": [
+         [
+          "x_closed",
+          "=",
+          false
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "closed",
+        "string": "ปิดแล้ว",
+        "domain": [
+         [
+          "x_closed",
+          "=",
+          true
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "tax_period_form",
+    "model": "x_tax_period",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.tax_period_summarize",
+          "string": "สรุปข้อมูล ภ.พ.30"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.tax_period_close",
+          "string": "สรุปและปิดงวด",
+          "confirm": "สรุปและปิดงวดภาษีนี้? หลังปิดแล้วจะลงบัญชีหรือแก้ไขเอกสารภาษีในงวดนี้ไม่ได้"
+         }
+        },
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.tax_period_reopen",
+          "string": "เปิดงวด",
+          "confirm": "เปิดงวดภาษีที่ปิดแล้ว? ตัวเลขสรุปเดิมจะคงไว้จนกว่าจะสรุปใหม่"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "งวดภาษี"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date_from"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date_to"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_closed",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_summarized",
+            "readonly": "1"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษีขาย (รอนักบัญชียืนยัน)"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_standard_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_standard_vat",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_zero_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_exempt_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_out_of_scope_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_sale_count",
+            "readonly": "1"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ภาษีซื้อ (รอนักบัญชียืนยัน)"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_standard_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_standard_vat",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_zero_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_exempt_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_out_of_scope_base",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_purchase_count",
+            "readonly": "1"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ผลสรุป"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat_payable",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat_credit",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_unclassified_count",
+            "readonly": "1"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "sales_vat_pivot",
+    "model": "x_invoice",
+    "type": "pivot",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "pivot",
+     "attrs": {
+      "string": "รายงานภาษีขาย"
+     },
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date",
+        "type": "row",
+        "interval": "month"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_posted_branch",
+        "type": "col"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_standard_base",
+        "type": "measure"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_standard_tax",
+        "type": "measure"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_zero_base",
+        "type": "measure"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_exempt_base",
+        "type": "measure"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat_out_of_scope_base",
+        "type": "measure"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "purchase_vat_list",
+    "model": "x_purchase_vat",
+    "type": "list",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "list",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_supplier_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_supplier_tax_id"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_supplier_branch"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_category"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_base"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_state"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "purchase_vat_search",
+    "model": "x_purchase_vat",
+    "type": "search",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "search",
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_supplier_name"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_branch"
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "draft",
+        "string": "ร่าง",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "draft"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "confirmed",
+        "string": "ยืนยันแล้ว",
+        "domain": [
+         [
+          "x_state",
+          "=",
+          "confirmed"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "standard",
+        "string": "อัตราปกติ",
+        "domain": [
+         [
+          "x_category",
+          "=",
+          "standard"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "zero",
+        "string": "อัตราศูนย์",
+        "domain": [
+         [
+          "x_category",
+          "=",
+          "zero"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "exempt",
+        "string": "ยกเว้นภาษี",
+        "domain": [
+         [
+          "x_category",
+          "=",
+          "exempt"
+         ]
+        ]
+       }
+      },
+      {
+       "tag": "filter",
+       "attrs": {
+        "name": "out_of_scope",
+        "string": "นอกขอบเขตภาษี",
+        "domain": [
+         [
+          "x_category",
+          "=",
+          "out_of_scope"
+         ]
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "purchase_vat_form",
+    "model": "x_purchase_vat",
+    "type": "form",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "form",
+     "children": [
+      {
+       "tag": "header",
+       "children": [
+        {
+         "tag": "button",
+         "attrs": {
+          "name": "th_acc.purchase_vat_confirm",
+          "string": "ยืนยันภาษีซื้อ",
+          "confirm": "ยืนยันรายการภาษีซื้อนี้? หลังยืนยันแล้วจะแก้ไขหรือลบไม่ได้"
+         }
+        }
+       ]
+      },
+      {
+       "tag": "sheet",
+       "children": [
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "ใบกำกับภาษีของผู้ขาย"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_document_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_supplier_name"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_supplier_tax_id"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_supplier_branch"
+           }
+          }
+         ]
+        },
+        {
+         "tag": "group",
+         "attrs": {
+          "string": "การใช้สิทธิ์ภาษีซื้อ"
+         },
+         "children": [
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_branch"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_date"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_category"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_base"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_vat"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_state",
+            "readonly": "1"
+           }
+          },
+          {
+           "tag": "field",
+           "attrs": {
+            "name": "x_note"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "view": {
+    "id": "purchase_vat_pivot",
+    "model": "x_purchase_vat",
+    "type": "pivot",
+    "groups": [
+     "th_acc.accountant"
+    ],
+    "arch": {
+     "tag": "pivot",
+     "attrs": {
+      "string": "รายงานภาษีซื้อ"
+     },
+     "children": [
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_date",
+        "type": "row",
+        "interval": "month"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_category",
+        "type": "col"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_base",
+        "type": "measure"
+       }
+      },
+      {
+       "tag": "field",
+       "attrs": {
+        "name": "x_vat",
+        "type": "measure"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "recName": {
+    "model": "x_tax_period",
+    "field": "x_name"
+   }
+  },
+  {
+   "recName": {
+    "model": "x_purchase_vat",
+    "field": "x_name"
    }
   }
  ]
