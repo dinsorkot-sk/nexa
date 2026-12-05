@@ -15,9 +15,9 @@ cp apps/api/.env.example apps/api/.env
 pnpm dev
 ```
 
-เว็บเปิดที่ <http://localhost:3000> และ API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
+API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
 
-เว็บอยู่ที่ `apps/web` เป็นโครง Angular เปล่าที่ตั้งค่า Spartan UI และ Tailwind CSS แล้ว รันเฉพาะเว็บด้วย `pnpm --filter @nexa/web dev` ฝั่งเว็บใช้ TypeScript 6 ในแพ็กเกจของตัวเองตามข้อกำหนดของ Angular
+ส่วนหน้าบ้าน (`apps/web`) ถูกนำออกชั่วคราว และจะกลับมาพัฒนาด้วย Nuxt + Nuxt UI หลังจากอนุมัติ wireframe แล้ว
 
 ฐานข้อมูลไม่ต้อง migrate เอง: engine สร้างและปรับ schema ของแต่ละ tenant จาก model ของ module ที่ติดตั้ง
 ข้อมูลอยู่ใน `NEXA_DATA_DIR` (ค่าเริ่มต้น `apps/api/data/<tenant>`) และเปิดได้เฉพาะ tenant ใน `NEXA_TENANTS`
@@ -142,7 +142,6 @@ Expression constraint ใช้ได้กับฟิลด์ scalar ที�
 
 | ส่วน | หน้าที่ |
 |---|---|
-| `apps/web` | โครง Angular และชุดพื้นฐาน Spartan UI สำหรับหน้าบ้านใหม่ |
 | `apps/api` | NestJS: HTTP adapter บาง ๆ ของ engine (auth, validation, error mapping) |
 | `packages/engine` | ORM, domain, security, module system และ UI metadata ของ ERP (ทำงานบน PGlite) |
 | `packages/core` | กติกาธุรกิจและ use cases พร้อม interface ของ dependency ที่ use case ต้องใช้ |
