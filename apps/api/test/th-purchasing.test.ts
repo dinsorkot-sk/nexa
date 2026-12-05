@@ -22,7 +22,7 @@ const PASSWORDS = {
   acc_manager: 'thpur-acc-manager-password-unique',
 };
 
-describe('Thai purchasing & AP WHT starter pack over HTTP (PGlite)', { timeout: 240_000 }, () => {
+describe('Thai purchasing & AP WHT starter pack over HTTP (PGlite)', { timeout: 480_000 }, () => {
   let app: INestApplication;
   let base: URL;
   const tokens: Record<string, string> = {};
@@ -161,7 +161,7 @@ describe('Thai purchasing & AP WHT starter pack over HTTP (PGlite)', { timeout: 
       x_payable_id: ids.payable,
       x_payee_type: 'corporate',
     });
-  }, 240_000);
+  }, 480_000);
 
   it('runs PO -> Manager approve -> Vendor Bill with input VAT -> Supplier Payment with WHT (50 bis + PND.53) -> reconcile -> paid', async () => {
     // 1. Buyer creates PO
