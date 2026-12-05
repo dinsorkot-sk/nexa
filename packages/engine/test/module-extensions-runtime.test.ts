@@ -64,7 +64,7 @@ describe('call_method at run time', () => {
       params: [r.key, r.name, r.model, r.type, JSON.stringify(r.definition)],
     });
     await expect(new ServerActionService(without.env({ uid: 1 })).run('mxq.ping', { model: 'mxq.thing', ids: [] }))
-      .rejects.toThrow(/Unknown model 'mxq\.thing'|requires module 'mxq', which is not installed/);
+      .rejects.toThrow("Method 'mxq.thing.ping' requires module 'mxq', which is not installed");
   });
 });
 

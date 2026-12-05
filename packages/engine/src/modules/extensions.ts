@@ -1,12 +1,29 @@
-import { EngineError, type ModuleExpressionHelper } from '../contracts/index.js';
-import { reserveHelperName } from '../expr/names.js';
+import { EngineError, type ModuleExpressionHelper, type Registry } from '../contracts/index.js';
+import { HELPER_NAME_RE, isHelperName, reserveHelperName } from '../expr/names.js';
 
 /**
  * Registries of module-owned extensions (NX-Expr helpers, `call_method` allowlist entries),
  * filled by ModuleCatalog and tagged with the owning module. This file imports no ORM or service
  * code, so the catalog can load first without an import cycle; orm/expr-helpers.ts and
- * services/actions.ts read these registries for the installed-module gate.
+ * services/actions.ts read these registries for the installed-module gate ({@link moduleAvailable}).
  */
+
+const MODULE_NAME = /^[a-z][a-z0-9_]*$/;
+/** Names reserveHelperName refuses although they match HELPER_NAME_RE (kept in step with expr/names.ts). */
+const RESERVED_HELPER_NAMES = new Set(['record', 'prototype', 'constructor']);
+
+function checkOwner(owner: string): void {
+  if (typeof owner !== 'string' || !MODULE_NAME.test(owner)) throw new EngineError(`Invalid owning module '${String(owner)}'`);
+}
+
+/**
+ * The installed-module gate shared by module helpers and callable methods: the owning module must be
+ * installed in the registry's tenant (`registry.modules`), and every `requires` model must exist.
+ * A registry that does not know its installed modules fails closed.
+ */
+export function moduleAvailable(registry: Registry, owner: string, requires: readonly string[]): boolean {
+  return registry.modules?.has(owner) === true && requires.every((model) => registry.models.has(model));
+}
 
 /** A helper definition without the catalog-only `requires`. */
 export type ModuleHelperDef = Omit<ModuleExpressionHelper, 'requires'>;
@@ -28,29 +45,48 @@ const sameEntry = (a: ModuleHelperEntry, b: ModuleHelperEntry): boolean =>
   a.owner === b.owner && a.def.sync === b.def.sync && a.def.resolve === b.def.resolve
   && !!a.def.pure === !!b.def.pure && !!a.def.sideEffects === !!b.def.sideEffects && a.requires.join(',') === b.requires.join(',');
 
+function helperEntry(owner: string, def: ModuleHelperDef, requires: readonly string[]): ModuleHelperEntry {
+  return { owner, requires: [...requires], def: { pure: def.pure, sync: def.sync, resolve: def.resolve, sideEffects: def.sideEffects } };
+}
+
 /**
- * Register a helper owned by a module. The name is reserved process-wide (dependency extraction
- * runs without a tenant), but evaluateEnvExpression runs it only where every `requires` model exists
- * in the caller's registry, i.e. where the module is installed; elsewhere a call fails with a
- * ValidationError naming the module. Re-registering the identical helper for the same owner is a
- * no-op; a name taken by another module, a core helper or a built-in is rejected.
+ * Validate a module helper without registering it: owner, name, definition, `requires`, and that the
+ * name is free (or already holds this identical helper). Returns true when it is already registered.
+ * Throws EngineError; registerModuleExpressionHelper cannot fail after this passed.
  */
-export function registerModuleExpressionHelper(owner: string, name: string, def: ModuleHelperDef, requires: readonly string[]): void {
-  checkHelperDef(name, def);
-  const entry: ModuleHelperEntry = {
-    owner, requires: [...requires], def: { pure: def.pure, sync: def.sync, resolve: def.resolve, sideEffects: def.sideEffects },
-  };
-  const existing = moduleHelpers.get(name);
-  if (existing) {
-    if (sameEntry(existing, entry)) return;
-    throw new EngineError(`Expression helper '${name}' is already registered by module '${existing.owner}'`);
+export function checkModuleExpressionHelper(owner: string, name: string, def: ModuleHelperDef, requires: readonly string[]): boolean {
+  checkOwner(owner);
+  if (typeof name !== 'string' || !HELPER_NAME_RE.test(name) || RESERVED_HELPER_NAMES.has(name)) {
+    throw new EngineError(`Module '${owner}': invalid expression helper name '${String(name)}'`);
   }
   try {
-    reserveHelperName(name, { pure: !!def.pure });
+    checkHelperDef(name, def);
   } catch (error) {
     throw new EngineError(`Module '${owner}': ${error instanceof Error ? error.message : String(error)}`);
   }
-  moduleHelpers.set(name, entry);
+  if (!Array.isArray(requires) || requires.some((r) => typeof r !== 'string' || !r)) {
+    throw new EngineError(`Module '${owner}': expression helper '${name}' has invalid 'requires' models`);
+  }
+  const existing = moduleHelpers.get(name);
+  if (existing) {
+    if (sameEntry(existing, helperEntry(owner, def, requires))) return true;
+    throw new EngineError(`Expression helper '${name}' is already registered by module '${existing.owner}'`);
+  }
+  if (isHelperName(name)) throw new EngineError(`Expression helper '${name}' of module '${owner}' is already defined by the engine`);
+  return false;
+}
+
+/**
+ * Register a helper owned by a module. The name is reserved process-wide (dependency extraction
+ * runs without a tenant), but evaluateEnvExpression runs it only where {@link moduleAvailable}: the
+ * owner is installed in the caller's tenant and every `requires` model exists; elsewhere a call fails
+ * with a ValidationError naming the module. `owner` is required. Re-registering the identical helper
+ * for the same owner is a no-op; a name taken by another module, a core helper or a built-in is rejected.
+ */
+export function registerModuleExpressionHelper(owner: string, name: string, def: ModuleHelperDef, requires: readonly string[] = []): void {
+  if (checkModuleExpressionHelper(owner, name, def, requires)) return;
+  reserveHelperName(name, { pure: !!def.pure });
+  moduleHelpers.set(name, helperEntry(owner, def, requires));
 }
 
 /** Owning module of a registered helper (undefined for core, built-in or unknown helpers). */
@@ -71,6 +107,7 @@ const callableOwners = new Map<string, { owner: string; requires: readonly strin
 
 /** Reject an invalid entry or one owned by another module (without registering anything). */
 export function checkModuleCallableMethod(owner: string, model: string, method: string): void {
+  checkOwner(owner);
   if (typeof model !== 'string' || !MODEL_NAME.test(model)) throw new EngineError(`Module '${owner}': invalid callable method model '${String(model)}'`);
   if (typeof method !== 'string' || !CALLABLE_METHOD.test(method)) throw new EngineError(`Module '${owner}': invalid callable method name '${String(method)}'`);
   const existing = callableOwners.get(`${model}.${method}`);
@@ -82,9 +119,10 @@ export function checkModuleCallableMethod(owner: string, model: string, method: 
 /**
  * Register a callable method owned by a module. The same method claimed by another module is
  * rejected; re-registering for the same owner is a no-op. At define / run time a call fails with a
- * clear error where a `requires` model (the target model and the owner's models) is missing.
+ * clear error unless {@link moduleAvailable}: the owner is installed and every `requires` model (the
+ * target model plus any given) exists.
  */
-export function registerModuleCallableMethod(owner: string, model: string, method: string, requires: readonly string[]): void {
+export function registerModuleCallableMethod(owner: string, model: string, method: string, requires: readonly string[] = []): void {
   checkModuleCallableMethod(owner, model, method);
   callableOwners.set(`${model}.${method}`, { owner, requires: [...new Set([model, ...requires])] });
 }

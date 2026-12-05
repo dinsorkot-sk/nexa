@@ -6,7 +6,7 @@ import { floatCompare, floatPrecision, floatRound } from '../expr/helpers.js';
 import { roundMonetary } from './decimal.js';
 import type { EnvImpl } from './env.js';
 import { expressionContext } from './compute.js';
-import { checkHelperDef, expressionHelperOwner, moduleExpressionHelpers } from '../modules/extensions.js';
+import { checkHelperDef, expressionHelperOwner, moduleAvailable, moduleExpressionHelpers } from '../modules/extensions.js';
 
 /**
  * NX-Expr helper extension point for ORM-evaluated expressions (compute, default, constraint,
@@ -232,10 +232,10 @@ export async function evaluateEnvExpression(env: Env, source: string, scope: Exp
     }
   };
   for (const [name, def] of registered) if (def.resolve) add(name, def);
-  // central module gate: a module helper runs only where its module is installed (all `requires` models exist)
-  const models = (env as EnvImpl).registry.models;
+  // central module gate: a module helper runs only where its owning module is installed (and its `requires` models exist)
+  const registry = (env as EnvImpl).registry;
   for (const [name, { owner, requires, def }] of moduleExpressionHelpers()) {
-    if (requires.every((model) => models.has(model))) add(name, def);
+    if (moduleAvailable(registry, owner, requires)) add(name, def);
     else {
       const fail = () => { throw new ValidationError(`Expression helper '${name}' requires module '${owner}', which is not installed`); };
       if (def.resolve) asyncHelpers[name] = { resolve: fail };

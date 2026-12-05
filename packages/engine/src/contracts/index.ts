@@ -177,6 +177,12 @@ export interface TenantHandle {
 // ---------- Registry & environment ----------
 export interface Registry {
   readonly models: ReadonlyMap<string, ResolvedModel>;
+  /**
+   * Catalog modules installed in this registry's tenant, built and swapped together with `models`
+   * (undefined when the registry has no module source). Module expression helpers and callable
+   * methods run only where their owning module is in this set.
+   */
+  readonly modules?: ReadonlySet<string>;
   get(name: string): ResolvedModel;
   /** rebuild from modules + nx_model rows; atomic swap */
   reload(): Promise<void>;
@@ -334,7 +340,16 @@ export interface ModuleManifest {
   };
 }
 
-/** A module NX-Expr helper: exactly one of `sync` / `resolve` (see registerExpressionHelper). */
+/**
+ * A module NX-Expr helper: exactly one of `sync` / `resolve` (see registerExpressionHelper). It runs
+ * only in tenants where the owning module is installed.
+ *
+ * Limitation: the installed-module gate needs the caller's registry, so module helpers are offered
+ * only to ORM-evaluated expressions (computes, defaults, constraints, onchange, server actions,
+ * button guards). Synchronous template evaluation (mail templates, report bodies) does not offer
+ * them; there a module helper is an unknown function. Expose the value as a computed field on the
+ * model and render that field instead.
+ */
 export interface ModuleExpressionHelper {
   /** Deterministic helpers (result depends only on arguments) may be used in stored computes. */
   pure?: boolean;
@@ -344,8 +359,9 @@ export interface ModuleExpressionHelper {
   /** Changes data; unavailable in read-only evaluations. */
   sideEffects?: boolean;
   /**
-   * Models that must exist in the tenant registry for the helper to run; default: the models the
-   * owning module defines. Required when the module defines no models.
+   * Extra models that must exist in the tenant registry for the helper to run (the owning module must
+   * always be installed there); default: the models the owning module defines. Required when the
+   * module defines no models.
    */
   requires?: string[];
 }
