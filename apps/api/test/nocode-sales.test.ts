@@ -397,11 +397,9 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     // the order reference is drawn from the ir.sequence by the x_name default (GAP-SEQ-1 closed)
     expect((await read(ORDER, ids.order, ['x_name'], alice)).x_name).toBe(`SO/${year()}/0001`);
 
-    // onchange probe: server actions now follow relations (GAP-REL-1), but the onchange draft is still flat,
-    // so the product name is not reachable from an onchange expression (GAP-REL-2)
+    // onchange now follows relations (GAP-REL-2 closed), so the product name is reachable from an onchange expression
     const change = await ok(`model/${LINE}/onchange`, { values: { x_order_id: ids.order, x_product_id: ids.chair }, field: 'x_product_id' }, alice);
-    // the handler runs but resolves the name to null (and would blank a typed description)
-    expect(change.value).toEqual({ x_name: null });
+    expect(change.value).toEqual({ x_name: 'Office Chair' });
 
     ids.line1 = await create(LINE, { x_order_id: ids.order, x_product_id: ids.chair, x_qty: 2, x_tax_ids: [{ op: 'set', ids: [ids.vat7] }] }, alice);
     ids.line2 = await create(LINE, { x_order_id: ids.order, x_product_id: ids.desk, x_qty: 1, x_discount: 10, x_tax_ids: [{ op: 'set', ids: [ids.vat7] }] }, alice);
