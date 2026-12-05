@@ -357,6 +357,37 @@ describe('accounting period date locks', () => {
     })).rejects.toThrow('period fields must be distinct');
   });
 
+  it('allows only a missing row with explicit opt-in, respecting conditions and company scope', async () => {
+    const branch = '08321';
+    const scoped = { company_id: company, branch, day: '2026-06-15' };
+    const definition = { model: conditionalLine, date: 'day', message, when: 'active_lock == true' };
+    await expect(root.model('ir.date.lock').create({
+      ...definition, period: { ...selector, missing: true },
+    })).rejects.toThrow('period missing must be "allow" or "reject"');
+    const rules = root.model('ir.date.lock');
+    const allow = await rules.create({ ...definition, period: { ...selector, missing: 'allow' } });
+    const records = root.model(conditionalLine);
+    // A closed row for the same branch and month at another company does not apply.
+    await newPeriod(other, branch, '2026-06-01', '2026-07-01', true);
+    const record = await records.create({ ...scoped, active_lock: true });
+    await record.write({ amount: 25 });
+    await (await records.create({ ...scoped, active_lock: true })).unlink();
+    // A successful optional check must never satisfy another rule requiring a matching row.
+    const strict = await rules.create({ ...definition, period: { ...selector, missing: 'reject' } });
+    await expect(record.write({ amount: 50 })).rejects.toThrow('Exactly one matching accounting period is required');
+    await strict.unlink();
+    const closed = await newPeriod(company, branch, '2026-06-01', '2026-07-01', true);
+    const excluded = await records.create(scoped);
+    await excluded.write({ amount: 10 });
+    await expect(excluded.write({ active_lock: true })).rejects.toThrow(message);
+    await expect(record.write({ active_lock: false })).rejects.toThrow(message);
+    await expect(record.unlink()).rejects.toThrow(message);
+    const duplicate = await newPeriod(company, branch, '2026-06-13', '2026-07-01');
+    await expect(records.create({ ...scoped, active_lock: true })).rejects.toThrow('Exactly one matching accounting period is required');
+    await root.model(period).browse([closed, duplicate]).unlink();
+    await allow.unlink();
+  });
+
   it('refuses ORM-managed and computed period selectors directly and through many2one', async () => {
     const path = 'header_id';
     const nested = { ...selector, company: `${path}.company_id`, branch: `${path}.branch` };

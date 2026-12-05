@@ -18,6 +18,7 @@ import { recNameField } from './rec-name.js';
 import { companyColumns, companyDomainColumns, companyForValues, writeCompanyValues } from './company-values.js';
 import {
   capturePeriodCompanyWrite, checkCreatedPeriodRules, checkPeriodDeleteEffects, checkPeriodDependents, checkPeriodRelationWrite, checkRecordBeforeWrite,
+  beginPeriodMutationWait, preparePeriodRowLock, preparePeriodWrite,
 } from '../policy/guards.js';
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
@@ -473,7 +474,10 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('create');
     const list = Array.isArray(vals) ? vals : [vals];
     return this.env.transaction(async () => {
-      if (this.hasParentPath() && list.some((v) => v.parent_id)) await this.lockHierarchy();
+      if (this.hasParentPath() && list.some((v) => v.parent_id)) {
+        await beginPeriodMutationWait(this.env, this.model, list.flatMap(row => Object.keys(row)));
+        await this.lockHierarchy();
+      }
       const ids: number[] = [];
       for (const v of list) {
         if ([...(this.meta.companyDependentFields?.keys() ?? [])].some((name) => Object.hasOwn(this.env.context, 'default_' + name))) {
@@ -554,8 +558,10 @@ export class RecordsetImpl implements Recordset {
       return;
     }
     await this.env.transaction(async () => {
+      const index = await beginPeriodMutationWait(this.env, this.model, Object.keys(vals));
       // lock order: hierarchy advisory lock first, then row locks (same as create/unlink/lock)
       if (this.hasParentPath() && 'parent_id' in vals) await this.lockHierarchy();
+      const periodIndex = await preparePeriodWrite(this.env, this.model, this.ids, vals, index);
       if (changesCompanyValues) {
         if (this.hasParentPath() && !('parent_id' in vals)) await this.lockHierarchy();
         const params: unknown[] = [[...this.ids]];
@@ -568,7 +574,7 @@ export class RecordsetImpl implements Recordset {
         await checkRecordRules(this.env, this.model, this.ids, 'write');
       }
       await this.checkWriteDates(opts);
-      const periodDependents = await checkRecordBeforeWrite(this.env, this.model, this.ids, vals);
+      const periodDependents = await checkRecordBeforeWrite(this.env, this.model, this.ids, vals, periodIndex);
       const periodSnapshot = await capturePeriodCompanyWrite(this.env, this.model, this.ids, vals);
       const hooks = recordHooks();
       const hookState = await hooks?.beforeWrite(this.env, this.model, this.ids, vals);
@@ -635,6 +641,8 @@ export class RecordsetImpl implements Recordset {
     if ([...dependencies].some((name) => hidden.has(name))) throw new AccessError('An inverse dependency is restricted');
     await checkRecordRules(this.env, this.model, this.ids, 'read');
     await this.env.transaction(async () => {
+      const index = await beginPeriodMutationWait(this.env, this.model, [...Object.keys(plain), ...targets]);
+      await preparePeriodWrite(this.env, this.model, this.ids, plain, index);
       const ids = await this.lock();
       this.env.cache.invalidate(this.model, ids);
       await checkRecordRules(this.env, this.model, ids, 'read');
@@ -661,6 +669,7 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('unlink');
     if (this.ids.length === 0) return;
     await this.env.transaction(async () => {
+      await beginPeriodMutationWait(this.env, this.model);
       const adminCount = await beginAdminStateChange(this.env.db, this.env.registry, this.model, [], true);
       await checkRecordRules(this.env, this.model, this.ids, 'unlink');
       if (this.hasParentPath()) await this.lockHierarchy();
@@ -1078,7 +1087,12 @@ export class RecordsetImpl implements Recordset {
       await co.checkAccess(perm);
       await checkRecordRules(this.env, co.model, targets, perm);
     }
-    if (co.hasParentPath()) await co.lockHierarchy();
+    if (co.hasParentPath()) {
+      await beginPeriodMutationWait(this.env, co.model);
+      await co.lockHierarchy();
+    }
+    const updates = new Map(guarded.flatMap(cmd => cmd.op === 'update' ? [[cmd.id, cmd.values] as const] : []));
+    await preparePeriodRowLock(this.env, co.model, ids, id => updates.get(id), undefined, true);
     const rows = await sqlCall(() => this.env.db.query<{ id: number; version: string }>({
       text: `SELECT id, xmin::text AS version FROM "${co.table}" WHERE id = ANY($1) AND "${inverse}" = $2 ORDER BY id FOR UPDATE`,
       params: [ids, parent],

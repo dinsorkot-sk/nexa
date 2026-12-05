@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { AccessError, ConcurrencyError, ValidationError, type AccessRule, type FieldDef, type ModelDef, type Recordset, type Registry } from '../contracts/index.js';
 import { createExpressionHelpers, evaluateExpression, extractDependencies, isHelperName, parseExpression, type ExprNode, type ExprValue } from '../expr/index.js';
 import { evaluateEnvExpression, ExpressionError } from '../orm/expr-helpers.js';
-import type { EnvImpl } from '../orm/env.js';
+import { currentTransactionRoot, type EnvImpl } from '../orm/env.js';
 import { quoteIdent } from '../schema/sync.js';
 import { isColumn } from '../orm/registry.js';
 import { userSecurity } from '../security/access.js';
@@ -20,8 +22,8 @@ import { assertPolicyTarget, markPolicyDirty } from './lifecycle.js';
  *   it fail. Only the lock decision leaks (a refusal message names the model and the locked date).
  * - Expressions may follow many2one chains (`x_company_id.x_hard_lock_date`), not x2many fields.
  * - A metadata period is a hard lock. Its interval is [from, to), with exactly one
- *   pre-provisioned matching row required. The guard shares that row's lock with
- *   the ordinary UPDATE that closes it, without granting access to the period.
+ *   matching row required by default. A shared advisory lock protects the full
+ *   match predicate from inserts, moves and closure without granting access to the period.
  *   Its condition is evaluated from explicit stored fields and deterministic helpers.
  * - Both the old and the new values of a write are checked; a record without a date is never locked.
  *   Datetimes are compared by their UTC date.
@@ -41,7 +43,8 @@ const MAX_MESSAGE = 500;
  * document, and the branch/start/end/closed columns on the period. Company ownership
  * on the period always comes from the model's standard company column.
  */
-interface PeriodLock {
+export interface PeriodLock {
+  readonly model: string;
   readonly table: string;
   readonly company: string;
   readonly branch: string;
@@ -50,6 +53,7 @@ interface PeriodLock {
   readonly fromField: string;
   readonly toField: string;
   readonly closedField: string;
+  readonly allowMissing: boolean;
 }
 
 /** Compiled `ir.date.lock` row. */
@@ -97,7 +101,7 @@ export const dateLockModels: ModelDef[] = [
       bypass_groups: { type: 'json', string: 'Bypass Groups', help: 'List of group codes exempt from the soft lock' },
       ops: { type: 'json', string: 'Operations', help: 'Subset of ["create","write","unlink"]; empty means all' },
       active: { type: 'boolean', default: true },
-      period: { type: 'json', string: 'Period selector', help: 'Hard lock using one period by company, branch and date; see period selector metadata' },
+      period: { type: 'json', string: 'Period selector', help: 'Hard lock by company, branch and date. Set missing to "allow" to allow a write when there is no matching period.' },
       message: { type: 'char', string: 'Refusal message', help: 'Custom message if a write is blocked' },
     },
     constraints: [{ name: 'ir_date_lock_valid', check: checkDateLockRecords }],
@@ -199,8 +203,12 @@ export function compileDateLock(registry: Registry, row: DateLockRow): DateLock 
     const keys = ['model', 'company', 'branch', 'branchField', 'fromField', 'toField', 'closedField'] as const;
     if (!rawPeriod || typeof rawPeriod !== 'object' || Array.isArray(rawPeriod)) return fail('period must be an object');
     const input = rawPeriod as Record<string, unknown>;
-    if (Object.keys(input).length !== keys.length || keys.some((key) => !Object.hasOwn(input, key) || typeof input[key] !== 'string' || !input[key])) {
-      return fail(`period requires exactly ${keys.join(', ')}`);
+    if (keys.some((key) => !Object.hasOwn(input, key) || typeof input[key] !== 'string' || !input[key])
+      || Object.keys(input).some((key) => key !== 'missing' && !(keys as readonly string[]).includes(key))) {
+      return fail(`period requires ${keys.join(', ')} and accepts an optional missing mode`);
+    }
+    if (Object.hasOwn(input, 'missing') && input.missing !== 'allow' && input.missing !== 'reject') {
+      return fail('period missing must be "allow" or "reject"');
     }
     const spec = input as Record<typeof keys[number], string>;
     if (row.hard?.trim() || row.soft?.trim()) return fail('period cannot be combined with hard or soft');
@@ -219,8 +227,9 @@ export function compileDateLock(registry: Registry, row: DateLockRow): DateLock 
       return fail('period fields must be text branch, date bounds and boolean closed');
     }
     period = {
-      table: target.table!, company: spec.company, branch: spec.branch, companyField,
+      model: spec.model, table: target.table!, company: spec.company, branch: spec.branch, companyField,
       branchField: spec.branchField, fromField: spec.fromField, toField: spec.toField, closedField: spec.closedField,
+      allowMissing: input.missing === 'allow',
     };
   }
   const f = period ? pathField(row.date, 'date', true) : meta.fields.get(row.date);
@@ -314,7 +323,7 @@ async function lockPeriodParents(env: EnvImpl, check: PeriodCheck, model: string
   if (!table) throw new DateLockError('The period document is unavailable');
   const visible = check.actor.model(model).browse(fresh);
   if ((await visible.read(['id'])).length !== fresh.length) throw new AccessError('The period document is unavailable');
-  const rows = await lockPeriodQuery(env, `SELECT id FROM ${quoteIdent(table)} WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, [fresh]);
+  const rows = await lockPeriodQuery(env, `SELECT id FROM ${quoteIdent(table)} WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE${periodNowaitClause()}`, [fresh]);
   if (rows.length !== fresh.length) throw new AccessError('The period document is unavailable');
   // Re-read after taking the lock, including when this env has cached the selector.
   env.cache.invalidate(model, fresh);
@@ -406,7 +415,173 @@ async function lockPeriodQuery<T = { id: number }>(
   }
 }
 
-async function enforcePeriod(sudo: EnvImpl, lock: DateLock, subject: LockSubject, check: PeriodCheck): Promise<void> {
+function periodKey(table: string, company: number, branch: string): bigint {
+  return createHash('sha256').update(JSON.stringify(['nx.accounting-period', table, company, branch])).digest().readBigInt64BE();
+}
+
+// This bit only decides whether to wait. Never use it to skip taking a lock:
+// PostgreSQL can release locks on savepoint rollback.
+const startedPeriodLocks = new WeakSet<object>();
+const startedExclusivePeriodLocks = new WeakSet<object>();
+const boundedPeriodTransactions = new WeakSet<object>();
+const PERIOD_LOCK_WAIT_MS = 50;
+const PERIOD_LOCK_POLL_MS = 5;
+
+/** Treat a rolled-back savepoint conservatively when deciding whether another lock can wait. */
+export function hasStartedExclusivePeriodLock(): boolean {
+  const root = currentTransactionRoot();
+  return root !== undefined && startedExclusivePeriodLocks.has(root);
+}
+
+/** Includes failures before the first exclusive key, such as a blocked parent row. */
+export function hasBoundedPeriodLockWait(): boolean {
+  const root = currentTransactionRoot();
+  return root !== undefined && boundedPeriodTransactions.has(root);
+}
+
+/** A transaction with an exclusive period key must not wait for a document row. */
+export function periodNowaitClause(): string {
+  return hasStartedExclusivePeriodLock() ? ' NOWAIT' : '';
+}
+
+async function takePeriodKey(env: EnvImpl, key: bigint, mode: 'shared' | 'exclusive', tryLock: boolean): Promise<boolean> {
+  const acquire = mode === 'exclusive' ? 'pg_try_advisory_xact_lock($1::bigint)'
+    : tryLock ? 'pg_try_advisory_xact_lock_shared($1::bigint)'
+      : 'TRUE FROM pg_advisory_xact_lock_shared($1::bigint)';
+  const [row] = await lockPeriodQuery<{ isolation: string; acquired: boolean }>(env, `
+    SELECT current_setting('transaction_isolation') AS isolation,
+      CASE WHEN current_setting('transaction_isolation') IN ('read committed', 'read uncommitted')
+        THEN (SELECT ${acquire})
+        ELSE FALSE END AS acquired`, [key.toString()]);
+  if (row?.isolation !== 'read committed' && row?.isolation !== 'read uncommitted') {
+    throw new DateLockError('Accounting period locks require read committed isolation');
+  }
+  return row.acquired;
+}
+
+async function tryExclusiveBatch(env: EnvImpl, keys: readonly bigint[]): Promise<boolean> {
+  if (keys.length === 1) return takePeriodKey(env, keys[0]!, 'exclusive', true);
+  const rollback = new Error('Release tentative period locks');
+  try {
+    await env.transaction(async () => {
+      for (const key of keys) {
+        if (!await takePeriodKey(env, key, 'exclusive', true)) throw rollback;
+      }
+    });
+    return true;
+  } catch (err) {
+    if (err !== rollback) throw err;
+    return false;
+  }
+}
+
+async function lockPeriodKeys(env: EnvImpl, keys: Iterable<bigint>, mode: 'shared' | 'exclusive', nowait = false): Promise<void> {
+  const ordered = [...new Set(keys)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  if (!ordered.length) return;
+  const root = currentTransactionRoot();
+  if (!root) throw new DateLockError('Period locks require an enclosing transaction');
+  if (mode === 'exclusive') {
+    // A caller can already hold a document row. Never enqueue an exclusive
+    // advisory wait in PostgreSQL. Release incomplete batches before polling.
+    const deadline = performance.now() + PERIOD_LOCK_WAIT_MS;
+    while (!await tryExclusiveBatch(env, ordered)) {
+      const remaining = deadline - performance.now();
+      if (nowait || startedPeriodLocks.has(root) || remaining <= 0) {
+        throw new ConcurrencyError('Concurrent period lock conflict; try again');
+      }
+      await delay(Math.min(remaining, PERIOD_LOCK_POLL_MS));
+      if (performance.now() >= deadline) throw new ConcurrencyError('Concurrent period lock conflict; try again');
+    }
+    startedExclusivePeriodLocks.add(root);
+    startedPeriodLocks.add(root);
+    return;
+  }
+  // Posting without exclusive keys can wait for a period change to finish.
+  for (const key of ordered) {
+    if (!await takePeriodKey(env, key, 'shared', startedExclusivePeriodLocks.has(root))) {
+      throw new ConcurrencyError('Concurrent period lock conflict; try again');
+    }
+    startedPeriodLocks.add(root);
+  }
+}
+
+export async function limitPeriodLockWait(env: EnvImpl): Promise<string> {
+  // A successful mutation retains its advisory keys until the transaction
+  // ends. Later SQL can still create an inverse wait, so retain the limit too.
+  const [row] = await lockPeriodQuery<{ previous: string }>(env, `
+    WITH old AS MATERIALIZED (SELECT current_setting('lock_timeout') AS previous)
+    SELECT previous, set_config('lock_timeout', $1, true) FROM old`, [`${PERIOD_LOCK_WAIT_MS}ms`]);
+  const root = currentTransactionRoot();
+  if (root) boundedPeriodTransactions.add(root);
+  return row!.previous;
+}
+
+async function restorePeriodLockWait(env: EnvImpl, previous: string): Promise<void> {
+  await lockPeriodQuery(env, "SELECT set_config('lock_timeout', $1, true)", [previous]);
+}
+
+function mutationKeys(periods: readonly PeriodLock[], values: Vals): bigint[] {
+  return periods.flatMap((period) => {
+    const company = values[period.companyField];
+    const branch = values[period.branchField];
+    // Refuse an implicit text cast that could store a branch unlike the input key.
+    if ((company != null && company !== false && (typeof company !== 'number' || !Number.isSafeInteger(company)))
+      || (branch != null && branch !== false && typeof branch !== 'string')) {
+      throw new DateLockError('A period row requires an integer company and text branch');
+    }
+    return typeof company === 'number' && typeof branch === 'string' ? [periodKey(period.table, company, branch)] : [];
+  });
+}
+
+export async function lockPeriodCreates(env: EnvImpl, periods: readonly PeriodLock[], values: readonly Vals[]): Promise<void> {
+  const keys = values.flatMap((row) => mutationKeys(periods, row));
+  if (!keys.length) return;
+  await limitPeriodLockWait(env);
+  await lockPeriodKeys(env, keys, 'exclusive');
+}
+
+interface PeriodMutation {
+  readonly periods: readonly PeriodLock[];
+  readonly ids: readonly number[];
+  readonly updates?: (id: number) => Vals | undefined;
+}
+
+export async function lockPeriodMutations(env: EnvImpl, mutations: readonly PeriodMutation[], nowait = false): Promise<void> {
+  const targets = mutations.filter(({ periods, ids }) => periods.length && ids.length);
+  if (!targets.length) return;
+  const previousTimeout = await limitPeriodLockWait(env);
+  const keys: bigint[] = [];
+  const snapshots: { read: (locking: boolean) => Promise<Vals[]>; rows: Vals[] }[] = [];
+  for (const { periods, ids, updates } of targets) {
+    const table = quoteIdent(periods[0]!.table);
+    const fields = [...new Set(periods.flatMap((period) => [period.companyField, period.branchField]))].sort();
+    const read = (locking: boolean) => lockPeriodQuery<Vals>(env,
+      `SELECT id, ${fields.map(quoteIdent).join(', ')} FROM ${table} WHERE id = ANY($1)
+        ORDER BY id${locking ? ' FOR UPDATE NOWAIT' : ''}`, [[...ids]]);
+    const rows = await read(false);
+    for (const row of rows) keys.push(...mutationKeys(periods, row), ...mutationKeys(periods, { ...row, ...updates?.(Number(row.id)) }));
+    snapshots.push({ read, rows });
+  }
+  await lockPeriodKeys(env, keys, 'exclusive', nowait);
+  for (const { read, rows } of snapshots) {
+    // A writer could have moved the row while we waited for the old key.
+    // Do not wait on a caller's explicit row lock while holding advisory keys.
+    if (JSON.stringify(await read(true)) !== JSON.stringify(rows)) {
+      throw new ConcurrencyError('Accounting period changed; reload and try again');
+    }
+  }
+  if (!keys.length) await restorePeriodLockWait(env, previousTimeout);
+}
+
+interface PeriodLookup {
+  readonly lock: DateLock;
+  readonly company: number;
+  readonly branch: string;
+  readonly instant: ExprValue | undefined;
+  readonly date: string;
+}
+
+async function resolvePeriods(sudo: EnvImpl, lock: DateLock, subject: LockSubject, check: PeriodCheck): Promise<PeriodLookup[]> {
   const env = check.actor;
   const period = lock.period!;
   const scope = subject.periodScopes?.get(lock.id ?? lock) ?? await scopeOf(sudo, lock.model, subject.values, lock.paths, check);
@@ -422,40 +597,42 @@ async function enforcePeriod(sudo: EnvImpl, lock: DateLock, subject: LockSubject
       throw new AccessError('The period document is unavailable');
     }
   }
-  if (lock.when && !matchesPeriodWhen(lock.when, scope)) return;
+  if (lock.when && !matchesPeriodWhen(lock.when, scope)) return [];
   const branch = valueAt(scope, period.branch);
   const instant = valueAt(scope, lock.field);
   const date = dateOf(instant);
   if (typeof company !== 'number' || !Number.isSafeInteger(company) || company < 1 || typeof branch !== 'string' || !branch || !date) {
     throw new DateLockError('A valid company, branch and date are required for the period lock');
   }
-  await requireOpenPeriod(sudo, lock, check, company, branch, instant, date);
+  const lookups = [{ lock, company, branch, instant, date }];
   if (subject.valueCompany !== undefined && subject.valueCompany !== company) {
-    await requireOpenPeriod(sudo, lock, check, subject.valueCompany, branch, instant, date);
+    lookups.push({ lock, company: subject.valueCompany, branch, instant, date });
   }
+  return lookups;
 }
 
-async function requireOpenPeriod(
-  sudo: EnvImpl, lock: DateLock, check: PeriodCheck, company: number, branch: string, instant: ExprValue | undefined, date: string,
-): Promise<void> {
+async function requireOpenPeriod(sudo: EnvImpl, check: PeriodCheck, lookup: PeriodLookup): Promise<void> {
+  const { lock, company, branch, instant, date } = lookup;
   const period = lock.period!;
   // The database stores datetime as timestamptz with a UTC session zone. Use the
   // same cast as storage, then take its UTC date, even when the input has an offset.
   const day = lock.datetime ? "($3::timestamptz AT TIME ZONE 'UTC')::date" : '$3::date';
   const value = lock.datetime ? instant : date;
   const key = JSON.stringify([period.table, period.companyField, period.branchField, period.fromField, period.toField,
-    period.closedField, company, branch, lock.datetime, value]);
+    period.closedField, company, branch, lock.datetime, value, period.allowMissing]);
   if (check.openPeriods.has(key)) return;
   // SQL is deliberately scoped by the company's trusted owner column and the document's branch.
   // Do not let record rules hiding period rows silently disable a hard guard. No period data is returned to the caller.
-  // FOR SHARE conflicts with the ordinary UPDATE (including a transition) that closes this row.
+  // The preceding advisory lock covers the predicate, even if it has no rows.
   const rows = await lockPeriodQuery<{ closed: boolean | null }>(sudo, `
     SELECT ${quoteIdent(period.closedField)} AS closed FROM ${quoteIdent(period.table)}
     WHERE ${quoteIdent(period.companyField)} = $1 AND ${quoteIdent(period.branchField)} = $2
       AND ${quoteIdent(period.fromField)} <= ${day} AND ${quoteIdent(period.toField)} > ${day}
-    ORDER BY id LIMIT 2 FOR SHARE`, [company, branch, value]);
-  if (rows.length !== 1) throw new DateLockError('Exactly one matching accounting period is required');
-  if (rows[0]!.closed !== false) throw new DateLockError(lock.message ?? 'The accounting period is closed');
+    ORDER BY id LIMIT 2`, [company, branch, value]);
+  if (rows.length > 1 || (!rows.length && !period.allowMissing)) {
+    throw new DateLockError('Exactly one matching accounting period is required');
+  }
+  if (rows.length && rows[0]!.closed !== false) throw new DateLockError(lock.message ?? 'The accounting period is closed');
   check.openPeriods.add(key);
 }
 
@@ -507,12 +684,13 @@ export async function enforceDateLocks(env: EnvImpl, locks: readonly DateLock[],
   const sudo = env.sudo() as EnvImpl;
   let soft: Hit | undefined;
   const check: PeriodCheck = { actor: env, parents: new Set(), openPeriods: new Set() };
+  const lookups: PeriodLookup[] = [];
   for (const lock of locks) {
     if (!lock.ops.has(op)) continue;
     if (lock.period) await lockDirectPeriodParents(sudo, check, lock, subjects.filter((subject) => !subject.periodScopes?.has(lock.id ?? lock)));
     for (const s of subjects) {
       if (lock.period) {
-        await enforcePeriod(sudo, lock, s, check);
+        lookups.push(...await resolvePeriods(sudo, lock, s, check));
         continue;
       }
       const hit = await hitOf(sudo, lock, s.values);
@@ -523,6 +701,8 @@ export async function enforceDateLocks(env: EnvImpl, locks: readonly DateLock[],
       soft ??= hit;
     }
   }
+  await lockPeriodKeys(sudo, lookups.map(({ lock, company, branch }) => periodKey(lock.period!.table, company, branch)), 'shared');
+  for (const lookup of lookups) await requireOpenPeriod(sudo, check, lookup);
   if (!soft || env.su) return;
   const groups = (await userSecurity(env)).groups;
   const bypassed = (h: Hit): boolean => [...h.lock.bypass].some((g) => groups.has(g));
@@ -545,9 +725,8 @@ export async function readLockRows(
   if (!ids.length) return [];
   const table = env.registry.get(model).table;
   if (table) {
-    const rows = await env.db.query<{ id: number }>({
-      text: `SELECT id FROM "${table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [[...ids].sort((a, b) => a - b)],
-    });
+    const rows = await lockPeriodQuery(env,
+      `SELECT id FROM "${table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE${periodNowaitClause()}`, [[...ids].sort((a, b) => a - b)]);
     env.cache.invalidate(model, ids);
     if (allowMissing) ids = rows.map((row) => row.id);
   }
@@ -581,10 +760,8 @@ export async function enforceRatchets(env: EnvImpl, model: string, fields: reado
   // first; repeating FOR UPDATE here is safe and also covers models without a lifecycle/date policy.
   const table = env.registry.get(model).table;
   if (table) {
-    await env.db.query({
-      text: `SELECT id FROM "${table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
-      params: [[...ids].sort((a, b) => a - b)],
-    });
+    await lockPeriodQuery(env,
+      `SELECT id FROM "${table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE${periodNowaitClause()}`, [[...ids].sort((a, b) => a - b)]);
     env.cache.invalidate(model, ids);
   }
   const meta = env.registry.get(model);

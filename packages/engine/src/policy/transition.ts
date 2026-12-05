@@ -6,6 +6,7 @@ import { assertSystem } from '../services/common.js';
 import { evaluateFor, readRecord } from '../services/record-scope.js';
 import { nextFromRecord } from '../services/sequence.js';
 import { applyBalance, compileBalance, lockBalances, planKey, type BalanceEffect } from './balance.js';
+import { beginPeriodMutationWait, preparePeriodRowLock } from './guards.js';
 import { policyIndex, type ModelPolicy, type PolicyIndex } from './lifecycle.js';
 import { withWriteToken } from './token.js';
 
@@ -262,6 +263,10 @@ export class TransitionService {
       // balance effects run before every other effect (ADR 0004 A1)
       const effects = [...def.effects.filter((e) => e.type === 'balance'), ...def.effects.filter((e) => e.type !== 'balance')];
       const balances = effects.filter((e): e is BalanceEffect => e.type === 'balance');
+      const writtenFields = effects.flatMap(e => e.type === 'set' ? Object.keys(e.values)
+        : e.type === 'sequence' ? [e.field] : e.type === 'balance' && !e.from ? Object.keys(e.into ?? {}) : []);
+      await beginPeriodMutationWait(env, model, [...childFields, ...writtenFields], index, balances.map(e => e.target));
+      await preparePeriodRowLock(env, model, ids, undefined, index);
       const locked = await env.db.query<{ id: number }>({
         text: `SELECT id FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [ids],
       });
@@ -270,6 +275,12 @@ export class TransitionService {
       for (const f of [...childFields].sort()) {
         const fd = meta.fields.get(f)!;
         const cm = env.registry.get(fd.comodel!);
+        if (index.periodTargets.has(fd.comodel!)) {
+          const candidates = await env.db.query<{ id: number }>({
+            text: `SELECT id FROM "${cm.table}" WHERE "${fd.inverseName}" = ANY($1)`, params: [ids],
+          });
+          await preparePeriodRowLock(env, fd.comodel!, candidates.map(row => row.id), undefined, index, true);
+        }
         const rows = await env.db.query<{ id: number }>({
           text: `SELECT id FROM "${cm.table}" WHERE "${fd.inverseName}" = ANY($1) ORDER BY id FOR UPDATE`, params: [ids],
         });

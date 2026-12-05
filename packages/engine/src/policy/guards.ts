@@ -3,9 +3,11 @@ import { currentTransactionRoot, defaultsProvider, recordGuards, type EnvImpl, t
 import { isColumn, type ResolvedField } from '../orm/registry.js';
 import { companyValueTableName, quoteIdent } from '../schema/sync.js';
 import { assertSystem } from '../services/common.js';
-import { markPolicyDirty, policyIndex, type ModelEntry, type ParentLink, type PolicyIndex, type Referrer } from './lifecycle.js';
+import { currentPolicyIndex, markPolicyDirty, policyIndex, type ModelEntry, type ParentLink, type PolicyIndex, type Referrer } from './lifecycle.js';
 import {
-  enforceDateLocks, enforceRatchets, ratchetFields, readLockRows, snapshotPeriodScopes, type DateLock, type LockSubject,
+  enforceDateLocks, enforceRatchets, limitPeriodLockWait, lockPeriodCreates, lockPeriodMutations, periodNowaitClause, ratchetFields,
+  readLockRows, snapshotPeriodScopes,
+  type DateLock, type LockSubject,
 } from './datelock.js';
 import { takeWriteToken, type TokenGrant } from './token.js';
 
@@ -89,7 +91,7 @@ async function lockParents(env: EnvImpl, want: Map<ParentLink, Set<number>>): Pr
     if (!ids.length) continue;
     const meta = env.registry.get(link.parentModel);
     const rows = await lockErrors(() => env.db.query<{ id: number; s: string | null }>({
-      text: `SELECT t.id, COALESCE(t."${link.policy.stateField}", $2) AS s FROM "${meta.table}" t WHERE t.id = ANY($1) ORDER BY t.id FOR NO KEY UPDATE`,
+      text: `SELECT t.id, COALESCE(t."${link.policy.stateField}", $2) AS s FROM "${meta.table}" t WHERE t.id = ANY($1) ORDER BY t.id FOR NO KEY UPDATE${periodNowaitClause()}`,
       params: [ids, link.policy.initialState],
     }));
     for (const r of rows) states.set(Number(r.id), r.s);
@@ -148,7 +150,7 @@ async function readLocked(
         cols.push(`(t."${d.name}" IS DISTINCT FROM $${params.length}${d.json ? '::jsonb' : ''}) AS "__d${i}"`);
       });
     }
-    return { text: `SELECT ${cols.join(', ')} FROM "${table}" t WHERE t.id = ANY($1) ORDER BY t.id FOR UPDATE`, params };
+    return { text: `SELECT ${cols.join(', ')} FROM "${table}" t WHERE t.id = ANY($1) ORDER BY t.id FOR UPDATE${periodNowaitClause()}`, params };
   };
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     let parentStates = new Map<ParentLink, Map<number, string | null>>();
@@ -245,7 +247,7 @@ async function storedValueCompanies(env: EnvImpl, model: string, ids: readonly n
     const table = quoteIdent(companyValueTableName(meta.table!, field));
     const rows = await lockErrors(() => env.db.query<{ record_id: number; company_id: number }>({
       text: `SELECT record_id, company_id FROM ${table}
-        WHERE record_id = ANY($1) ORDER BY record_id, company_id FOR UPDATE`, params: [ids],
+        WHERE record_id = ANY($1) ORDER BY record_id, company_id FOR UPDATE${periodNowaitClause()}`, params: [ids],
     }));
     for (const { record_id, company_id } of rows) {
       const companies = byId.get(record_id) ?? new Set<number>();
@@ -299,7 +301,7 @@ async function collectPeriodDependents(
     const table = quoteIdent(env.registry.get(owner).table!);
     const rows = await lockErrors(() => env.db.query<{ id: number }>({
       text: `SELECT id FROM ${table} WHERE ${quoteIdent(field)} = ANY($1)
-        ORDER BY id FOR UPDATE${nowait ? ' NOWAIT' : ''}`, params: [targets],
+        ORDER BY id FOR UPDATE${nowait ? ' NOWAIT' : periodNowaitClause()}`, params: [targets],
     }));
     return rows.map((row) => row.id);
   };
@@ -341,13 +343,45 @@ export async function checkPeriodDependents(env: EnvImpl, affected: PeriodDepend
 }
 
 export async function checkRecordBeforeWrite(
-  env: EnvImpl, model: string, ids: readonly number[], vals: Vals,
+  env: EnvImpl, model: string, ids: readonly number[], vals: Vals, prepared?: PolicyIndex,
 ): Promise<PeriodDependents> {
   const affected = periodDependents();
   const installed = recordGuards();
-  if (installed === policyGuards) await policyGuards.beforeWrite(env, model, ids, vals, affected);
+  if (installed === policyGuards) await policyGuards.beforeWrite(env, model, ids, vals, affected, prepared);
   else await installed?.beforeWrite(env, model, ids, vals);
   return affected;
+}
+
+/** Load the same policy index used by the write guard, before any optimistic row lock. */
+export async function preparePeriodWrite(
+  env: EnvImpl, model: string, ids: readonly number[], vals: Vals, prepared?: PolicyIndex,
+): Promise<PolicyIndex | undefined> {
+  if (recordGuards() !== policyGuards) return undefined;
+  const index = prepared ?? await policyIndex(env);
+  await preparePeriodRowLock(env, model, ids, () => vals, index);
+  return index;
+}
+
+/** Pre-lock the calendar scopes before SQL that locks period rows ahead of the write guard. */
+export async function preparePeriodRowLock(
+  env: EnvImpl, model: string, ids: readonly number[], updates?: (id: number) => Vals | undefined,
+  index = currentPolicyIndex(env), nowait = false,
+): Promise<void> {
+  const periods = index?.periodTargets.get(model);
+  if (periods?.length) await lockPeriodMutations(env, [{ periods, ids, updates }], nowait);
+}
+
+/** Set the limit before the first row lock, including locks taken by hooks or lifecycle guards. */
+export async function beginPeriodMutationWait(
+  env: EnvImpl, model: string, fields: readonly string[] = [], compiled?: PolicyIndex, effectTargets: readonly string[] = [],
+): Promise<PolicyIndex | undefined> {
+  const index = compiled ?? (recordGuards() === policyGuards ? await policyIndex(env) : undefined);
+  if (index && (index.periodDeleteTargets.has(model) || index.periodParentTargets.has(model)
+    || fields.some(field => index.periodMutationFields.get(model)?.has(field))
+    || effectTargets.some(target => index.periodDeleteTargets.has(target) || index.periodParentTargets.has(target)))) {
+    await limitPeriodLockWait(env);
+  }
+  return index;
 }
 
 /** Snapshot selectors before the owner write, while deferring selection of the upsert company. */
@@ -403,12 +437,12 @@ export async function checkPeriodRelationWrite(
   // Lock the source even if only the other side has a policy. This blocks new
   // links competing with a clear through the FK on the source row.
   const source = quoteIdent(env.registry.get(field.model).table!);
-  await lockErrors(() => env.db.query({ text: `SELECT id FROM ${source} WHERE id = $1 FOR UPDATE`, params: [sourceId] }));
+  await lockErrors(() => env.db.query({ text: `SELECT id FROM ${source} WHERE id = $1 FOR UPDATE${periodNowaitClause()}`, params: [sourceId] }));
   const c1 = quoteIdent(field.column1!);
   const c2 = quoteIdent(field.column2!);
   const rel = quoteIdent(field.relationTable!);
   const rows = await lockErrors(() => env.db.query<{ id: number }>({
-    text: `SELECT ${c2} AS id FROM ${rel} WHERE ${c1} = $1${targetIds ? ` AND ${c2} = ANY($2)` : ''} ORDER BY ${c2} FOR UPDATE`,
+    text: `SELECT ${c2} AS id FROM ${rel} WHERE ${c1} = $1${targetIds ? ` AND ${c2} = ANY($2)` : ''} ORDER BY ${c2} FOR UPDATE${periodNowaitClause()}`,
     params: targetIds ? [sourceId, targetIds] : [sourceId],
   }));
   const current = new Set(rows.map((row) => row.id));
@@ -453,13 +487,19 @@ export async function checkPeriodRelationWrite(
 
 export const policyGuards = {
   async beforeCreate(env, model, vals, effective) {
-    const entry = (await policyIndex(env)).get(model);
+    const index = await policyIndex(env);
+    const meta = env.registry.get(model);
+    await beginPeriodMutationWait(env, model, [
+      ...(effective ?? vals).flatMap(row => Object.keys(row)), ...Object.values(meta.def.delegates ?? {}),
+    ], index);
+    const periods = index.periodTargets.get(model);
+    if (periods?.length) await lockPeriodCreates(env, periods, effective ?? vals);
+    const entry = index.get(model);
     const root = currentTransactionRoot();
     const remembered = root ? createPeriodRules.get(root) : undefined;
     remembered?.delete(model);
     if (!entry) return;
     if (entry.broken) throw new LifecycleError(entry.broken);
-    const meta = env.registry.get(model);
     // values injected by the caller's context (default_<field>) or by stored ir.default rows are the
     // caller's choice, not the field's own default: they count as explicitly supplied
     const stored = entry.policy && (entry.policy.transitionOnly.size || entry.policy.engineFields.size)
@@ -520,8 +560,9 @@ export const policyGuards = {
     }
   },
 
-  async beforeWrite(env, model, ids, vals, dependents?: PeriodDependents) {
-    const index = await policyIndex(env);
+  async beforeWrite(env, model, ids, vals, dependents?: PeriodDependents, prepared?: PolicyIndex) {
+    const index = prepared ?? await policyIndex(env);
+    if (!prepared) await preparePeriodRowLock(env, model, ids, () => vals, index);
     const entry = index.get(model);
     const checkDependents = async () => {
       if (!dependents || !index.periodDependencies.has(model)) return;
@@ -618,6 +659,7 @@ export const policyGuards = {
       return;
     }
     const index = await policyIndex(env);
+    await preparePeriodRowLock(env, model, ids, undefined, index);
     const referrers = index.referrers.get(model);
     if (referrers) await checkReferrers(env, model, referrers, ids);
     const entry = index.get(model);
@@ -693,19 +735,24 @@ async function checkPeriodReferrers(
     // Lock the referenced rows first so another transaction cannot attach a new FK
     // between the scan and DELETE. The child locks stabilize the rows we inspect.
     const table = quoteIdent(env.registry.get(target.model).table!);
+    await preparePeriodRowLock(env, target.model, fresh, undefined, index, true);
+    // A transition can already hold a referring document and be about to ask
+    // for our period key. Abort this delete on contention so rollback frees it.
+    const waitClause = index.periodDeleteTargets.has(model) ? ' NOWAIT' : periodNowaitClause();
     await lockErrors(() => env.db.query({
-      text: `SELECT id FROM ${table} WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [fresh],
+      text: `SELECT id FROM ${table} WHERE id = ANY($1) ORDER BY id FOR UPDATE${waitClause}`, params: [fresh],
     }));
     for (const edge of edges) {
       const source = quoteIdent(env.registry.get(edge.model).table!);
       const relation = edge.relation;
+      const lockRows = !index.periodTargets.has(edge.model) || !!relation;
       const rows = await lockErrors(() => env.db.query<{ id: number; company_id?: number }>({
         text: relation
           ? `SELECT owner.id${relation.companyValues ? ', rel.company_id' : ''} FROM ${source} owner
             JOIN ${quoteIdent(relation.table)} rel ON rel.${quoteIdent(relation.ownerColumn)} = owner.id
             WHERE rel.${quoteIdent(relation.targetColumn)} = ANY($1)
-            ORDER BY owner.id, rel.${quoteIdent(relation.companyValues ? 'company_id' : relation.targetColumn)} FOR UPDATE OF owner, rel`
-          : `SELECT id FROM ${source} WHERE ${quoteIdent(edge.field)} = ANY($1) ORDER BY id FOR UPDATE`,
+            ORDER BY owner.id, rel.${quoteIdent(relation.companyValues ? 'company_id' : relation.targetColumn)} FOR UPDATE OF owner, rel${waitClause}`
+          : `SELECT id FROM ${source} WHERE ${quoteIdent(edge.field)} = ANY($1) ORDER BY id${lockRows ? ` FOR UPDATE${waitClause}` : ''}`,
         params: [fresh],
       }));
       if (!rows.length) continue;
@@ -732,6 +779,15 @@ async function checkPeriodReferrers(
       }
     }
   }
+
+  // The referenced rows already stabilize the FK scan. Acquire all discovered
+  // calendar keys before locking the affected period rows, including cascades.
+  await lockPeriodMutations(env, [...index.periodTargets].flatMap(([target, periods]) => {
+    const deleted = deleting.get(target);
+    const updates = clearing.get(target);
+    const ids = [...new Set([...(deleted ?? []), ...(updates?.keys() ?? [])])];
+    return ids.length ? [{ periods, ids, updates: (id: number) => deleted?.has(id) ? undefined : updates?.get(id) }] : [];
+  }), true);
 
   for (const [owner, byId] of clearing) {
     const byField = new Map<string, number[]>();
