@@ -182,7 +182,7 @@ describe('accounting period date locks', () => {
     await root.model(period).browse(january).write({ closed: true });
     await expect(parent.write({ day: '2026-02-15' })).rejects.toThrow(message);
     await expect(ownLine.write({ invoice_id: destination })).rejects.toThrow(message);
-    expect((await parent.read(['day']))[0]!.day).toEqual(new Date('2026-01-15'));
+    expect((await parent.read(['day']))[0]!.day).toBe('2026-01-15');
     expect((await ownLine.read(['invoice_id', 'company_note']))[0]).toMatchObject({
       invoice_id: parent.ids[0], company_note: 'Saved in B',
     });
@@ -192,7 +192,7 @@ describe('accounting period date locks', () => {
     await expect(parent.write({ day: '2026-02-15' })).rejects.toThrow(message);
     await root.model(period).browse(february).write({ closed: false });
     await parent.write({ day: '2026-02-15' });
-    expect((await parent.read(['day']))[0]!.day).toEqual(new Date('2026-02-15'));
+    expect((await parent.read(['day']))[0]!.day).toBe('2026-02-15');
     expect((await ownLine.read(['company_note']))[0]!.company_note).toBe('Saved in B');
     await parent.write({ day: '2026-02-16', lines: [{ op: 'delete', id: ownLine.ids[0] }] });
     expect((await parent.read(['lines']))[0]!.lines).toEqual([]);
@@ -224,7 +224,7 @@ describe('accounting period date locks', () => {
     await expect(source.write({ company_id: other })).rejects.toThrow(message);
     await expect(source.unlink()).rejects.toThrow('A valid company, branch and date are required');
     await source.write({ day: '2026-02-15' });
-    expect((await source.read(['day']))[0]!.day).toEqual(new Date('2026-02-15'));
+    expect((await source.read(['day']))[0]!.day).toBe('2026-02-15');
   });
 
   it('blocks changing the invoice name to evade a closed line period', async () => {
@@ -627,10 +627,10 @@ describe('accounting period date locks', () => {
     await root.model(period).browse(january!).write({ closed: false });
     await root.model(period).browse(february!).write({ closed: true });
     await expect(owner.write({ day: '2026-02-15' })).rejects.toThrow(message);
-    expect((await owner.read(['day']))[0]!.day).toEqual(new Date('2026-01-15'));
+    expect((await owner.read(['day']))[0]!.day).toBe('2026-01-15');
     await root.model(period).browse(february!).write({ closed: false });
     await owner.write({ day: '2026-02-15' });
-    expect((await docInB.read(['day', 'company_note']))[0]).toMatchObject({ day: new Date('2026-02-15'), company_note: 'January' });
+    expect((await docInB.read(['day', 'company_note']))[0]).toMatchObject({ day: '2026-02-15', company_note: 'January' });
   });
 
   it('checks existing company values when changing the document owner company', async () => {
@@ -661,10 +661,10 @@ describe('accounting period date locks', () => {
     const update = { day: '2026-02-15', company_note: '43' };
     await expect(invoice.write(update)).rejects.toThrow(message);
     await expect(withoutValue.write(update)).rejects.toThrow(message);
-    expect((await invoice.read(['day', 'company_note']))[0]).toMatchObject({ day: new Date('2026-01-15'), company_note: '42' });
+    expect((await invoice.read(['day', 'company_note']))[0]).toMatchObject({ day: '2026-01-15', company_note: '42' });
     await root.model(period).browse(oldMonth).write({ closed: false });
     await invoice.write(update);
-    expect((await invoice.read(['day', 'company_note']))[0]).toMatchObject({ ...update, day: new Date(update.day) });
+    expect((await invoice.read(['day', 'company_note']))[0]).toMatchObject(update);
   });
 
   it('rejects owner unlink while its stored company value is in a closed period', async () => {

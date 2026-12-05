@@ -280,11 +280,14 @@ export class RecordsetImpl implements Recordset {
     }
     const hidden = await hiddenFields(this.env, this.model);
     const excluded = await recordGuards()?.copyExcluded?.(this.env, this.model);
+    const hasWriteGroups = !this.env.su && [...this.meta.fields.values()].some((f) => f.writeGroups?.length);
+    const sec = hasWriteGroups ? await userSecurity(this.env) : undefined;
     const fields = [...this.meta.fields.values()]
       .filter((field) => !hidden.has(field.name) && !excluded?.has(field.name) && !MAGIC.has(field.name) && field.name !== 'parent_path' &&
         field.name !== inverse && !Object.hasOwn(defaults, field.name) && !delegates.has(field.name) &&
         !linkedParents.has(field.delegated?.via ?? '') &&
-        !isComputed(field as ResolvedField) && field.copy !== false)
+        !isComputed(field as ResolvedField) && field.copy !== false &&
+        (!sec || !field.writeGroups?.length || field.writeGroups.some((g) => sec.groups.has(g))))
       .map((field) => field.name);
     const [source] = await this.read(fields);
     const values: Vals = { ...defaults };
@@ -1803,6 +1806,7 @@ function normalize(f: ResolvedField, v: unknown, lang?: string): unknown {
     const translations = v as Record<string, unknown>;
     return translations[translationLanguage(lang)] ?? translations.en_US ?? null;
   }
+  if (f.type === 'date' && v instanceof Date && Number.isFinite(v.getTime())) return v.toISOString().slice(0, 10);
   if ((f.type === 'monetary' || f.type === 'float') && typeof v === 'string') return Number(v);
   return v;
 }
