@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AccessError, EngineError, UserError, ValidationError, type Context, type Domain, type Env, type ResolvedModel, type ViewNode } from '../contracts/index.js';
 import {
   extractDependencies, parseExpression, runServerScript, type ExprValue, type SafeScriptBridge,
@@ -7,7 +8,7 @@ import { EnvImpl } from '../orm/env.js';
 import { addFollowers, createMessage, mailInstalled, resolveSubtype, userPartner } from '../mail/message.js';
 import { textToHtml } from '../mail/sanitize.js';
 import { MailTemplateService } from '../mail/template.js';
-import type { ReportFormat } from '../report/service.js';
+import type { PdfRenderer, ReportFormat } from '../report/service.js';
 import {
   assertSystem, assertWritable, ensureServiceTables, positiveInt, requireKey, requireModel, tenantDriver,
 } from './common.js';
@@ -20,7 +21,7 @@ import { userSecurity } from '../security/access.js';
 import { studioButtonViews, viewButtons, type StudioButtonView } from '../ui-meta/views.js';
 
 /** Odoo ir.actions.server equivalents. Field values and messages are NX-Expr; scripts run in QuickJS. */
-export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch' | 'webhook' | 'send_mail' | 'report';
+export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch' | 'webhook' | 'send_mail' | 'mail_template' | 'report';
 
 /** create_record.lines: child rows created through a one2many of the created record, one per source item. */
 export interface ServerActionLines {
@@ -62,7 +63,7 @@ export interface ServerActionDef {
   matchRule?: string;
   /** Webhook destination code, resolved by the scheduler's tenant-specific configuration. */
   webhookDestination?: string;
-  /** send_mail: `mail.template` external xmlId or numeric id. */
+  /** send_mail / mail_template: `mail.template` external xmlId or numeric id. */
   templateRef?: string | number;
   /** report: `ir.actions.report` id/xmlId or report action xmlId. */
   reportRef?: string | number;
@@ -87,6 +88,8 @@ export interface ServerActionLimits {
   scriptTimeoutMs?: number;
   /** Receives internal (non-engine) host errors raised during scripts; defaults to console.error. */
   onHostError?: (actionKey: string, error: unknown) => void;
+  /** Optional PDF renderer used by `report` actions with `reportFormat: 'pdf'`. */
+  pdfRenderer?: PdfRenderer;
 }
 
 interface ResolvedServerAction {
@@ -102,13 +105,14 @@ interface ResolvedServerAction {
 interface RunState {
   rows: number; readonly maxRows: number; readonly maxDepth: number; readonly timeoutMs: number; readonly logs: string[];
   readonly onHostError: (actionKey: string, error: unknown) => void;
+  readonly pdfRenderer?: PdfRenderer;
 }
 
 function logHostError(actionKey: string, error: unknown): void {
   console.error(`[nexa] server action '${actionKey}' failed in a host call`, error);
 }
 
-const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch', 'webhook', 'send_mail', 'report']);
+const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch', 'webhook', 'send_mail', 'mail_template', 'report']);
 /** Upper bound of child rows one create_record.lines mapping may create per created record. */
 export const MAX_ACTION_LINES = 1000;
 const MAX_CALL_ARGS = 20;
@@ -186,7 +190,10 @@ export class ServerActionService {
     const base = (options.context ? this.env.withContext(options.context) : this.env) as EnvImpl;
     // one row budget for the whole cascade, including automations fired by the actions' own writes
     const inherited = base.actionState as RunState | undefined;
-    const state: RunState = inherited ?? { rows: 0, maxRows, maxDepth, timeoutMs, logs: [], onHostError: this.limits.onHostError ?? logHostError };
+    const state: RunState = inherited ?? {
+      rows: 0, maxRows, maxDepth, timeoutMs, logs: [], onHostError: this.limits.onHostError ?? logHostError,
+      ...(this.limits.pdfRenderer ? { pdfRenderer: this.limits.pdfRenderer } : {}),
+    };
     const env = inherited ? base : base.withActionState(state);
     return env.transaction(async () => execute(env, ref, options.model ?? null, ids, [], state, options.expectedLinkId));
   }
@@ -280,7 +287,8 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
       }
       out.code = def.code;
       break;
-    case 'send_mail': {
+    case 'send_mail':
+    case 'mail_template': {
       if (!model) throw new ValidationError(`Server action '${def.key}' needs a model`);
       const ref = def.templateRef;
       if (typeof ref === 'number') {
@@ -668,12 +676,30 @@ async function execute(
       for (const id of ids) messageIds.push(await service.send(action.templateRef, id));
       return messageIds;
     }
+    case 'mail_template': {
+      if (!target || action.templateRef === undefined) throw new ValidationError(`Server action '${action.key}' needs a model and templateRef`);
+      charge(state, ids.length);
+      let templateId: number;
+      if (typeof action.templateRef === 'number') {
+        templateId = action.templateRef;
+      } else {
+        const sep = action.templateRef.indexOf('.');
+        if (sep <= 0) throw new ValidationError(`Unknown template '${action.templateRef}'`);
+        const ext = await new ExternalIdService(env.sudo()).lookup(action.templateRef.slice(0, sep), action.templateRef.slice(sep + 1));
+        if (!ext || ext.model !== 'mail.template') throw new ValidationError(`Unknown template '${action.templateRef}'`);
+        templateId = ext.resId;
+      }
+      const service = new MailTemplateService(env);
+      const messageIds: number[] = [];
+      for (const id of ids) messageIds.push(await service.queue(templateId, id, randomUUID()));
+      return messageIds;
+    }
     case 'report': {
       if (!target || action.reportRef === undefined) throw new ValidationError(`Server action '${action.key}' needs a model and reportRef`);
       charge(state, ids.length);
       const format = action.reportFormat ?? 'html';
       const { ReportService } = await import('../report/service.js');
-      const service = new ReportService(env);
+      const service = new ReportService(env, state.pdfRenderer);
       if (typeof action.reportRef === 'number') {
         return jsonValue(await service.render(action.reportRef, ids, format, target));
       }
