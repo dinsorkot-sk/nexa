@@ -1,12 +1,12 @@
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import {
-  AccessError, ModuleCatalog, ModuleService, PgTenantManager, PgliteTenantManager, SUPERUSER_ID, ValidationError, activeLangCodes, baseModule, demoModules, mailModule,
-  accountCoreModule, productModule, reportModule, uomModule, withUserContext, type Env, type ModuleManifest, type TenantHandle,
+  AccessError, ModuleCatalog, ModuleService, PgTenantManager, PgliteTenantManager, SUPERUSER_ID, ValidationError, activeLangCodes, baseModule, mailModule,
+  reportModule, withUserContext, type Env, type ModuleManifest, type TenantHandle,
 } from '@nexa/engine';
 import { loadEngineConfig, type EngineConfig } from './config';
 
-/** Optional modules are available for tenants configured to install them. */
-export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule, uomModule, productModule, accountCoreModule, ...demoModules];
+/** Core platform modules; business features are built on them (no-code models, Studio, packs). */
+export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule];
 
 /**
  * Owns the per-tenant engine instances. Only tenants listed in NEXA_TENANTS can be opened; a listed

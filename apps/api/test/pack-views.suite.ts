@@ -83,7 +83,7 @@ export function packViewsSuite(pgUrl?: string): void {
     admin = await plain('admin');
     member = await plain('member');
     await ok('POST', 'studio/model', { name: 'x_book', description: 'Book' });
-    for (const [name, type, extra] of [['x_title', 'char', {}], ['x_price', 'float', {}], ['x_note', 'text', {}]] as const) {
+    for (const [name, type, extra] of [['x_title', 'char', {}], ['x_price', 'float', {}], ['x_note', 'text', {}], ['x_date', 'date', {}], ['x_partner_id', 'many2one', { comodel: 'res.partner' }]] as const) {
       await ok('POST', 'studio/field', { model: 'x_book', name, type, ...extra });
     }
     await ok('POST', 'studio/field', { model: 'x_book', name: 'x_secret', type: 'integer', computeExpr: '1 + 1', groups: ['base.group_system'] });
@@ -183,6 +183,27 @@ export function packViewsSuite(pgUrl?: string): void {
         .rejects.toThrow(/ไม่พบ view แม่ 'nope'/);
       await expect(applyPack([{ view: { id: 'book_form_field', model: 'x_book', type: 'form', inherit: { from: 'book_form_all', patches: [{ target: 'form', position: 'inside', node: field('x_missing') }] } } }]))
         .rejects.toThrow(/ไม่พบฟิลด์ 'x_missing'/);
+    });
+
+    it('serves Gantt and Map bindings and rolls back an invalid inheriting view', async () => {
+      const served = async (type: string) => ok('GET', `ui/view/x_book/${type}`, undefined, member);
+      await applyPack([
+        { view: { id: 'timeline', model: 'x_book', type: 'gantt', arch: { tag: 'gantt', attrs: { date_start: 'x_date', date_stop: 'x_date' } } } },
+        { view: { id: 'timeline_label', model: 'x_book', type: 'gantt', inherit: {
+          from: 'timeline', patches: [{ target: 'gantt', position: 'attributes', attrs: { string: 'Book timeline' } }],
+        } } },
+        { view: { id: 'locations', model: 'x_book', type: 'map', arch: { tag: 'map', attrs: { res_partner: 'x_partner_id' } } } },
+      ], 'advanced_specs');
+      expect(await served('gantt')).toMatchObject({ arch: { attrs: { string: 'Book timeline' } }, fields: { x_date: { type: 'date' } } });
+      expect(await served('map')).toMatchObject({ arch: { attrs: { res_partner: 'x_partner_id' } }, fields: { x_partner_id: { comodel: 'res.partner' } } });
+      await expect(applyPack([{ view: {
+        id: 'broken', model: 'x_book', type: 'gantt', inherit: { from: 'pack_advanced_specs.view_timeline_label', patches: [
+          { target: 'gantt', position: 'attributes', attrs: { date_stop: null } },
+        ] },
+      } }], 'invalid_advanced')).rejects.toThrow(/date_start and date_stop/);
+      await expect(applyPack([{ view: { id: 'broken', model: 'x_book', type: 'map', arch: { tag: 'map', attrs: { res_partner: 'x_date' } } } }], 'invalid_location'))
+        .rejects.toThrow(/res_partner/);
+      expect(await served('gantt')).toMatchObject({ arch: { attrs: { date_stop: 'x_date' } } });
     });
 
     it('checks the domain of a filter in a view, and a context nested too deeply in a pack menu', async () => {
