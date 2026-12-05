@@ -23,8 +23,16 @@ import {
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
 const MAX_ONCHANGE_ROUNDS = 10;
+const MAX_ONCHANGE_RELATION_PATHS = 64;
+const MAX_ONCHANGE_RELATION_DEPTH = 16;
+const MAX_ONCHANGE_RELATION_ROWS = 1000;
 
 type Vals = Record<string, unknown>;
+type OnchangePathTree = Map<string, OnchangePathTree>;
+interface OnchangeDraftEntry {
+  id: number | null;
+  values: Vals;
+}
 
 export class RecordsetImpl implements Recordset {
   constructor(
@@ -899,8 +907,11 @@ export class RecordsetImpl implements Recordset {
       const h = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
       if (!h) continue;
       const expressionHandler = typeof h === 'string';
-      const res = typeof h === 'string'
-        ? expressionPatch(await evaluateEnvExpression(this.env, h, { ...(draft as Record<string, ExprValue>), record: draft as ExprValue }, { readOnly: true }))
+      const scope = expressionHandler
+        ? await this.buildOnchangeScope(this.model, h, this.ids[0] ?? null, draft, new WeakMap(), { count: 0 })
+        : undefined;
+      const res = expressionHandler
+        ? expressionPatch(await evaluateEnvExpression(this.env, h, { ...scope, record: scope }, { readOnly: true }))
         : (await h(draft, this.env)) ?? {};
       for (const [k, v] of Object.entries(res)) {
         const output = this.field(k);
@@ -914,6 +925,162 @@ export class RecordsetImpl implements Recordset {
       }
     }
     return patch;
+  }
+
+  /** Build an expression evaluation scope for `onchange`, hydrating relational and nested x2many draft/command payloads. */
+  private async buildOnchangeScope(
+    model: string,
+    source: string,
+    recordId: number | null,
+    draftVals: Vals,
+    visiting: WeakMap<OnchangeDraftEntry, Set<string>>,
+    rows: { count: number },
+  ): Promise<Record<string, ExprValue>> {
+    const meta = this.env.registry.get(model);
+    let paths: string[];
+    try {
+      paths = extractDependencies(source);
+    } catch {
+      return toExprObject(draftVals);
+    }
+    const { tree, bare } = collectOnchangePaths(meta, paths);
+    const entry: OnchangeDraftEntry = { id: recordId, values: draftVals };
+    const [hydrated] = await this.hydrateOnchangeEntries(model, [entry], tree, bare, visiting, rows);
+    const base = toExprObject(draftVals);
+    return { ...base, ...hydrated };
+  }
+
+  private async hydrateOnchangeEntries(
+    model: string,
+    entries: OnchangeDraftEntry[],
+    children: OnchangePathTree,
+    bare: Set<string>,
+    visiting: WeakMap<OnchangeDraftEntry, Set<string>>,
+    rows: { count: number },
+  ): Promise<Record<string, ExprValue>[]> {
+    if (!entries.length) return [];
+    const meta = this.env.registry.get(model);
+    for (const root of children.keys()) {
+      if (bare.has(root) && meta.fields.get(root)?.type === 'many2one') {
+        throw new ValidationError(`Expression uses '${root}' both as an id and as a record; write '${root}.id' for the id`);
+      }
+    }
+    for (const name of children.keys()) {
+      if (name !== 'id' && !meta.fields.has(name)) throw new ValidationError(`Unknown field '${model}.${name}'`);
+    }
+    const needed = [...new Set([...children.keys(), ...bare].filter((n) => n !== 'id' && meta.fields.has(n)))];
+    const dbIds = [...new Set(entries.map((e) => e.id).filter((id): id is number => id !== null))];
+    let dbById = new Map<number, Vals>();
+    if (dbIds.length) {
+      const readFields = needed.length ? needed : ['id'];
+      const dbRows = await this.env.model(model).browse(dbIds).read(readFields);
+      if (dbRows.length !== dbIds.length) throw new AccessError(`A related '${model}' record is not readable`);
+      dbById = new Map(dbRows.map((r) => [r.id as number, r]));
+    }
+    if (entries.some((e) => e.id === null)) {
+      await this.env.model(model).checkAccess('read');
+      if (needed.length) {
+        const hidden = await hiddenFields(this.env, model);
+        for (const n of needed) {
+          if (hidden.has(n)) throw new AccessError(`Field '${model}.${n}' is restricted`);
+        }
+      }
+    }
+    const out: Record<string, ExprValue>[] = entries.map((e) => ({ id: e.id }));
+    for (const name of needed) {
+      const f = meta.fields.get(name)!;
+      const sub = children.get(name) ?? new Map();
+      const isTraversed = children.has(name) && sub.size > 0;
+      if (f.type === 'many2one') {
+        if (!isTraversed) {
+          for (let i = 0; i < entries.length; i++) {
+            const e = entries[i]!;
+            const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+            out[i]![name] = isPlainObject(raw) && 'id' in raw ? toExprScalar('many2one', raw.id) : toExprScalar('many2one', raw);
+          }
+          continue;
+        }
+        const childEntries: OnchangeDraftEntry[] = [];
+        const entryIndexByParent = new Map<number, number>();
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i]!;
+          const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+          if (raw === null || raw === false || raw === undefined) {
+            out[i]![name] = null;
+          } else if (okRecordId(raw)) {
+            entryIndexByParent.set(i, childEntries.length);
+            childEntries.push({ id: raw, values: {} });
+          } else if (isPlainObject(raw)) {
+            const subId = 'id' in raw && okRecordId(raw.id) ? raw.id : null;
+            entryIndexByParent.set(i, childEntries.length);
+            childEntries.push({ id: subId, values: raw });
+          } else {
+            throw new ValidationError(`Invalid value for '${model}.${name}'`);
+          }
+        }
+        rows.count += childEntries.length;
+        if (rows.count > MAX_ONCHANGE_RELATION_ROWS) throw new ValidationError('Expression relation row quota exceeded');
+        const hydrated = await this.hydrateOnchangeEntries(f.comodel!, childEntries, sub, new Set(), visiting, rows);
+        for (const [parentIdx, childIdx] of entryIndexByParent) {
+          out[parentIdx]![name] = hydrated[childIdx] ?? null;
+        }
+        continue;
+      }
+      if (f.type === 'one2many' || f.type === 'many2many') {
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i]!;
+          const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+          const lineEntries = parseOnchangeX2Many(f, raw, () => {
+            const existing = dbById.get(e.id!)?.[name];
+            return Array.isArray(existing) ? existing.filter(okRecordId) : [];
+          });
+          rows.count += lineEntries.length;
+          if (rows.count > MAX_ONCHANGE_RELATION_ROWS) throw new ValidationError('Expression relation row quota exceeded');
+          if (!isTraversed) {
+            const lineDbIds = [...new Set(lineEntries.map((le) => le.id).filter((id): id is number => id !== null))];
+            if (lineDbIds.length) {
+              const readable = await this.env.model(f.comodel!).browse(lineDbIds).read(['id']);
+              if (readable.length !== lineDbIds.length) throw new AccessError(`A related '${f.comodel!}' record is not readable`);
+            }
+            if (lineEntries.some((le) => le.id === null)) {
+              await this.env.model(f.comodel!).checkAccess('read');
+            }
+            out[i]![name] = lineEntries.map((le) => (le.id !== null ? le.id : toExprObject(le.values)));
+          } else {
+            out[i]![name] = await this.hydrateOnchangeEntries(f.comodel!, lineEntries, sub, new Set(), visiting, rows);
+          }
+        }
+        continue;
+      }
+      if (sub.size > 0) throw new ValidationError(`Field '${model}.${name}' is not relational`);
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        if (name in e.values) {
+          out[i]![name] = toExprScalar(f.type, e.values[name]);
+        } else if (f.computeExpr && (e.id === null || Object.keys(e.values).length > 0)) {
+          let seen = visiting.get(e);
+          if (!seen) {
+            seen = new Set();
+            visiting.set(e, seen);
+          }
+          if (!seen.has(name)) {
+            seen.add(name);
+            try {
+              const scope = await this.buildOnchangeScope(model, f.computeExpr, e.id, e.values, visiting, rows);
+              const computed = await evaluateEnvExpression(this.env, f.computeExpr, { ...scope, record: scope }, { readOnly: true });
+              out[i]![name] = toExprScalar(f.type, computed);
+            } finally {
+              seen.delete(name);
+            }
+          } else {
+            out[i]![name] = toExprScalar(f.type, dbById.get(e.id!)?.[name]);
+          }
+        } else {
+          out[i]![name] = toExprScalar(f.type, dbById.get(e.id!)?.[name]);
+        }
+      }
+    }
+    return out;
   }
 
   // ----- internal API used by the compute engine -----
@@ -1442,6 +1609,129 @@ function expressionPatch(value: ExprValue): Vals {
     patch[entry[0]] = entry[1];
   }
   return patch;
+}
+
+function isPlainObject(v: unknown): v is Vals {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+}
+
+function okRecordId(x: unknown): x is number {
+  return typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
+}
+
+function toExprScalar(type: string | undefined, value: unknown): ExprValue {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) return null;
+    return type === 'date' ? value.toISOString().slice(0, 10) : value.toISOString();
+  }
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
+  return JSON.parse(JSON.stringify(value)) as ExprValue;
+}
+
+function toExprObject(vals: Vals): Record<string, ExprValue> {
+  const out: Record<string, ExprValue> = {};
+  for (const [k, v] of Object.entries(vals)) out[k] = toExprScalar(undefined, v);
+  return out;
+}
+
+function collectOnchangePaths(meta: ResolvedModel, paths: readonly string[]): { tree: OnchangePathTree; bare: Set<string> } {
+  const tree: OnchangePathTree = new Map();
+  const bare = new Set<string>();
+  let count = 0;
+  for (const path of paths) {
+    const parts = path.split('.');
+    const f = meta.fields.get(parts[0]!);
+    if (!f) continue;
+    if (parts.length === 1) {
+      bare.add(parts[0]!);
+      continue;
+    }
+    if (f.type !== 'many2one' && f.type !== 'one2many' && f.type !== 'many2many') {
+      bare.add(parts[0]!);
+      continue;
+    }
+    if (++count > MAX_ONCHANGE_RELATION_PATHS || parts.length > MAX_ONCHANGE_RELATION_DEPTH) {
+      throw new ValidationError('Expression relation quota exceeded');
+    }
+    let node = tree;
+    for (const part of parts) {
+      if (!node.has(part)) node.set(part, new Map());
+      node = node.get(part)!;
+    }
+  }
+  return { tree, bare };
+}
+
+function parseOnchangeX2Many(
+  f: ResolvedField,
+  rawValue: unknown,
+  existingIds: () => number[],
+): OnchangeDraftEntry[] {
+  if (rawValue === undefined) return existingIds().map((id) => ({ id, values: {} }));
+  if (rawValue === false || rawValue === null) return [];
+  if (!Array.isArray(rawValue)) throw new ValidationError(`Field '${f.name}' expects a list of ids, commands, or draft records`);
+  if (!rawValue.length) return [];
+  if (rawValue.every((x) => typeof x === 'number')) {
+    if (!rawValue.every(okRecordId)) throw new ValidationError(`Invalid id in '${f.name}'`);
+    return rawValue.map((id) => ({ id, values: {} }));
+  }
+  const hasCommands = rawValue.some((item) => isPlainObject(item) && 'op' in item);
+  const firstOp = hasCommands && isPlainObject(rawValue[0]) ? rawValue[0].op : undefined;
+  let entries: OnchangeDraftEntry[] = hasCommands && firstOp !== 'clear' && firstOp !== 'set'
+    ? existingIds().map((id) => ({ id, values: {} }))
+    : [];
+  for (const item of rawValue) {
+    if (!isPlainObject(item)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+    if ('op' in item) {
+      const cmd = item as X2ManyCommand;
+      switch (cmd.op) {
+        case 'create':
+          if (!isPlainObject(cmd.values)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          entries.push({ id: null, values: cmd.values });
+          break;
+        case 'update': {
+          if (!okRecordId(cmd.id) || !isPlainObject(cmd.values)) {
+            throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          }
+          const existing = entries.find((e) => e.id === cmd.id);
+          if (existing) existing.values = { ...existing.values, ...cmd.values };
+          else entries.push({ id: cmd.id, values: cmd.values });
+          break;
+        }
+        case 'delete':
+        case 'unlink':
+          if (!okRecordId(cmd.id)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          entries = entries.filter((e) => e.id !== cmd.id);
+          break;
+        case 'link':
+          if (!okRecordId(cmd.id)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          if (!entries.some((e) => e.id === cmd.id)) entries.push({ id: cmd.id, values: {} });
+          break;
+        case 'clear':
+          entries = [];
+          break;
+        case 'set':
+          if (!Array.isArray(cmd.ids) || !cmd.ids.every(okRecordId)) {
+            throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          }
+          entries = cmd.ids.map((id) => ({ id, values: {} }));
+          break;
+        default:
+          throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+      }
+      continue;
+    }
+    if ('id' in item && item.id !== null && item.id !== undefined && item.id !== false) {
+      if (!okRecordId(item.id)) throw new ValidationError(`Invalid id in '${f.name}': ${JSON.stringify(item.id)}`);
+      const existing = entries.find((e) => e.id === item.id);
+      if (existing) existing.values = { ...existing.values, ...item };
+      else entries.push({ id: item.id, values: item });
+    } else {
+      entries.push({ id: null, values: item });
+    }
+  }
+  return entries;
 }
 
 /** Map database constraint violations to ValidationError. */
