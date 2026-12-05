@@ -18,7 +18,7 @@ import { MatchService } from '../policy/matching.js';
 import { evaluateFor, jsonValue, readRecord, recordOrigin, relationalScope } from './record-scope.js';
 import { enqueueWebhook, WEBHOOK_CODE } from './webhook-outbox.js';
 import { userSecurity } from '../security/access.js';
-import { moduleCallableMethod } from '../modules/extensions.js';
+import { moduleAvailable, moduleCallableMethod } from '../modules/extensions.js';
 import { studioButtonViews, viewButtons, type StudioButtonView } from '../ui-meta/views.js';
 
 /** Odoo ir.actions.server equivalents. Field values and messages are NX-Expr; scripts run in QuickJS. */
@@ -146,8 +146,7 @@ export function isCallableMethod(model: string, method: string): boolean {
 function assertCallableInstalled(env: Env, model: string, method: string): void {
   const entry = moduleCallableMethod(model, method);
   if (!entry) return;
-  const models = (env as EnvImpl).registry.models;
-  if (!entry.requires.every((m) => models.has(m))) {
+  if (!moduleAvailable((env as EnvImpl).registry, entry.owner, entry.requires)) {
     throw new ValidationError(`Method '${model}.${method}' requires module '${entry.owner}', which is not installed`);
   }
 }
@@ -597,6 +596,8 @@ async function execute(
   }
   const target = action.model ?? model;
   if (ids.length && !target) throw new ValidationError('Records need a model');
+  // a module callable method names its module when that module is not installed (before the model lookup)
+  if (action.type === 'call_method' && target && action.method) assertCallableInstalled(env, target, action.method);
   if (target) knownModel(env, target);
   if (ids.length) {
     // the records must exist and pass the caller's read rules before anything runs on them

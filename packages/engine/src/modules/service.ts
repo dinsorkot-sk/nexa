@@ -3,7 +3,7 @@ import {
   type ResolvedModel, type SqlDriver, type TenantHandle, type X2ManyCommand,
 } from '../contracts/index.js';
 import { EnvImpl } from '../orm/env.js';
-import { isColumn, type ModelRegistry } from '../orm/registry.js';
+import { installedModulesOf, isColumn, type ModelRegistry } from '../orm/registry.js';
 import { applyMigration, assertCompatibleMigration, companyValueTableName, planMigration, quoteIdent, upgradeNaiveTimestamps, type MigrationOp } from '../schema/sync.js';
 import { assertSecurityTablesMayBeDropped } from '../security/last-admin.js';
 import { removeModuleSecurity, writeModuleSecurity } from '../security/tables.js';
@@ -97,9 +97,20 @@ export function installedModuleDefs(
   };
 }
 
+/**
+ * Names of the installed catalog modules (orphans skipped), read through `db` like installedModuleDefs,
+ * so the registry's `modules` set matches the module definitions of the same build.
+ */
+export function installedModuleNames(db: SqlDriver, catalog: ModuleCatalog): () => Promise<string[]> {
+  return async () => [...(await installedRows(db)).keys()].filter((n) => catalog.has(n));
+}
+
 /** Read-only Registry over a built model map (used for envs inside a module transaction). */
 class MapRegistry implements Registry {
   constructor(readonly models: ReadonlyMap<string, ResolvedModel>) {}
+  get modules(): ReadonlySet<string> | undefined {
+    return installedModulesOf(this.models);
+  }
   get(name: string): ResolvedModel {
     const m = this.models.get(name);
     if (!m) throw new EngineError(`Unknown model '${name}'`);
@@ -155,6 +166,8 @@ export class ModuleService {
    * transaction (Odoo `-u`). Returns false when nothing had to change (registry not built yet).
    */
   static async openTenant(ctx: ModuleContext): Promise<{ service: ModuleService; changed: boolean; attach: (h: TenantHandle) => void }> {
+    // the registry learns its installed modules on every build (installed-module gate of module helpers)
+    ctx.registry.setModuleSource(installedModuleNames(ctx.db, ctx.catalog));
     const state: ContextState = { ...ctx, warnings: [] };
     const service = new ModuleService(state);
     for (const [name, version] of await installedRows(ctx.db)) {

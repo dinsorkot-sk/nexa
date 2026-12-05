@@ -1,7 +1,7 @@
 import { EngineError, type ModelDef, type ModuleExpressionHelper, type ModuleManifest } from '../contracts/index.js';
-import { HELPER_NAME_RE, isHelperName } from '../expr/names.js';
+import { HELPER_NAME_RE } from '../expr/names.js';
 import {
-  checkModuleCallableMethod, expressionHelperOwner, registerModuleCallableMethod, registerModuleExpressionHelper,
+  checkModuleCallableMethod, checkModuleExpressionHelper, registerModuleCallableMethod, registerModuleExpressionHelper,
 } from './extensions.js';
 
 export const MODULE_NAME_RE = /^[a-z][a-z0-9_]*$/;
@@ -87,25 +87,19 @@ export class ModuleCatalog {
         const other = methodOwner.get(key);
         if (other) throw new EngineError(`Callable method '${key}' is declared by modules '${other}' and '${n}'`);
         methodOwner.set(key, n);
-        methods.push({ owner: n, model: entry.model, method: entry.method, requires: own });
+        methods.push({ owner: n, model: entry.model, method: entry.method, requires: [] });
       }
     }
-    // names taken outside this catalog (core, built-in, another module) fail before anything is registered
+    // validate everything (names taken outside this catalog, definitions, purity, methods) before
+    // registering anything, so a rejected catalog leaves the process-wide registries untouched
     for (const h of helpers) {
-      if (isHelperName(h.name) && expressionHelperOwner(h.name) !== h.owner) {
-        const by = expressionHelperOwner(h.name);
-        throw new EngineError(`Expression helper '${h.name}' of module '${h.owner}' is already ${by ? `registered by module '${by}'` : 'defined by the engine'}`);
-      }
+      const { pure, sync, resolve, sideEffects } = h.def;
+      checkModuleExpressionHelper(h.owner, h.name, { pure, sync, resolve, sideEffects }, h.requires);
     }
     for (const c of methods) checkModuleCallableMethod(c.owner, c.model, c.method);
     for (const h of helpers) {
       const { pure, sync, resolve, sideEffects } = h.def;
-      try {
-        registerModuleExpressionHelper(h.owner, h.name, { pure, sync, resolve, sideEffects }, h.requires);
-      } catch (error) {
-        if (error instanceof EngineError) throw error;
-        throw new EngineError(`Module '${h.owner}': ${error instanceof Error ? error.message : String(error)}`);
-      }
+      registerModuleExpressionHelper(h.owner, h.name, { pure, sync, resolve, sideEffects }, h.requires);
     }
     for (const c of methods) registerModuleCallableMethod(c.owner, c.model, c.method, c.requires);
   }
