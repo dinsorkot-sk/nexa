@@ -3,7 +3,7 @@ import { afterOutermostTransaction, currentTransactionRoot, type EnvImpl } from 
 import { isColumn } from '../orm/registry.js';
 import { companyValueTableName } from '../schema/sync.js';
 import { isProtectedModel } from '../security/records.js';
-import { compileDateLock, type DateLock, type DateLockRow } from './datelock.js';
+import { compileDateLock, type DateLock, type DateLockRow, type PeriodLock } from './datelock.js';
 
 /** What one state of a lifecycle locks. */
 export interface StateLock {
@@ -77,8 +77,16 @@ export class PolicyIndex {
   readonly referrers = new Map<string, Referrer[]>();
   /** FK edges that can change or delete a period-guarded row, including via cascading deletes. */
   readonly periodReferrers = new Map<string, PeriodForeignKeyEffect[]>();
+  /** Deletion of this model can reach a calendar row, directly or through FK effects. */
+  readonly periodDeleteTargets = new Set<string>();
+  /** Write fields whose relation commands or delegation can reach a calendar mutation. */
+  readonly periodMutationFields = new Map<string, Set<string>>();
+  /** A one2many route can be used by a hook even during a scalar write of the parent. */
+  readonly periodParentTargets = new Set<string>();
   readonly periodRelations = new Map<string, { model: string; field: string; ownerColumn: string }[]>();
   readonly periodDependencies = new Map<string, Map<string, PeriodDependency[]>>();
+  /** Period model -> column layouts used by active rules to look up its rows. */
+  readonly periodTargets = new Map<string, PeriodLock[]>();
   get(model: string): ModelEntry | undefined { return this.models.get(model); }
   entry(model: string): ModelEntry {
     let e = this.models.get(model);
@@ -259,6 +267,12 @@ export function buildIndex(
     try {
       const lock = compileDateLock(registry, row);
       index.entry(row.model).dateLocks.push(lock);
+      if (lock.period) {
+        const target = lock.period;
+        const layouts = index.periodTargets.get(target.model) ?? [];
+        if (!layouts.some((layout) => layout.branchField === target.branchField)) layouts.push(target);
+        index.periodTargets.set(target.model, layouts);
+      }
       if (lock.period && lock.ops.has('write')) {
         for (const path of lock.paths) {
           let model = lock.model;
@@ -328,7 +342,7 @@ export function buildIndex(
       edges.push(edge);
       index.periodReferrers.set(target, edges);
     };
-    const pending = [...new Set([...periodModels, ...index.periodDependencies.keys()])];
+    const pending = [...new Set([...periodModels, ...index.periodDependencies.keys(), ...index.periodTargets.keys()])];
     const visited = new Set<string>();
     while (pending.length) {
       const model = pending.pop()!;
@@ -338,7 +352,7 @@ export function buildIndex(
       for (const f of owner.fields.values()) {
         if (f.type !== 'many2one' || !f.comodel || !isColumn(f) || f.ondelete === 'restrict') continue;
         const cascade = f.ondelete === 'cascade';
-        if (!cascade && !periodModels.has(model) && !index.periodDependencies.get(model)?.has(f.name)) continue;
+        if (!cascade && !periodModels.has(model) && !index.periodTargets.has(model) && !index.periodDependencies.get(model)?.has(f.name)) continue;
         addReferrer(f.comodel, { model, field: f.name, cascade });
         pending.push(f.comodel);
       }
@@ -363,7 +377,51 @@ export function buildIndex(
       }
     }
   }
+  const deletionParents = new Map<string, string[]>();
+  for (const [parent, edges] of index.periodReferrers) {
+    for (const edge of edges) {
+      if (!edge.cascade && !index.periodTargets.has(edge.model)) continue;
+      const parents = deletionParents.get(edge.model) ?? [];
+      parents.push(parent);
+      deletionParents.set(edge.model, parents);
+    }
+  }
+  const affected = [...index.periodTargets.keys()];
+  for (const model of affected) {
+    if (index.periodDeleteTargets.has(model)) continue;
+    index.periodDeleteTargets.add(model);
+    affected.push(...(deletionParents.get(model) ?? []));
+  }
+  indexPeriodMutationFields(registry, index);
   return index;
+}
+
+function indexPeriodMutationFields(registry: Registry, index: PolicyIndex): void {
+  if (!index.periodTargets.size) return;
+  const owners = new Map<string, { model: string; field: string; one2many: boolean }[]>();
+  for (const [model, meta] of registry.models) {
+    const delegates = new Map(Object.entries(meta.def.delegates ?? {}).map(([parent, via]) => [via, parent]));
+    for (const field of meta.fields.values()) {
+      const delegated = delegates.get(field.delegated?.via ?? field.name);
+      const relational = (field.type === 'one2many' || field.type === 'many2many')
+        && !field.compute && !field.computeExpr && !field.related && field.comodel;
+      const target = delegated || relational;
+      if (!target) continue;
+      const related = owners.get(target) ?? [];
+      related.push({ model, field: field.name, one2many: field.type === 'one2many' });
+      owners.set(target, related);
+    }
+  }
+  const affected = new Set(index.periodDeleteTargets);
+  for (const target of affected) {
+    for (const { model, field, one2many } of owners.get(target) ?? []) {
+      const fields = index.periodMutationFields.get(model) ?? new Set<string>();
+      fields.add(field);
+      index.periodMutationFields.set(model, fields);
+      if (one2many) index.periodParentTargets.add(model);
+      affected.add(model);
+    }
+  }
 }
 
 // ---------- per-tenant cache ----------
@@ -383,6 +441,13 @@ interface Entry {
 const cache = new WeakMap<object, Entry>();
 const EMPTY = new PolicyIndex();
 const marked = new WeakMap<object, Set<Entry>>();
+
+/** A nested row lock can reuse the parent's verified index without a probe on ordinary models. */
+export function currentPolicyIndex(env: EnvImpl): PolicyIndex | undefined {
+  const e = cache.get(env.registry.models);
+  const root = currentTransactionRoot();
+  return root && e?.checked.has(root) ? e.index : undefined;
+}
 
 function entryFor(env: EnvImpl): Entry {
   const key = env.registry.models;

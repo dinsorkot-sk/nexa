@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ValidationError, type Context, type Env, type LockOptions, type Recordset, type Registry, type SqlDriver } from '../contracts/index.js';
+import { ConcurrencyError, ValidationError, type Context, type Env, type LockOptions, type Recordset, type Registry, type SqlDriver } from '../contracts/index.js';
+import { hasBoundedPeriodLockWait } from '../policy/datelock.js';
 import { RecordsetImpl } from './recordset.js';
 
 /** Odoo convention: uid 1 is the superuser (__system__) and always runs in superuser mode. */
@@ -219,7 +220,16 @@ export class EnvImpl implements Env {
     const parent = txStorage.getStore();
     const frame: TxFrame = parent ? { root: parent.root, onEnd: [] } : newRootFrame();
     try {
-      return await txStorage.run(frame, () => this.db.transaction(() => fn(this)));
+      return await txStorage.run(frame, async () => {
+        try {
+          return await this.db.transaction(() => fn(this));
+        } catch (err) {
+          if (hasBoundedPeriodLockWait() && (err as { code?: string } | null)?.code === '55P03') {
+            throw new ConcurrencyError('Concurrent period lock conflict; try again', { cause: err });
+          }
+          throw err;
+        }
+      });
     } catch (err) {
       this.cache.invalidate();
       throw err;
