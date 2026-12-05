@@ -78,6 +78,20 @@ describe('mail delivery and inbound aliases', () => {
     const queued = await post(`mail/templates/${templateId}/queue`, { recordId: partnerId, requestId }, adminId);
     expect(queued.status).toBe(201);
     expect(queued.body.messageId).toEqual(expect.any(Number));
+    const memberQueued = await post(`mail/templates/${templateId}/queue`, {
+      recordId: partnerId, requestId: '9f33f7d8-0a91-4d76-8e70-264e36544f08',
+    }, memberId);
+    expect(memberQueued.status).toBe(201);
+    expect(memberQueued.body.messageId).toEqual(expect.any(Number));
+
+    const [restrictedId] = (await (await engine.tenant(TENANT)).env({ uid: 1 }).model('res.users').create({
+      name: 'Restricted user', login: 'mail-restricted-user', company_id: 1,
+    })).ids;
+    const deniedQueue = await post(`mail/templates/${templateId}/queue`, {
+      recordId: partnerId, requestId: '4e68674b-0be5-4510-9ea7-4aa68a8d8e1a',
+    }, restrictedId!);
+    expect(deniedQueue.status).toBe(403);
+
     const edited = await post('model/mail.template/write', {
       ids: [templateId], values: { body_html: '{{ missing_field }}' },
     }, adminId);
@@ -90,9 +104,9 @@ describe('mail delivery and inbound aliases', () => {
 
     const deliver = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(app.get(SmtpMailService), 'transportFor').mockReturnValue({ deliver });
-    const processed = await post('mail/queue/process', { limit: 1 }, adminId);
-    expect(processed).toMatchObject({ status: 200, body: { sent: 1, deferred: 0, failed: 0 } });
-    expect(deliver).toHaveBeenCalledOnce();
+    const processed = await post('mail/queue/process', { limit: 2 }, adminId);
+    expect(processed).toMatchObject({ status: 200, body: { sent: 2, deferred: 0, failed: 0 } });
+    expect(deliver).toHaveBeenCalledTimes(2);
     expect(deliver).toHaveBeenCalledWith(expect.objectContaining({
       recipients: ['queue-recipient@example.test'],
       subject: 'Hello Queue Recipient',

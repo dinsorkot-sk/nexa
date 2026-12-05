@@ -3,7 +3,7 @@ import { evaluateExpression, extractDependencies, parseExpression, type ExprValu
 import { expressionContext, expressionRecord } from '../orm/compute.js';
 import type { EnvImpl } from '../orm/env.js';
 import type { RecordsetImpl } from '../orm/recordset.js';
-import { assertSystem, assertWritable, positiveInt, requireModel, tenantDriver } from '../services/common.js';
+import { assertReadable, assertWritable, positiveInt, requireModel, tenantDriver } from '../services/common.js';
 import { createMessage, mailInstalled, readablePartners, resolveSubtype } from './message.js';
 import { enqueueOutgoingMail } from './outgoing.js';
 import { escapeHtml, sanitizeHtml } from './sanitize.js';
@@ -479,9 +479,8 @@ export class MailTemplateService {
     return this.recordDelivery(model, resId, mail!);
   }
 
-  /** Settings administrators can atomically record the email and enqueue its delivery. */
+  /** Atomically record the email on the document and enqueue its delivery (requires template and record read access). */
   async queue(template: number, resId: number, requestId: string): Promise<number> {
-    await assertSystem(this.env);
     positiveInt(template, 'template id');
     if (typeof requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId)) {
       throw new ValidationError('Mail request id must be a UUID');
@@ -489,7 +488,7 @@ export class MailTemplateService {
     const key = requestId.toLowerCase();
     return this.env.transaction(async (tx) => {
       const service = new MailTemplateService(tx);
-      const { model, source } = await service.writableTemplate(template, resId);
+      const { model, source } = await service.readableTemplate(template, resId);
       const db = tenantDriver(tx);
       const [schema] = await db.query<{ ready: boolean }>({
         text: "SELECT to_regclass('nx_mail_template_request') IS NOT NULL AS ready", params: [],
@@ -538,6 +537,13 @@ export class MailTemplateService {
       });
       return messageId;
     });
+  }
+
+  private async readableTemplate(template: number | string, resId: number) {
+    const definition = await this.load(template);
+    positiveInt(resId, 'record id');
+    await assertReadable(this.env, definition.model, resId);
+    return definition;
   }
 
   private async writableTemplate(template: number | string, resId: number) {
