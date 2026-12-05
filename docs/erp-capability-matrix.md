@@ -37,7 +37,7 @@ default. The repository declares Node 26; these runs used Node 24.
 | 5 | Order numbering | `sequence_next` in `defaultExpr` | Proven (HTTP) | `nocode-sales.test.ts` (`SO/<year>/NNNN`) |
 | 6 | Line pricing, line tax, order totals | `pricelist_price`, `tax_compute`, stored relational compute | Proven (HTTP) | `nocode-sales.test.ts` quotation test |
 | 7 | Confirm / cancel / mark sent | guarded `ir.button` + `update_record`/`multi` | Proven (HTTP) | `nocode-sales.test.ts` state machine |
-| 8 | Send quotation email, print PDF as one button | — | **Gap** GAP-ACT-1 | `it.todo` at `apps/api/test/nocode-sales.test.ts:646` |
+| 8 | Send quotation email, print PDF as one button | `ir.button` + `mail_template` / `report` server actions | Proven (HTTP) | `apps/api/test/nocode-sales.test.ts` (GAP-ACT-1) |
 | 9 | **Sales order → customer invoice** | guarded `multi`: `create_record` with `lines` from `x_line_ids` + `update_record` | Proven (HTTP) | `apps/api/test/nocode-accounting.test.ts` (T3a) |
 | 10 | Invoice tax lines → ledger tax account (Thailand: output VAT 7%) | VAT item from `tax_compute` on taxed base items, credited to the company's output-VAT account | Proven (HTTP) | `nocode-accounting.test.ts` T3b: VAT only on taxed lines, VAT reversed by credit notes |
 | 11 | Ledger account, move, line models | Studio fields incl. `one2many`, stored monetary compute | Proven (HTTP) | T3a builds them with `POST /api/studio/model` and `/studio/field`; the engine fixture still uses `MetadataStore` |
@@ -61,11 +61,11 @@ default. The repository declares Node 26; these runs used Node 24.
 
 | ID | Status on `ea47369` | Pointer |
 |---|---|---|
-| GAP-ACT-1 | Open. `ServerActionType` has no `mail_template` / `report` type | `packages/engine/src/services/actions.ts:17` |
+| GAP-ACT-1 | Closed: `mail_template` and `report` server actions work via single `ir.button` records | `packages/engine/src/services/actions.ts`; `apps/api/test/nocode-sales.test.ts` |
 | GAP-CRON-1 | Closed: `SchedulerWorker` calls `SchedulerService.runDue` per tenant when `NEXA_SCHEDULER=1` | `apps/api/src/engine/scheduler.worker.ts`; `test/scheduler-worker.test.ts` |
 | GAP-AUTH-1 | Closed (T11): admin set/reset password and self-service change over HTTP; emailed invite still open | `engine.controller.ts` `auth/password`, `auth/users/:id/password`; `test/auth.test.ts` |
 | GAP-MAIL-2 | Open. Template queue is Settings-only | `packages/engine/src/mail/template.ts` `queue` |
-| GAP-REL-2 | Open. Onchange draft is flat | `packages/engine/src/orm/recordset.ts` `onchange` |
+| GAP-REL-2 | Closed: onchange follows relations | `packages/engine/src/orm/recordset.ts` `onchange`; `apps/api/test/nocode-sales.test.ts` |
 | GAP-SEARCH-1 (open), GAP-ERR-1 (closed in T11: 422) | Asserted as probes | `nocode-sales.test.ts:269-274` |
 | GAP-COMP-1, GAP-O2M-1, GAP-SEQ-1, GAP-PRIM-1, GAP-REL-1, GAP-ACL-1, GAP-RULE-1 | Closed | see the snapshot doc |
 | GAP-STUDIO-1 | Closed for this vertical (`default`, `readonly`, `ondelete`, `help`, `index`, `unique`) | `engine.controller.ts` `studioField` |

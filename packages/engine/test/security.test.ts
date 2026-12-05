@@ -272,4 +272,17 @@ describe('review regressions (T6)', () => {
     const reg = h.registry.get('res.users').fields.get('group_ids')!;
     expect(reg.groups).toEqual(['base.group_erp_manager']);
   });
+
+  it('copy() by a non-member omits writeGroups-restricted fields but still rejects explicit overrides', async () => {
+    const [src] = (await root.model('note').create({
+      name: 'copy-src', owner_id: id.alice, company_id: id.c1, trusted_default: 'manager-only',
+    })).ids;
+    const aliceNotes = fresh(id.alice).model('note');
+    const copied = await aliceNotes.browse(src).copy();
+    expect((await root.model('note').browse(copied.ids[0]).read(['name', 'trusted_default']))[0]).toMatchObject({
+      name: 'copy-src',
+      trusted_default: 'system-value',
+    });
+    await expect(aliceNotes.browse(src).copy({ trusted_default: 'forged' })).rejects.toThrow(/read-only for you/);
+  });
 });

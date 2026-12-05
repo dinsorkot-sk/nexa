@@ -629,6 +629,32 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     expect((await post(`model/${LINE}/onchange`, { values: { x_product_id: ids.chair }, field: 'x_product_id' }, carol)).status).toBe(403);
   });
 
-  // ---- scenario steps blocked by engine/API gaps (see docs/nocode-sales-proof.md) ----
-  it.todo('GAP-ACT-1: "Send by email" and "Print" as single ir.button records (no mail/report action type)');
+  it('GAP-ACT-1: "Send by email" and "Print" work as single ir.button records', async () => {
+    const alice = tokens.alice!;
+    await create('ir.actions.server', {
+      key: 'ncs.action_send_email',
+      name: 'Send Quotation Email',
+      model_name: ORDER,
+      type: 'mail_template',
+      template_ref: String(ids.template!),
+    });
+    await create('ir.actions.server', {
+      key: 'ncs.action_print',
+      name: 'Print Quotation',
+      model_name: ORDER,
+      type: 'report',
+      report_ref: String(ids.report!),
+      report_format: 'html',
+    });
+    await create('ir.button', { model_name: ORDER, name: 'x_send_email', action: 'ncs.action_send_email' });
+    await create('ir.button', { model_name: ORDER, name: 'x_print_quote', action: 'ncs.action_print' });
+
+    const beforeCount = (await searchRead('mail.message', [['model', '=', ORDER], ['res_id', '=', ids.order!]], ['id'])).length;
+    await ok(`model/${ORDER}/button`, { ids: [ids.order!], action: 'ncs.action_send_email' }, alice);
+    const afterMessages = await searchRead('mail.message', [['model', '=', ORDER], ['res_id', '=', ids.order!]], ['id', 'subject']);
+    expect(afterMessages.length).toBe(beforeCount + 1);
+
+    const printRes = await ok(`model/${ORDER}/button`, { ids: [ids.order!], action: 'ncs.action_print' }, alice);
+    expect(JSON.stringify(printRes)).toContain('Office Chair');
+  });
 });

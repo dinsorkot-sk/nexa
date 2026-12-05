@@ -78,13 +78,13 @@ Gaps, in recommended order:
    Still missing: an emailed invitation link.
 3. **Scheduled jobs (GAP-CRON-1) — closed.** With `NEXA_SCHEDULER=1` the API runs a worker that runs
    every tenant's due jobs each `NEXA_SCHEDULER_INTERVAL_MS` (default 60 s).
-4. **One-button email and print (GAP-ACT-1).** No server action type sends a mail template or
-   renders a report.
+4. **One-button email and print (GAP-ACT-1) — closed.** `mail_template` and `report` server actions
+   work through single `ir.button` records (`apps/api/test/nocode-sales.test.ts`).
 5. **Error mapping (GAP-ERR-1) — closed in T11.** An expression that fails at run time now raises
    `ExpressionError` (a `ValidationError`) and returns HTTP 422.
-6. **Pre-existing bugs found during this work, not fixed:**
-   - `copy()` by a non-member fails on any model that has a `writeGroups` field.
-   - HTTP returns `date` fields as ISO datetimes.
+6. **Pre-existing bugs — closed:**
+   - `copy()` by a non-member now omits `writeGroups`-restricted fields instead of failing (`packages/engine/src/orm/recordset.ts`).
+   - HTTP `read` now returns `date` fields as `YYYY-MM-DD` strings (`packages/engine/src/orm/recordset.ts`).
 
 ## Thai v1 limits
 
