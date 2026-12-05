@@ -18,6 +18,7 @@ import { MatchService } from '../policy/matching.js';
 import { evaluateFor, jsonValue, readRecord, recordOrigin, relationalScope } from './record-scope.js';
 import { enqueueWebhook, WEBHOOK_CODE } from './webhook-outbox.js';
 import { userSecurity } from '../security/access.js';
+import { moduleAvailable, moduleCallableMethod } from '../modules/extensions.js';
 import { studioButtonViews, viewButtons, type StudioButtonView } from '../ui-meta/views.js';
 
 /** Odoo ir.actions.server equivalents. Field values and messages are NX-Expr; scripts run in QuickJS. */
@@ -136,8 +137,18 @@ export function registerCallableMethod(model: string, method: string): void {
   set.add(method);
 }
 
+/** True for methods allowlisted by registerCallableMethod or by a module manifest (`callableMethods`). */
 export function isCallableMethod(model: string, method: string): boolean {
-  return callableMethods.get(model)?.has(method) === true;
+  return callableMethods.get(model)?.has(method) === true || moduleCallableMethod(model, method) !== undefined;
+}
+
+/** Throw when the module owning `model.method` is not installed in this env's tenant. */
+function assertCallableInstalled(env: Env, model: string, method: string): void {
+  const entry = moduleCallableMethod(model, method);
+  if (!entry) return;
+  if (!moduleAvailable((env as EnvImpl).registry, entry.owner, entry.requires)) {
+    throw new ValidationError(`Method '${model}.${method}' requires module '${entry.owner}', which is not installed`);
+  }
 }
 const MAX_SCRIPT = 50_000;
 const MAX_IDS = 10_000;
@@ -206,6 +217,8 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
   const name = def.name ?? def.key;
   if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new ValidationError('Server action name must contain 1 to 200 characters');
   const model = def.model ?? null;
+  // a module callable method names its module when that module is not installed
+  if (def.type === 'call_method' && typeof model === 'string' && typeof def.method === 'string') assertCallableInstalled(env, model, def.method);
   if (model !== null) knownModel(env, model);
   const out: ResolvedServerAction = {
     key: def.key, name, model, type: def.type, values: {}, targetModel: null, message: null, children: [], code: null,
@@ -583,6 +596,8 @@ async function execute(
   }
   const target = action.model ?? model;
   if (ids.length && !target) throw new ValidationError('Records need a model');
+  // a module callable method names its module when that module is not installed (before the model lookup)
+  if (action.type === 'call_method' && target && action.method) assertCallableInstalled(env, target, action.method);
   if (target) knownModel(env, target);
   if (ids.length) {
     // the records must exist and pass the caller's read rules before anything runs on them
@@ -630,6 +645,7 @@ async function execute(
     case 'call_method': {
       if (!target || !action.method) throw new ValidationError(`Server action '${action.key}' needs a model and a method`);
       if (!isCallableMethod(target, action.method)) throw new ValidationError(`Method '${target}.${action.method}' is not callable from server actions`);
+      assertCallableInstalled(env, target, action.method);
       const records = env.model(target);
       if (!ids.length) await records.checkAccess('read');
       charge(state, ids.length);

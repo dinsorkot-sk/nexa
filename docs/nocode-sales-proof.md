@@ -8,9 +8,14 @@ Executable spec: `apps/api/test/nocode-sales.test.ts` (PGlite, in-memory). Resul
 ## Claim under test
 
 A tenant administrator can build a Sales/CRM app without writing a code module. They use only
-the public HTTP API: Studio, `ir.*` records, mail/report/product/uom/tax records, NX-Expr and
-sandboxed server scripts. Sales users then use the app. The installed modules are only platform
-modules: `base, mail, report, uom, product, account_core`.
+the public HTTP API: Studio, `ir.*` records, mail/report records, NX-Expr and sandboxed server
+scripts. Sales users then use the app. The installed modules are only platform modules:
+`base, mail, report`.
+
+> Update (2026-12, generic engine): the business modules `uom`, `product` and `account_core` were
+> removed from the engine. The proof (`apps/api/test/nocode-sales.test.ts`) now models products,
+> taxes and VIP pricing as Studio models and fields too; the pricelist, unit-of-measure and
+> `tax_compute` steps described below refer to the earlier version.
 
 **Verdict: partly proven.** The data model, chatter, tracking, pricing, totals, taxes, state
 machine, email, PDF, reminders, import/export and realtime all work over HTTP from an empty

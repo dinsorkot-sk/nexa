@@ -11,7 +11,7 @@ const all = { read: true, write: true, create: true, unlink: true };
 const models: ModelDef[] = [
   ...securityModels,
   ...configModels,
-  { name: 'uom.secr', origin: 'module', fields: { name: { type: 'char' } } },
+  { name: 'uom.secr', origin: 'module', referenceData: true, fields: { name: { type: 'char' } } },
   { name: 'mail.template', origin: 'module', fields: { name: { type: 'char' } } },
   { name: 'secr.order', origin: 'module', fields: {
     name: { type: 'char' },

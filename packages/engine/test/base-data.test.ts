@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  AccessError, DataExportService, DataImportService, ModuleCatalog, securityModels, configModels, PgliteTenantManager, ValidationError, baseModule, demoModules, type Env, type ModuleManifest, type TenantHandle,
+  AccessError, DataExportService, DataImportService, ModuleCatalog, securityModels, configModels, PgliteTenantManager, ValidationError, baseModule, type Env, type ModuleManifest, type TenantHandle,
 } from '../src/index.js';
 import {
   currencyCompareAmounts, currencyConvert, currencyIsZero, currencyRate, currencyRound, precisionGet, roundDigits, roundPrecision,
@@ -24,6 +24,31 @@ const moneyModule: ModuleManifest = {
   access: [{ model: 'x.money', group: 'base.group_user', perms: { read: true, write: true, create: true, unlink: true } }],
 };
 
+/** Test-local fixture (formerly the demo contacts module): menu, views and sample contacts on base res.partner. */
+const contactsModule: ModuleManifest = {
+  name: 'contacts',
+  version: '1.1.0',
+  summary: 'People and organizations',
+  depends: ['base'],
+  data: [
+    { xmlId: 'contact_nexa', model: 'res.partner', noUpdate: true, values: { name: 'Nexa Systems', company_type: 'company', email: 'hello@nexa.example', country_id: { ref: 'base.th' }, phone: '+66 2 555 0100' } },
+    { xmlId: 'contact_mali', model: 'res.partner', noUpdate: true, values: { name: 'Mali Chaiyaporn', email: 'mali@example.test', parent_id: { ref: 'contact_nexa' }, phone: '+66 81 555 0101' } },
+  ],
+  actions: [{ xmlId: 'action_contacts', type: 'window', name: 'Contacts', model: 'res.partner', viewTypes: ['list', 'form'] }],
+  menus: [{ xmlId: 'menu_contacts', name: 'Contacts', sequence: 20, action: 'action_contacts' }],
+  views: [
+    { xmlId: 'view_contacts_list', model: 'res.partner', type: 'list', arch: { tag: 'list', children: [
+      { tag: 'field', attrs: { name: 'name' } }, { tag: 'field', attrs: { name: 'company_type' } },
+      { tag: 'field', attrs: { name: 'email' } }, { tag: 'field', attrs: { name: 'phone' } },
+    ] } },
+    { xmlId: 'view_contacts_form', model: 'res.partner', type: 'form', arch: { tag: 'form', children: [{ tag: 'sheet', children: [
+      { tag: 'group', children: [{ tag: 'field', attrs: { name: 'name' } }, { tag: 'field', attrs: { name: 'company_type' } }] },
+      { tag: 'group', children: [{ tag: 'field', attrs: { name: 'email' } }, { tag: 'field', attrs: { name: 'phone' } }, { tag: 'field', attrs: { name: 'vat' } }] },
+      { tag: 'group', children: [{ tag: 'field', attrs: { name: 'parent_id' } }, { tag: 'field', attrs: { name: 'country_id' } }, { tag: 'field', attrs: { name: 'city' } }] },
+    ] }] } },
+  ],
+};
+
 let manager: PgliteTenantManager;
 let h: TenantHandle;
 let env: Env;
@@ -34,7 +59,7 @@ const ref = async (xmlId: string): Promise<number> => {
 };
 
 beforeAll(async () => {
-  manager = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule, ...demoModules, moneyModule]) });
+  manager = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule, contactsModule, moneyModule]) });
   h = await manager.create('base-data', ['contacts', 'money_test']);
   env = h.env({ uid: 1 });
 }, 120_000);
@@ -311,7 +336,7 @@ describe('upgrade from the pre-T21 base and demo contacts', () => {
       menus: baseModule.menus!.filter((m) => !m.action || oldActions.some((a) => a.xmlId === m.action)),
     };
     const oldContacts: ModuleManifest = {
-      ...demoModules[0], version: '1.0.0',
+      ...contactsModule, version: '1.0.0',
       models: [{
         name: 'res.partner', origin: 'module', module: 'contacts', order: 'name asc',
         fields: {
@@ -325,7 +350,7 @@ describe('upgrade from the pre-T21 base and demo contacts', () => {
         { xmlId: 'contact_nexa', model: 'res.partner', noUpdate: true, values: { name: 'Nexa Systems', company_type: 'company' } },
         { xmlId: 'contact_mali', model: 'res.partner', noUpdate: true, values: { name: 'Mali Chaiyaporn' } },
       ],
-      views: demoModules[0].views!.map((v) => ({ ...v, arch: { tag: v.type, children: [{ tag: 'field', attrs: { name: 'name' } }] } })),
+      views: contactsModule.views!.map((v) => ({ ...v, arch: { tag: v.type, children: [{ tag: 'field', attrs: { name: 'name' } }] } })),
     };
     const dir = await mkdtemp(join(tmpdir(), 'nexa-t21-'));
     try {
@@ -336,7 +361,7 @@ describe('upgrade from the pre-T21 base and demo contacts', () => {
       await e1.model('res.users').create({ name: 'Old user', login: 'old', company_id: companyId });
       await v1.closeAll();
 
-      const v2 = new PgliteTenantManager({ rootDir: dir, catalog: new ModuleCatalog([baseModule, ...demoModules]) });
+      const v2 = new PgliteTenantManager({ rootDir: dir, catalog: new ModuleCatalog([baseModule, contactsModule]) });
       try {
         const h2 = await v2.open('up');
         const e2 = h2.env({ uid: 1 }).withContext({ activeTest: false });
