@@ -125,7 +125,7 @@ describe('XLSX import over isolated PostgreSQL HTTP', () => {
     const committed = await post(`model/${model}/import`, { xlsx: input }, memberA);
     expect(committed).toMatchObject({ status: 200, body: { ok: true, dryRun: false, created: 3, updated: 0, errors: [] } });
     const [docId] = committed.body.ids as number[];
-    expect(await env.driver.query({ text: `SELECT name, day::text AS day, to_char(stamp AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS stamp, amount FROM xlsx_pg_document WHERE id=$1`, params: [docId] }))
+    expect(await env.driver.query({ text: `SELECT name, day::text AS day, to_char(stamp AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS stamp, amount::float8 AS amount FROM xlsx_pg_document WHERE id=$1`, params: [docId] }))
       .toEqual([{ name: 'ใบกำกับทดสอบ', day: '2026-01-01', stamp: '2025-12-31 18:10:20.654321', amount: 1250.75 }]);
     expect(await env.driver.query({ text: `SELECT count(*)::int AS n FROM xlsx_pg_line WHERE document_id=$1`, params: [docId] })).toEqual([{ n: 2 }]);
     expect(await env.driver.query({ text: `SELECT count(*)::int AS n FROM nx_model_data WHERE module='__import__' AND name IN ('qa_invoice_a','qa_line_a','qa_line_b')`, params: [] })).toEqual([{ n: 3 }]);
