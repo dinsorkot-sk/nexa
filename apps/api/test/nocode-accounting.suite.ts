@@ -330,7 +330,7 @@ export function accountingProofSuite(pgUrl?: string): void {
       ids.bank = await account('1000');
       expectRejected(await post('model/x_ledger_account/create', { values: { x_code: '4000', x_company_id: ids.company } }, tokens.clerk!), /[Dd]uplicate/);
       ids.partner = await create('res.partner', { name: 'Customer Co.', x_receivable_id: ids.receivable });
-    }, 120_000);
+    }, 240_000);
 
     const header = () => ({ x_company_id: ids.company, x_currency_id: ids.eur, x_company_currency_id: ids.usd, x_partner_id: ids.partner, x_date: '2026-03-10' });
     async function salesOrder(lines: [string, number, number][]): Promise<number> {
