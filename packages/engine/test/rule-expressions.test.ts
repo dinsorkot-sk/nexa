@@ -1,8 +1,10 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AccessError, PgliteTenantManager, ValidationError, ensureSecurityTables, removeModuleSecurity, securityModels, writeModuleSecurity,
   type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
+import { ruleDomainFor, type UserSecurity } from '../src/security/access.js';
+import { evaluateRuleExpression } from '../src/security/rule-expression.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
 const models: ModelDef[] = [
@@ -45,6 +47,62 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(() => mgr.closeAll());
+
+describe('record-rule evaluation quotas', () => {
+  const identity = { uid: 7, companyId: 1, companyIds: [1, 2] };
+  const ownerDomain = "[['owner_id', '=', user.id]]";
+
+  it('allows a valid domain after a short wall-clock stall', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_180).mockReturnValueOnce(1_000);
+    try {
+      expect(evaluateRuleExpression(ownerDomain, identity)).toEqual([['owner_id', '=', 7]]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('fails closed when evaluation exceeds the time quota', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_251).mockReturnValueOnce(1_000);
+    try {
+      expect(() => evaluateRuleExpression(ownerDomain, identity)).toThrow(new AccessError(
+        'Record-rule expression failed closed: Expression time quota exceeded',
+      ));
+    } finally { clock.mockRestore(); }
+  });
+
+  it('fails closed when collection work exceeds the step quota without clock advancement', () => {
+    const companyIds = Array.from({ length: 500 }, (_, index) => index + 1);
+    const domain = "[['company_id', 'in', companyIds.filtered().filtered().filtered().filtered()]]";
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    try {
+      expect(() => evaluateRuleExpression(domain, { ...identity, companyIds })).toThrow(new AccessError(
+        'Record-rule expression failed closed: Expression step quota exceeded',
+      ));
+    } finally { clock.mockRestore(); }
+  });
+
+  it('fails closed across individually valid rules and does not cache a partial result', () => {
+    const source = '[]';
+    const sec: UserSecurity = {
+      ...identity, valueCompanyId: 1, allowedCompanyIds: [1, 2], groups: new Set(), acl: new Map(), rules: new Map(),
+      ruleRows: Array.from({ length: 5 }, () => ({ model: 'rule.note', groups: [], domain: source, perms: all })),
+    };
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now += 40);
+    try {
+      expect(evaluateRuleExpression(source, identity)).toEqual([]);
+      expect(() => ruleDomainFor(sec, 'rule.note', 'read')).toThrow(new AccessError(
+        'Record rules failed closed: combined time quota exceeded',
+      ));
+      expect(sec.rules.has('rule.note:read')).toBe(false);
+      clock.mockReturnValue(now);
+      expect(ruleDomainFor(sec, 'rule.note', 'read')).toEqual([]);
+      expect(sec.rules.get('rule.note:read')).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('fails closed for loop syntax', () => {
+    expect(() => evaluateRuleExpression('while (true) {}', identity)).toThrow(AccessError);
+  });
+});
 
 describe('expression record rules', () => {
   it('persists in the existing JSONB domain column and evaluates narrow identity/company values', async () => {

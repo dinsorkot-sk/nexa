@@ -13,6 +13,8 @@ export interface SequenceOptions {
   companyId?: number;
   /** Refuse a sequence that is not `no_gap` (ADR 0004 I4: gapless document numbers). */
   requireNoGap?: boolean;
+  /** Select only an active sequence for this company; never use a global or legacy counter. */
+  strictCompany?: boolean;
 }
 
 const PLACEHOLDER = /%\(([a-z0-9_]+)\)s/g;
@@ -103,8 +105,15 @@ function pgSequenceName(sequenceId: number, rangeId?: number): string {
 }
 
 async function currentCompany(env: Env): Promise<number | null> {
-  const ids = (env as EnvImpl).companyIds ?? [];
+  const impl = env as EnvImpl;
+  const ids = impl.companyIds ?? [];
   if (ids.length) return ids[0]!;
+  const pinned = impl.pinnedSequenceCompanyId;
+  if (pinned !== undefined) {
+    if (pinned !== null && !env.su && !(await allowedCompanies(env)).includes(pinned)) throw new AccessError('Company is not allowed');
+    return pinned;
+  }
+  if (!env.su) return (await userSecurity(impl)).valueCompanyId;
   const [row] = await tenantDriver(env).query<{ company_id: number | string | null }>({
     text: `SELECT company_id FROM res_users WHERE id=$1`, params: [env.uid],
   }).catch(() => []);
@@ -118,13 +127,15 @@ async function allowedCompanies(env: Env): Promise<number[]> {
   try { return [...(await userSecurity(env as Parameters<typeof userSecurity>[0])).allowedCompanyIds]; } catch { return []; }
 }
 
-/** Next number of the `ir.sequence` record for `code` (company-specific first, then global), or null. */
+/** Next number of the `ir.sequence` record for `code` (company-specific first, then global unless strict), or null. */
 export async function nextFromRecord(env: Env, code: string, options: SequenceOptions): Promise<string | null> {
   let companyId: number | null;
   if (options.companyId !== undefined) {
     companyId = positiveInt(options.companyId, 'company id');
     if (!env.su && !(await allowedCompanies(env)).includes(companyId)) throw new AccessError('Company is not allowed');
   } else companyId = await currentCompany(env);
+  if (options.strictCompany && companyId === null) throw new ValidationError('A strict sequence requires a company');
+  const companyMatch = options.strictCompany ? 'company_id = $2::bigint' : '(company_id IS NULL OR company_id = $2::bigint)';
   const tz = typeof env.context.tz === 'string' && env.context.tz ? env.context.tz : 'UTC';
   const issued = options.date === undefined ? localParts(new Date(), tz)
     : typeof options.date === 'string' ? parseDateOnly(options.date)
@@ -134,8 +145,8 @@ export async function nextFromRecord(env: Env, code: string, options: SequenceOp
     const db = tenantDriver(tx);
     const [seq] = await db.query<SequenceRow>({
       text: `SELECT id, prefix, suffix, padding, number_next, number_increment, implementation, use_date_range, date_range_period
-        FROM ir_sequence WHERE code=$1 AND active AND (company_id IS NULL OR company_id = $2::bigint)
-        ORDER BY company_id NULLS LAST, id LIMIT 1`,
+        FROM ir_sequence WHERE code=$1 AND active AND ${companyMatch}
+        ORDER BY company_id NULLS LAST, id LIMIT 1${options.strictCompany ? ' FOR UPDATE' : ''}`,
       params: [code, companyId],
     });
     if (!seq) return null;
@@ -235,6 +246,7 @@ export class SequenceService {
       const value = await nextFromRecord(this.env, code, options);
       if (value !== null) return value;
     }
+    if (options.strictCompany) throw new ValidationError(`No company-specific sequence '${code}'`);
     return legacyNext(this.env, code, options);
   }
 }

@@ -55,6 +55,10 @@ describe('computed monetary fields', () => {
     ])).ids as [number, number];
     expect((await env.model('mc.line').browse(positive).read(['amount', 'code_amount', 'preview', 'rounded']))[0])
       .toMatchObject({ amount: 1.05, code_amount: 1.05, preview: 1.05, rounded: 1.05 });
+    const [lineRead] = await env.model('mc.line').browse(positive).read(['qty', 'price', 'rounded']);
+    expect(typeof lineRead.qty).toBe('number');
+    expect(typeof lineRead.price).toBe('number');
+    expect(typeof lineRead.rounded).toBe('number');
     expect((await env.model('mc.line').browse(negative).read(['amount', 'code_amount', 'preview']))[0])
       .toMatchObject({ amount: -1.05, code_amount: -1.05, preview: -1.05 });
     expect((await env.model('mc.order').browse(order).read(['total']))[0]!.total).toBe(0);

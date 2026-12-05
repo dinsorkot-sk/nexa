@@ -1,4 +1,8 @@
-import { EngineError, type ModelDef, type ModuleManifest } from '../contracts/index.js';
+import { EngineError, type ModelDef, type ModuleExpressionHelper, type ModuleManifest } from '../contracts/index.js';
+import { HELPER_NAME_RE } from '../expr/names.js';
+import {
+  checkModuleCallableMethod, checkModuleExpressionHelper, registerModuleCallableMethod, registerModuleExpressionHelper,
+} from './extensions.js';
 
 export const MODULE_NAME_RE = /^[a-z][a-z0-9_]*$/;
 const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -44,6 +48,60 @@ export class ModuleCatalog {
     }
     this.order = this.topo();
     this.checkModelReferences();
+    this.registerExtensions();
+  }
+
+  /** Models a module defines itself (not pure extensions of another module's model). */
+  private definedModels(m: ModuleManifest): string[] {
+    return (m.models ?? []).filter((d) => !d.extends?.includes(d.name)).map((d) => d.name);
+  }
+
+  /**
+   * Register the manifests' expression helpers and callable methods process-wide, tagged with
+   * their owning module. Everything is validated first, so an invalid catalog registers nothing.
+   */
+  private registerExtensions(): void {
+    const helpers: { owner: string; name: string; def: ModuleExpressionHelper; requires: string[] }[] = [];
+    const helperOwner = new Map<string, string>();
+    const methods: { owner: string; model: string; method: string; requires: string[] }[] = [];
+    const methodOwner = new Map<string, string>();
+    for (const n of this.order) {
+      const m = this.get(n);
+      const own = this.definedModels(m);
+      for (const [name, def] of Object.entries(m.expressionHelpers ?? {})) {
+        if (!HELPER_NAME_RE.test(name)) throw new EngineError(`Module '${n}': invalid expression helper name '${name}'`);
+        const other = helperOwner.get(name);
+        if (other) throw new EngineError(`Expression helper '${name}' is declared by modules '${other}' and '${n}'`);
+        helperOwner.set(name, n);
+        const requires = def.requires ?? own;
+        if (!Array.isArray(requires) || !requires.length || requires.some((r) => typeof r !== 'string' || !r)) {
+          throw new EngineError(`Module '${n}': expression helper '${name}' needs 'requires' models (the module defines none)`);
+        }
+        helpers.push({ owner: n, name, def, requires: [...requires] });
+      }
+      for (const entry of m.callableMethods ?? []) {
+        if (!entry || typeof entry.model !== 'string' || typeof entry.method !== 'string') {
+          throw new EngineError(`Module '${n}': invalid callable method entry`);
+        }
+        const key = `${entry.model}.${entry.method}`;
+        const other = methodOwner.get(key);
+        if (other) throw new EngineError(`Callable method '${key}' is declared by modules '${other}' and '${n}'`);
+        methodOwner.set(key, n);
+        methods.push({ owner: n, model: entry.model, method: entry.method, requires: [] });
+      }
+    }
+    // validate everything (names taken outside this catalog, definitions, purity, methods) before
+    // registering anything, so a rejected catalog leaves the process-wide registries untouched
+    for (const h of helpers) {
+      const { pure, sync, resolve, sideEffects } = h.def;
+      checkModuleExpressionHelper(h.owner, h.name, { pure, sync, resolve, sideEffects }, h.requires);
+    }
+    for (const c of methods) checkModuleCallableMethod(c.owner, c.model, c.method);
+    for (const h of helpers) {
+      const { pure, sync, resolve, sideEffects } = h.def;
+      registerModuleExpressionHelper(h.owner, h.name, { pure, sync, resolve, sideEffects }, h.requires);
+    }
+    for (const c of methods) registerModuleCallableMethod(c.owner, c.model, c.method, c.requires);
   }
 
   /**

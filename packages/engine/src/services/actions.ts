@@ -1,21 +1,28 @@
-import { AccessError, EngineError, UserError, ValidationError, type Context, type Domain, type Env } from '../contracts/index.js';
+import { randomUUID } from 'node:crypto';
+import { AccessError, EngineError, UserError, ValidationError, type Context, type Domain, type Env, type ResolvedModel, type ViewNode } from '../contracts/index.js';
 import {
   extractDependencies, parseExpression, runServerScript, type ExprValue, type SafeScriptBridge,
 } from '../expr/index.js';
 import { evaluateEnvExpression } from '../orm/expr-helpers.js';
-import type { EnvImpl } from '../orm/env.js';
+import { EnvImpl } from '../orm/env.js';
 import { addFollowers, createMessage, mailInstalled, resolveSubtype, userPartner } from '../mail/message.js';
 import { textToHtml } from '../mail/sanitize.js';
+import { MailTemplateService } from '../mail/template.js';
+import type { PdfRenderer, ReportFormat } from '../report/service.js';
 import {
   assertSystem, assertWritable, ensureServiceTables, positiveInt, requireKey, requireModel, tenantDriver,
 } from './common.js';
+import { ExternalIdService } from './external-ids.js';
 import { TransitionService } from '../policy/transition.js';
 import { MatchService } from '../policy/matching.js';
 import { evaluateFor, jsonValue, readRecord, recordOrigin, relationalScope } from './record-scope.js';
 import { enqueueWebhook, WEBHOOK_CODE } from './webhook-outbox.js';
+import { userSecurity } from '../security/access.js';
+import { moduleAvailable, moduleCallableMethod } from '../modules/extensions.js';
+import { studioButtonViews, viewButtons, type StudioButtonView } from '../ui-meta/views.js';
 
 /** Odoo ir.actions.server equivalents. Field values and messages are NX-Expr; scripts run in QuickJS. */
-export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch' | 'webhook';
+export type ServerActionType = 'update_record' | 'create_record' | 'post_message' | 'multi' | 'script' | 'call_method' | 'transition' | 'match' | 'unmatch' | 'webhook' | 'send_mail' | 'mail_template' | 'report';
 
 /** create_record.lines: child rows created through a one2many of the created record, one per source item. */
 export interface ServerActionLines {
@@ -57,6 +64,12 @@ export interface ServerActionDef {
   matchRule?: string;
   /** Webhook destination code, resolved by the scheduler's tenant-specific configuration. */
   webhookDestination?: string;
+  /** send_mail / mail_template: `mail.template` external xmlId or numeric id. */
+  templateRef?: string | number;
+  /** report: `ir.actions.report` id/xmlId or report action xmlId. */
+  reportRef?: string | number;
+  /** report: output format (`html` or `pdf`, default `html`). */
+  reportFormat?: ReportFormat;
 }
 
 export interface ServerActionRunOptions {
@@ -76,6 +89,8 @@ export interface ServerActionLimits {
   scriptTimeoutMs?: number;
   /** Receives internal (non-engine) host errors raised during scripts; defaults to console.error. */
   onHostError?: (actionKey: string, error: unknown) => void;
+  /** Optional PDF renderer used by `report` actions with `reportFormat: 'pdf'`. */
+  pdfRenderer?: PdfRenderer;
 }
 
 interface ResolvedServerAction {
@@ -83,18 +98,22 @@ interface ResolvedServerAction {
   values: Record<string, string>; targetModel: string | null; message: string | null; children: string[]; code: string | null;
   lines: ServerActionLines | null; thenTransition: string | null; method: string | null; args: string[]; transition: string | null; matchRule: string | null;
   webhookDestination?: string;
+  templateRef?: string | number;
+  reportRef?: string | number;
+  reportFormat?: ReportFormat;
 }
 
 interface RunState {
   rows: number; readonly maxRows: number; readonly maxDepth: number; readonly timeoutMs: number; readonly logs: string[];
   readonly onHostError: (actionKey: string, error: unknown) => void;
+  readonly pdfRenderer?: PdfRenderer;
 }
 
 function logHostError(actionKey: string, error: unknown): void {
   console.error(`[nexa] server action '${actionKey}' failed in a host call`, error);
 }
 
-const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch', 'webhook']);
+const TYPES = new Set<ServerActionType>(['update_record', 'create_record', 'post_message', 'multi', 'script', 'call_method', 'transition', 'match', 'unmatch', 'webhook', 'send_mail', 'mail_template', 'report']);
 /** Upper bound of child rows one create_record.lines mapping may create per created record. */
 export const MAX_ACTION_LINES = 1000;
 const MAX_CALL_ARGS = 20;
@@ -118,8 +137,18 @@ export function registerCallableMethod(model: string, method: string): void {
   set.add(method);
 }
 
+/** True for methods allowlisted by registerCallableMethod or by a module manifest (`callableMethods`). */
 export function isCallableMethod(model: string, method: string): boolean {
-  return callableMethods.get(model)?.has(method) === true;
+  return callableMethods.get(model)?.has(method) === true || moduleCallableMethod(model, method) !== undefined;
+}
+
+/** Throw when the module owning `model.method` is not installed in this env's tenant. */
+function assertCallableInstalled(env: Env, model: string, method: string): void {
+  const entry = moduleCallableMethod(model, method);
+  if (!entry) return;
+  if (!moduleAvailable((env as EnvImpl).registry, entry.owner, entry.requires)) {
+    throw new ValidationError(`Method '${model}.${method}' requires module '${entry.owner}', which is not installed`);
+  }
 }
 const MAX_SCRIPT = 50_000;
 const MAX_IDS = 10_000;
@@ -172,7 +201,10 @@ export class ServerActionService {
     const base = (options.context ? this.env.withContext(options.context) : this.env) as EnvImpl;
     // one row budget for the whole cascade, including automations fired by the actions' own writes
     const inherited = base.actionState as RunState | undefined;
-    const state: RunState = inherited ?? { rows: 0, maxRows, maxDepth, timeoutMs, logs: [], onHostError: this.limits.onHostError ?? logHostError };
+    const state: RunState = inherited ?? {
+      rows: 0, maxRows, maxDepth, timeoutMs, logs: [], onHostError: this.limits.onHostError ?? logHostError,
+      ...(this.limits.pdfRenderer ? { pdfRenderer: this.limits.pdfRenderer } : {}),
+    };
     const env = inherited ? base : base.withActionState(state);
     return env.transaction(async () => execute(env, ref, options.model ?? null, ids, [], state, options.expectedLinkId));
   }
@@ -185,6 +217,8 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
   const name = def.name ?? def.key;
   if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new ValidationError('Server action name must contain 1 to 200 characters');
   const model = def.model ?? null;
+  // a module callable method names its module when that module is not installed
+  if (def.type === 'call_method' && typeof model === 'string' && typeof def.method === 'string') assertCallableInstalled(env, model, def.method);
   if (model !== null) knownModel(env, model);
   const out: ResolvedServerAction = {
     key: def.key, name, model, type: def.type, values: {}, targetModel: null, message: null, children: [], code: null,
@@ -266,6 +300,38 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
       }
       out.code = def.code;
       break;
+    case 'send_mail':
+    case 'mail_template': {
+      if (!model) throw new ValidationError(`Server action '${def.key}' needs a model`);
+      const ref = def.templateRef;
+      if (typeof ref === 'number') {
+        positiveInt(ref, 'templateRef');
+        out.templateRef = ref;
+      } else if (typeof ref === 'string' && ref.trim()) {
+        out.templateRef = ref.trim();
+      } else {
+        throw new ValidationError(`Server action '${def.key}' needs a templateRef`);
+      }
+      break;
+    }
+    case 'report': {
+      if (!model) throw new ValidationError(`Server action '${def.key}' needs a model`);
+      const ref = def.reportRef;
+      if (typeof ref === 'number') {
+        positiveInt(ref, 'reportRef');
+        out.reportRef = ref;
+      } else if (typeof ref === 'string' && ref.trim()) {
+        out.reportRef = ref.trim();
+      } else {
+        throw new ValidationError(`Server action '${def.key}' needs a reportRef`);
+      }
+      const format = def.reportFormat ?? 'html';
+      if (format !== 'html' && format !== 'pdf') {
+        throw new ValidationError(`Server action '${def.key}' reportFormat must be html or pdf`);
+      }
+      out.reportFormat = format;
+      break;
+    }
   }
   return out;
 }
@@ -369,6 +435,9 @@ async function loadAction(env: Env, ref: string | number): Promise<ResolvedServe
     transition: (d.transition as string | null) ?? null,
     matchRule: (d.matchRule as string | null) ?? null,
     ...(typeof d.webhookDestination === 'string' ? { webhookDestination: d.webhookDestination } : {}),
+    ...(typeof d.templateRef === 'string' || typeof d.templateRef === 'number' ? { templateRef: d.templateRef } : {}),
+    ...(typeof d.reportRef === 'string' || typeof d.reportRef === 'number' ? { reportRef: d.reportRef } : {}),
+    ...(d.reportFormat === 'html' || d.reportFormat === 'pdf' ? { reportFormat: d.reportFormat } : {}),
   };
 }
 
@@ -527,6 +596,8 @@ async function execute(
   }
   const target = action.model ?? model;
   if (ids.length && !target) throw new ValidationError('Records need a model');
+  // a module callable method names its module when that module is not installed (before the model lookup)
+  if (action.type === 'call_method' && target && action.method) assertCallableInstalled(env, target, action.method);
   if (target) knownModel(env, target);
   if (ids.length) {
     // the records must exist and pass the caller's read rules before anything runs on them
@@ -574,6 +645,7 @@ async function execute(
     case 'call_method': {
       if (!target || !action.method) throw new ValidationError(`Server action '${action.key}' needs a model and a method`);
       if (!isCallableMethod(target, action.method)) throw new ValidationError(`Method '${target}.${action.method}' is not callable from server actions`);
+      assertCallableInstalled(env, target, action.method);
       const records = env.model(target);
       if (!ids.length) await records.checkAccess('read');
       charge(state, ids.length);
@@ -612,6 +684,50 @@ async function execute(
     }
     case 'script':
       return runScript(env, action, target, ids, inner, state);
+    case 'send_mail': {
+      if (!target || action.templateRef === undefined) throw new ValidationError(`Server action '${action.key}' needs a model and templateRef`);
+      charge(state, ids.length);
+      const service = new MailTemplateService(env);
+      const messageIds: number[] = [];
+      for (const id of ids) messageIds.push(await service.send(action.templateRef, id));
+      return messageIds;
+    }
+    case 'mail_template': {
+      if (!target || action.templateRef === undefined) throw new ValidationError(`Server action '${action.key}' needs a model and templateRef`);
+      charge(state, ids.length);
+      let templateId: number;
+      if (typeof action.templateRef === 'number') {
+        templateId = action.templateRef;
+      } else {
+        const sep = action.templateRef.indexOf('.');
+        if (sep <= 0) throw new ValidationError(`Unknown template '${action.templateRef}'`);
+        const ext = await new ExternalIdService(env.sudo()).lookup(action.templateRef.slice(0, sep), action.templateRef.slice(sep + 1));
+        if (!ext || ext.model !== 'mail.template') throw new ValidationError(`Unknown template '${action.templateRef}'`);
+        templateId = ext.resId;
+      }
+      const service = new MailTemplateService(env);
+      const messageIds: number[] = [];
+      for (const id of ids) messageIds.push(await service.queue(templateId, id, randomUUID()));
+      return messageIds;
+    }
+    case 'report': {
+      if (!target || action.reportRef === undefined) throw new ValidationError(`Server action '${action.key}' needs a model and reportRef`);
+      charge(state, ids.length);
+      const format = action.reportFormat ?? 'html';
+      const { ReportService } = await import('../report/service.js');
+      const service = new ReportService(env, state.pdfRenderer);
+      if (typeof action.reportRef === 'number') {
+        return jsonValue(await service.render(action.reportRef, ids, format, target));
+      }
+      const sep = action.reportRef.indexOf('.');
+      if (sep > 0) {
+        const ext = await new ExternalIdService(env.sudo()).lookup(action.reportRef.slice(0, sep), action.reportRef.slice(sep + 1));
+        if (ext?.model === 'ir.actions.report') {
+          return jsonValue(await service.render(ext.resId, ids, format, target));
+        }
+      }
+      return jsonValue(await service.renderAction(action.reportRef, ids, format));
+    }
   }
 }
 
@@ -778,6 +894,79 @@ const METHOD = /^[a-z][a-zA-Z0-9_]{0,79}$/;
 export class ButtonService {
   constructor(private readonly env: Env, private readonly limits: ServerActionLimits = {}) {}
 
+  /** Resolve and store button types on the view objects supplied by Studio. */
+  async validateViewButtons(model: string, views: readonly StudioButtonView[], includeLive = false): Promise<void> {
+    const meta = knownModel(this.env, model);
+    const peers = includeLive ? await studioButtonViews(this.env as EnvImpl, model) : [];
+    const declarations = [...peers, ...views].flatMap(({ arch, groups }) =>
+      [...viewButtons(arch, groups?.length ? [groups] : [])]);
+    if (!declarations.length) return;
+    await this.env.transaction(async (tx) => {
+      await lockActionReferences(tx);
+      const refs = await registeredButtonActions(tx, model, declarations.flatMap(({ attrs }) =>
+        attrs.type !== 'object' && typeof attrs.name === 'string' ? [attrs.name] : []));
+      const policies = new Map<string, string[][]>();
+      for (const { attrs, groupClauses } of declarations) {
+        const target = viewButtonTarget(meta, attrs, refs);
+        if (target.kind === 'action' && !refs.has(target.ref)) {
+          throw new ValidationError(`Unknown Studio button action '${target.ref}' on '${model}'`);
+        }
+        addButtonPolicy(policies, target, groupClauses);
+        attrs.type = target.kind;
+      }
+    });
+  }
+
+  /** Enforce stored Studio groups without taking a client-supplied view or group list. */
+  async checkViewAccess(model: string, call: Pick<ButtonCall, 'action' | 'method'>): Promise<void> {
+    await this.checkStudioGroups(knownModel(this.env, model), buttonTarget(call));
+  }
+
+  /** A cached result still requires current record visibility and Studio button access. */
+  async checkReplayAccess(model: string, rawIds: readonly number[], call: ButtonCall): Promise<void> {
+    // Authorization at request entry may already have cached security data before this transaction.
+    const { tenant, uid, companyIds, context, registry, db, su } = this.env as EnvImpl;
+    const fresh = new ButtonService(new EnvImpl({ tenant, uid, companyIds, context, registry, db, su }));
+    await fresh.checkRecordRead(model, recordIds(rawIds));
+    await fresh.checkViewAccess(model, call);
+  }
+
+  private async checkRecordRead(model: string, ids: readonly number[]): Promise<void> {
+    const records = this.env.model(model);
+    await records.checkAccess('read');
+    const visible = await records.browse([...ids]).read(['id']);
+    if (visible.length !== ids.length) throw new AccessError('Record is unavailable');
+  }
+
+  private async checkStudioGroups(meta: ResolvedModel, target: ButtonTarget): Promise<void> {
+    if (meta.def.origin !== 'custom') return;
+    const env = this.env as EnvImpl;
+    const declarations = (await studioButtonViews(env, meta.name))
+      .flatMap(({ arch, groups }) => [...viewButtons(arch, groups?.length ? [groups] : [])])
+      .filter(({ attrs }) => attrs.name === target.ref);
+    if (!declarations.length) return;
+    const refs = declarations.some(({ attrs }) => attrs.type === undefined) && isButtonMethod(meta, target.ref)
+      ? await registeredButtonActions(env, meta.name, [target.ref])
+      : new Set<string>();
+    const policies = new Map<string, string[][]>();
+    try {
+      for (const { attrs, groupClauses } of declarations) {
+        if (attrs.type !== undefined && attrs.type !== target.kind) continue;
+        const declared = viewButtonTarget(meta, attrs, refs);
+        if (declared.kind === target.kind) addButtonPolicy(policies, declared, groupClauses);
+      }
+    } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      throw new AccessError(err.message);
+    }
+    const clauses = policies.get(buttonPolicyKey(target));
+    if (env.su || !clauses?.length) return;
+    const { groups } = await userSecurity(env);
+    if (!clauses.every((clause) => clause.some((group) => groups.has(group)))) {
+      throw new AccessError(`Studio button '${target.ref}' is restricted to its configured groups`);
+    }
+  }
+
   async define(def: ButtonDef): Promise<void> {
     // serialize with removeServerActionDefinitions: the referenced action cannot vanish before our row is stored
     await this.env.transaction(async () => { await lockActionReferences(this.env); await this.defineLocked(def); });
@@ -802,7 +991,7 @@ export class ButtonService {
 
   /** Run a button on records as the caller. Rejects when a guard does not hold for every record. */
   async execute(model: string, rawIds: readonly number[], call: ButtonCall): Promise<ExprValue> {
-    knownModel(this.env, model);
+    const meta = knownModel(this.env, model);
     const { kind, ref } = buttonTarget(call);
     const ids = recordIds(rawIds);
     if (!ids.length) throw new ValidationError('A button needs at least one record');
@@ -810,9 +999,8 @@ export class ButtonService {
     const env = this.env;
     return env.transaction(async () => {
       const records = env.model(model);
-      await records.checkAccess('read');
-      const visible = await records.browse(ids).read(['id']);
-      if (visible.length !== ids.length) throw new AccessError('Record is unavailable');
+      await this.checkRecordRead(model, ids);
+      await this.checkStudioGroups(meta, { kind, ref });
       await ensureServiceTables(env);
       const [button] = await tenantDriver(env).query<{ guard: string | null }>({
         text: `SELECT guard FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
@@ -844,7 +1032,63 @@ async function checkButtonGuard(env: Env, model: string, ids: readonly number[],
   }
 }
 
-function buttonTarget(call: { action?: string; method?: string }): { kind: 'action' | 'object'; ref: string } {
+type ButtonTarget = { kind: 'action' | 'object'; ref: string };
+
+function isButtonMethod(meta: ResolvedModel, name: string): boolean {
+  const methods = meta.def.methods;
+  return METHOD.test(name) && !!methods && Object.hasOwn(methods, name) && typeof methods[name] === 'function';
+}
+
+async function registeredButtonActions(env: Env, model: string, refs: readonly string[]): Promise<Set<string>> {
+  if (!refs.length) return new Set();
+  await ensureServiceTables(env);
+  const rows = await tenantDriver(env).query<{ ref: string }>({
+    text: `SELECT b.ref FROM nx_button b
+           JOIN nx_server_action a ON a.key = b.ref AND a.model = b.model
+           WHERE b.model = $1 AND b.kind = 'action' AND b.ref = ANY($2::text[])`,
+    params: [model, [...new Set(refs)]],
+  });
+  return new Set(rows.map(({ ref }) => ref));
+}
+
+const buttonPolicyKey = ({ kind, ref }: ButtonTarget) => `${kind}:${ref}`;
+
+function addButtonPolicy(policies: Map<string, string[][]>, target: ButtonTarget, groupClauses: readonly unknown[]): void {
+  const clauses = new Map<string, string[]>();
+  for (const clause of groupClauses) {
+    if (!Array.isArray(clause) || !clause.length || !clause.every((group): group is string => typeof group === 'string' && !!group.trim())) {
+      throw new ValidationError('Studio view groups must be a list of group codes');
+    }
+    const sorted = [...new Set(clause)].sort();
+    clauses.set(JSON.stringify(sorted), sorted);
+  }
+  // A clause is redundant if a stricter clause already implies it.
+  const policy = [...clauses.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([, clause]) => clause)
+    .filter((clause, _index, all) => !all.some((other) => other.length < clause.length && other.every((group) => clause.includes(group))));
+  const key = buttonPolicyKey(target);
+  const existing = policies.get(key);
+  if (existing && JSON.stringify(existing) !== JSON.stringify(policy)) {
+    throw new ValidationError(`Conflicting Studio groups for ${target.kind} button '${target.ref}'`);
+  }
+  policies.set(key, policy);
+}
+
+function viewButtonTarget(meta: ResolvedModel, attrs: NonNullable<ViewNode['attrs']>, registered: ReadonlySet<string>): ButtonTarget {
+  const { name, type } = attrs;
+  if (typeof name !== 'string' || !name.trim()) throw new ValidationError('Studio button requires a name');
+  if (type !== undefined && type !== 'action' && type !== 'object') {
+    throw new ValidationError("Studio button type must be 'action' or 'object'");
+  }
+  const isMethod = isButtonMethod(meta, name);
+  if (type === undefined && isMethod && registered.has(name)) {
+    throw new ValidationError(`Ambiguous Studio button '${name}' on '${meta.name}'; specify type 'action' or 'object'`);
+  }
+  if (type === 'object' && !isMethod) throw new ValidationError(`Unknown Studio button method '${name}' on '${meta.name}'`);
+  return { kind: type !== 'action' && isMethod ? 'object' : 'action', ref: name };
+}
+
+function buttonTarget(call: { action?: string; method?: string }): ButtonTarget {
   if ((call.action === undefined) === (call.method === undefined)) throw new ValidationError('A button needs exactly one of action or method');
   if (call.action !== undefined) {
     requireKey(call.action, 'action key');
@@ -897,11 +1141,14 @@ export async function lockActionReferences(env: Env): Promise<void> {
 export async function removeButtonDefinitions(env: Env, buttons: readonly { model: string; action?: string | null; method?: string | null }[]): Promise<void> {
   if (!buttons.length) return;
   await assertSystem(env);
-  await ensureServiceTables(env);
-  for (const button of buttons) {
-    const kind = button.action ? 'action' : 'object';
-    const ref = button.action || button.method;
-    if (!ref) continue;
-    await tenantDriver(env).query({ text: `DELETE FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [button.model, kind, ref] });
-  }
+  await env.transaction(async (tx) => {
+    await lockActionReferences(tx);
+    await ensureServiceTables(tx);
+    for (const button of buttons) {
+      const kind = button.action ? 'action' : 'object';
+      const ref = button.action || button.method;
+      if (!ref) continue;
+      await tenantDriver(tx).query({ text: `DELETE FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [button.model, kind, ref] });
+    }
+  });
 }

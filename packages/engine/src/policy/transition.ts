@@ -6,6 +6,7 @@ import { assertSystem } from '../services/common.js';
 import { evaluateFor, readRecord } from '../services/record-scope.js';
 import { nextFromRecord } from '../services/sequence.js';
 import { applyBalance, compileBalance, lockBalances, planKey, type BalanceEffect } from './balance.js';
+import { beginPeriodMutationWait, preparePeriodRowLock } from './guards.js';
 import { policyIndex, type ModelPolicy, type PolicyIndex } from './lifecycle.js';
 import { withWriteToken } from './token.js';
 
@@ -27,7 +28,7 @@ export const transitionModels: ModelDef[] = [
       checks: { type: 'json', string: 'Checks', help: 'List of {expr, message}; read-only, relational scope' },
       effects: {
         type: 'json', string: 'Effects',
-        help: '[{type:sequence,field,code,date,company,when} | {type:set,values} | {type:child_set,field,values} | {type:balance,from,target,entries,into,checks}]',
+        help: '[{type:sequence,field,code,date,company,strictCompany,when} | {type:set,values} | {type:child_set,field,values} | {type:balance,from,target,entries,into,checks}]',
       },
       active: { type: 'boolean', default: true },
       model_key: { type: 'char', unique: true, readonly: true, store: true, depends: ['model', 'key'], compute: async (records) => {
@@ -65,7 +66,7 @@ export const transitionAccess: AccessRule[] = [
 
 interface Check { expr: string; message: string }
 type Effect =
-  | { type: 'sequence'; field: string; code: string; date?: string; company?: string; when?: string }
+  | { type: 'sequence'; field: string; code: string; date?: string; company?: string; strictCompany?: boolean; when?: string }
   | { type: 'set'; values: Record<string, string> }
   | { type: 'child_set'; field: string; values: Record<string, string> }
   | BalanceEffect;
@@ -181,7 +182,8 @@ function compile(env: EnvImpl, row: Row, policy: ModelPolicy | undefined, index:
       if (!policy.transitionOnly.has(raw.field) && !policy.engineFields.has(raw.field)) {
         fail(`sequence field '${raw.field}' must be transition_only or an engine field of the lifecycle`);
       }
-      const e: Effect = { type: 'sequence', field: raw.field, code: expr(raw.code, 'sequence code') };
+      if (raw.strictCompany !== undefined && typeof raw.strictCompany !== 'boolean') fail('sequence strictCompany must be a boolean');
+      const e: Effect = { type: 'sequence', field: raw.field, code: expr(raw.code, 'sequence code'), strictCompany: raw.strictCompany === true };
       for (const k of ['date', 'company', 'when'] as const) if (raw[k] !== undefined && raw[k] !== null) { e[k] = expr(raw[k], `sequence ${k}`); deps(e[k]!, row.model, false); }
       deps(e.code, row.model, false);
       return e;
@@ -261,6 +263,10 @@ export class TransitionService {
       // balance effects run before every other effect (ADR 0004 A1)
       const effects = [...def.effects.filter((e) => e.type === 'balance'), ...def.effects.filter((e) => e.type !== 'balance')];
       const balances = effects.filter((e): e is BalanceEffect => e.type === 'balance');
+      const writtenFields = effects.flatMap(e => e.type === 'set' ? Object.keys(e.values)
+        : e.type === 'sequence' ? [e.field] : e.type === 'balance' && !e.from ? Object.keys(e.into ?? {}) : []);
+      await beginPeriodMutationWait(env, model, [...childFields, ...writtenFields], index, balances.map(e => e.target));
+      await preparePeriodRowLock(env, model, ids, undefined, index);
       const locked = await env.db.query<{ id: number }>({
         text: `SELECT id FROM "${meta.table}" WHERE id = ANY($1) ORDER BY id FOR UPDATE`, params: [ids],
       });
@@ -269,6 +275,12 @@ export class TransitionService {
       for (const f of [...childFields].sort()) {
         const fd = meta.fields.get(f)!;
         const cm = env.registry.get(fd.comodel!);
+        if (index.periodTargets.has(fd.comodel!)) {
+          const candidates = await env.db.query<{ id: number }>({
+            text: `SELECT id FROM "${cm.table}" WHERE "${fd.inverseName}" = ANY($1)`, params: [ids],
+          });
+          await preparePeriodRowLock(env, fd.comodel!, candidates.map(row => row.id), undefined, index, true);
+        }
         const rows = await env.db.query<{ id: number }>({
           text: `SELECT id FROM "${cm.table}" WHERE "${fd.inverseName}" = ANY($1) ORDER BY id FOR UPDATE`, params: [ids],
         });
@@ -338,15 +350,15 @@ export class TransitionService {
               : undefined;
             const companyId = e.company ? await evaluateFor(env, e.company, record, ro)
               : meta.fields.get('company_id')?.type === 'many2one' && typeof record.company_id === 'number' ? record.company_id : undefined;
-            if (e.company && (typeof companyId !== 'number' || !Number.isSafeInteger(companyId) || companyId < 1)) {
+            if ((e.company || e.strictCompany) && (typeof companyId !== 'number' || !Number.isSafeInteger(companyId) || companyId < 1)) {
               throw new ValidationError('Sequence company must evaluate to a positive company id');
             }
             const next = await nextFromRecord(env, code, {
               ...(sequenceDate ? { date: sequenceDate } : {}),
               ...(typeof companyId === 'number' ? { companyId } : {}),
-              requireNoGap: true,
+              requireNoGap: true, strictCompany: e.strictCompany === true,
             });
-            if (next === null) throw new ValidationError(`No sequence '${code}'`);
+            if (next === null) throw new ValidationError(`No ${e.strictCompany ? 'company-specific ' : ''}sequence '${code}'`);
             header[e.field] = next;
           } else if (e.type === 'set') {
             for (const [k, s] of Object.entries(e.values)) header[k] = await evaluateFor(env, s, record, ro);

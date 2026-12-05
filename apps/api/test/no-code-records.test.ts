@@ -17,10 +17,14 @@ let su: Env;
 let memberUid: number;
 let adminUid: number;
 
-async function post(path: string, body?: unknown, token?: string) {
+async function post(path: string, body?: unknown, token?: string, headers?: Record<string, string>) {
   const response = await fetch(new URL(`/api/${path}`, base), {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const content = await response.text();
@@ -196,5 +200,46 @@ describe('user language and time zone', () => {
     expect(bad.status).toBe(422);
     const ok = await post('model/res.partner/import', { header: ['name'], rows: [['X']], dryRun: true, context: { tz: 'Europe/Paris', lang: 'en_US' } }, member);
     expect(ok.status).toBe(200);
+  });
+});
+
+describe('create and write idempotency', () => {
+  it('replays identical create/write requests, rejects payload mismatches with 422, and rolls back failed keys', async () => {
+    const member = await session('member', memberPassword);
+
+    const c1 = await post('model/res.partner/create', { values: { name: 'IdemPartner' }, idempotency_key: 'create-idem-1' }, member);
+    expect(c1.status).toBe(200);
+    const createdIds = c1.body.ids as number[];
+    expect(createdIds).toHaveLength(1);
+
+    // Replay via Idempotency-Key header returns the exact same ids without creating a duplicate
+    const c2 = await post('model/res.partner/create', { values: { name: 'IdemPartner' } }, member, { 'Idempotency-Key': 'create-idem-1' });
+    expect(c2).toEqual({ status: 200, body: { ids: createdIds } });
+    expect(await su.model('res.partner').searchCount([['name', '=', 'IdemPartner']])).toBe(1);
+
+    // Payload mismatch returns 422
+    const cMismatch = await post('model/res.partner/create', { values: { name: 'OtherPartner' }, idempotency_key: 'create-idem-1' }, member);
+    expect(cMismatch.status).toBe(422);
+
+    // Failed create rolls back the idempotency record so the same key can succeed afterwards
+    const admin = await session('admin', adminPassword);
+    const cFail = await post('model/ir.actions.server/create', {
+      values: { key: 'nc.idem_bad', model_name: 'res.partner', type: 'update_record', values_json: JSON.stringify({ no_such_field: '1' }) },
+      idempotency_key: 'create-idem-rollback',
+    }, admin);
+    expect(cFail.status).toBe(422);
+    const cRetry = await post('model/ir.actions.server/create', {
+      values: { key: 'nc.idem_ok', model_name: 'res.partner', type: 'update_record', values_json: JSON.stringify({ city: "'Ok'" }) },
+      idempotency_key: 'create-idem-rollback',
+    }, admin);
+    expect(cRetry.status).toBe(200);
+
+    // Write idempotency: replay works, mismatch returns 422
+    const w1 = await post('model/res.partner/write', { ids: createdIds, values: { city: 'Bangkok' } }, member, { 'Idempotency-Key': 'write-idem-1' });
+    expect(w1).toEqual({ status: 200, body: { ok: true } });
+    const w2 = await post('model/res.partner/write', { ids: createdIds, values: { city: 'Bangkok' }, idempotency_key: 'write-idem-1' }, member);
+    expect(w2).toEqual({ status: 200, body: { ok: true } });
+    const wMismatch = await post('model/res.partner/write', { ids: createdIds, values: { city: 'Chiang Mai' }, idempotency_key: 'write-idem-1' }, member);
+    expect(wMismatch.status).toBe(422);
   });
 });

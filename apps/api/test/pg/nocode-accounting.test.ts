@@ -1,5 +1,5 @@
 /**
- * The T3a/T3b HTTP accounting proof against a real PostgreSQL server (one database per tenant).
+ * The T3a HTTP accounting proof against a real PostgreSQL server (one database per tenant).
  * Run with `npx vitest run -c vitest.pg.config.ts`, which starts embedded PostgreSQL (or uses
  * NEXA_TEST_PG_URL). In the default PGlite run there is no server, so this file only reports a skip.
  */

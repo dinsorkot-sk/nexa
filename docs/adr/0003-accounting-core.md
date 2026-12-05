@@ -2,6 +2,10 @@
 
 Status: Superseded by ADR 0004 (user, 2026-11-26). Kept for invariants I1–I8.
 
+> Note (2026-12, generic engine): the business modules (`account_core`, `product`, `uom`, and the demo
+> modules) were removed from `@nexa/engine`, which is now a generic platform. Business content returns
+> later as an optional add-on package (milestone). The decision text below is kept as history.
+
 ## Context
 
 Sales, Purchase and Expenses are built no-code (Studio models, server actions, buttons), but they must

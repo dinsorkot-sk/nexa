@@ -47,7 +47,7 @@ it('requires a bearer credential and handles an incoming action once through HTT
   vi.stubEnv('NEXA_DB', 'pglite');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
   vi.stubEnv('NEXA_TENANTS', tenant);
-  vi.stubEnv('NEXA_MODULES', 'base,contacts');
+  vi.stubEnv('NEXA_MODULES', 'base');
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   try {
     await app.listen(0, '127.0.0.1');

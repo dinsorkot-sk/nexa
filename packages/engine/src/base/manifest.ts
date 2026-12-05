@@ -1,6 +1,9 @@
 import type { ModuleManifest } from '../contracts/index.js';
-import { ACCESS_MANAGER, securityModels } from '../security/models.js';
 import { configAccess, configModels, configRules } from './config-models.js';
+import { mailAccess, mailActions, mailData, mailMenus, mailModels, mailRules } from '../mail/manifest.js';
+import { reportAccess, reportModels, reportRules } from '../report/manifest.js';
+import { ACCESS_MANAGER, securityModels } from '../security/models.js';
+import { tenantDriver } from '../services/common.js';
 import { countryData, countryModels } from './country.js';
 import { currencyData, currencyModels } from './currency.js';
 import { langData, langModels } from './lang.js';
@@ -19,7 +22,7 @@ export const baseModule: ModuleManifest = {
   version: '1.6.0',
   summary: 'Companies, users, groups, access control, partners, currencies, countries and languages',
   depends: [],
-  models: [...securityModels, ...configModels, ...currencyModels, ...countryModels, ...langModels, ...partnerModels],
+  models: [...securityModels, ...configModels, ...currencyModels, ...countryModels, ...langModels, ...partnerModels, ...mailModels, ...reportModels],
   // Reference data is noUpdate: upgrades keep administrators' edits. Groups stay updatable because
   // implied_ids drives security: an upgrade resets admin edits to base group names / implied groups
   // (selective per-field noUpdate is a possible future refinement).
@@ -27,6 +30,7 @@ export const baseModule: ModuleManifest = {
     ...currencyData,
     ...countryData,
     ...langData,
+    ...(mailData ?? []),
     { xmlId: 'main_company', model: 'res.company', values: { name: 'My Company', currency_id: { ref: 'USD' } }, noUpdate: true },
     { xmlId: 'group_user', model: 'res.groups', values: { name: 'Internal User', code: 'base.group_user' } },
     {
@@ -47,7 +51,24 @@ export const baseModule: ModuleManifest = {
       },
     },
   ],
-  hooks: { migrate: { '1.1.0': migrateBase110 } },
+  hooks: {
+    migrate: { '1.1.0': migrateBase110 },
+    async postInit(env) {
+      // Keep `mail.*` external IDs resolving when running core-only (`NEXA_MODULES=base`).
+      const mailXmlIds = [
+        'mt_comment', 'mt_note', 'mt_activities',
+        'mail_activity_data_todo', 'mail_activity_data_call', 'mail_activity_data_meeting',
+      ];
+      await tenantDriver(env).query({
+        text: `INSERT INTO nx_model_data (module, name, model, res_id, noupdate)
+               SELECT 'mail', name, model, res_id, noupdate
+               FROM nx_model_data
+               WHERE module = 'base' AND name = ANY($1)
+               ON CONFLICT (module, name) DO NOTHING`,
+        params: [mailXmlIds],
+      });
+    },
+  },
   access: [
     { model: 'res.company', group: 'base.group_user', perms: readOnly },
     { model: 'res.company', group: 'base.group_system', perms: all },
@@ -57,6 +78,8 @@ export const baseModule: ModuleManifest = {
     { model: 'res.users', group: ACCESS_MANAGER, perms: all },
     ...configAccess,
     ...partnerAccess,
+    ...mailAccess,
+    ...reportAccess,
     ...['res.currency', 'res.currency.rate', 'decimal.precision', 'res.country', 'res.country.state', 'res.country.group', 'res.lang']
       .flatMap((model) => [{ model, group: 'base.group_user', perms: readOnly }, { model, group: 'base.group_system', perms: all }]),
   ],
@@ -72,6 +95,8 @@ export const baseModule: ModuleManifest = {
     },
     ...configRules,
     ...partnerRules,
+    ...mailRules,
+    ...reportRules,
     // company-specific currency rates are visible to (and editable within) the active companies only
     {
       name: 'res_currency_rate_company', model: 'res.currency.rate', groups: [], perms: all,
@@ -98,6 +123,7 @@ export const baseModule: ModuleManifest = {
     { xmlId: 'action_countries', type: 'window', name: 'Countries', model: 'res.country', viewTypes: ['list', 'form'] },
     { xmlId: 'action_langs', type: 'window', name: 'Languages', model: 'res.lang', viewTypes: ['list', 'form'] },
     { xmlId: 'action_decimal_precision', type: 'window', name: 'Decimal Accuracy', model: 'decimal.precision', viewTypes: ['list', 'form'] },
+    ...(mailActions ?? []),
   ],
   menus: [
     { xmlId: 'menu_settings', name: 'Settings', sequence: 100, groups: ['base.group_system'] },
@@ -121,6 +147,7 @@ export const baseModule: ModuleManifest = {
     { xmlId: 'menu_countries', name: 'Countries', parent: 'menu_technical', action: 'action_countries', sequence: 11 },
     { xmlId: 'menu_langs', name: 'Languages', parent: 'menu_technical', action: 'action_langs', sequence: 12 },
     { xmlId: 'menu_decimal_precision', name: 'Decimal Accuracy', parent: 'menu_technical', action: 'action_decimal_precision', sequence: 13 },
+    ...(mailMenus ?? []),
   ],
   views: [
     {

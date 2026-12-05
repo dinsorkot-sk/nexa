@@ -15,9 +15,9 @@ cp apps/api/.env.example apps/api/.env
 pnpm dev
 ```
 
-เว็บเปิดที่ <http://localhost:3000> และ API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
+API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
 
-เว็บอยู่ที่ `apps/web` เป็นโครง Angular เปล่าที่ตั้งค่า Spartan UI และ Tailwind CSS แล้ว รันเฉพาะเว็บด้วย `pnpm --filter @nexa/web dev` ฝั่งเว็บใช้ TypeScript 6 ในแพ็กเกจของตัวเองตามข้อกำหนดของ Angular
+ส่วนหน้าบ้าน (`apps/web`) ถูกนำออกชั่วคราว และจะกลับมาพัฒนาด้วย Nuxt + Nuxt UI หลังจากอนุมัติ wireframe แล้ว
 
 ฐานข้อมูลไม่ต้อง migrate เอง: engine สร้างและปรับ schema ของแต่ละ tenant จาก model ของ module ที่ติดตั้ง
 ข้อมูลอยู่ใน `NEXA_DATA_DIR` (ค่าเริ่มต้น `apps/api/data/<tenant>`) และเปิดได้เฉพาะ tenant ใน `NEXA_TENANTS`
@@ -97,15 +97,9 @@ pnpm --filter @nexa/api tenant:backup recover-postgres dev /secure/nexa-pg-backu
 - `POST /api/mail/aliases` ผูกอีเมล alias กับ `model` และ `recordId` ของเอกสารที่รองรับ chatter ลบการผูกด้วย `POST /api/mail/aliases/remove` และ body `{"alias":"..."}`
 - ตัวรับอีเมลที่เชื่อถือได้ส่ง envelope alias และข้อความที่แยกแล้วไปที่ `POST /api/mail/inbound` ด้วย `alias`, `messageId`, `from`, `text` และ `subject` ถ้ามี ระบบเพิ่มโน้ตภายในเอกสารเดิมและใช้ Message-ID กันการส่งซ้ำ
 
-#### หน่วยวัด สินค้า และภาษี
+#### โมดูลธุรกิจ (หน่วยวัด สินค้า ภาษี)
 
-เพิ่ม `product` และ `account_core` ใน `NEXA_MODULES` ตามที่ต้องการ โมดูล `product` ติดตั้ง `uom` ให้ด้วย ผู้ดูแล Settings จัดการหมวดและหน่วยวัด เทมเพลตสินค้า variant ที่มี SKU ไม่ซ้ำ และกฎราคาได้ผ่าน Model API
-
-เรียก `POST /api/model/product.pricelist/call/quote` ด้วย `{"ids":[pricelistId],"args":[{"productId":variantId,"quantity":1}]}` ส่ง `date` และ `uomId` ใน object เดียวกันได้ กฎรองรับราคาคงที่และส่วนลดเปอร์เซ็นต์ เลือกจาก variant ก่อน template แล้วจึงกฎรวม จากนั้นเรียงตาม sequence ต่ำสุด จำนวนขั้นต่ำสูงสุด และ ID ต่ำสุด จำนวนขั้นต่ำกับราคาคงที่กำหนดในหน่วยฐานของสินค้า ผลลัพธ์เป็นราคาต่อหน่วยที่ขอ
-
-แปลงหน่วยในหมวดเดียวกันผ่าน `POST /api/model/uom.uom/call/convert_quantity` ด้วย `{"ids":[fromUnitId],"args":[quantity,toUnitId]}` ผลลัพธ์ปัดตามความละเอียดของหน่วยปลายทาง ส่ง `false` เป็นอาร์กิวเมนต์ที่สามเพื่อขอค่าแบบไม่ปัด
-
-คำนวณภาษีด้วย `POST /api/model/account.tax/call/compute` และ `{"ids":[taxId],"args":[unitAmount,currencyId,quantity]}` รองรับภาษีคงที่และเปอร์เซ็นต์ คำขอหนึ่งใช้ภาษีที่บวกเพิ่มหลายรายการ หรือภาษีที่รวมในราคาแล้วหนึ่งรายการ อัตราภาษีมาจากข้อมูลที่ตั้งค่าใน tenant
+engine ไม่มีโมดูลธุรกิจแล้ว โมดูล `uom`, `product`, `account_core` และโมดูลสาธิต `contacts`, `sales_lite` ถูกนำออกจาก `@nexa/engine` เพื่อให้ core เป็นแพลตฟอร์มทั่วไป (models, fields, access, expressions, workflow) ผู้ใช้สร้างข้อมูลแบบนี้เองด้วย Studio, `ir.*` records และ NX-Expr หรือรอแพ็กเกจเสริมแบบเลือกติดตั้งในรอบถัดไป ฟังก์ชัน NX-Expr `uom(value, rounding)` สำหรับปัดค่ายังมีอยู่เป็น built-in ของ engine tenant เดิมที่ติดตั้งโมดูลเหล่านี้ไว้จะเห็นโมดูลเป็น orphan และโหลดโมเดลของโมดูลนั้นไม่ได้
 
 | Endpoint | หน้าที่ |
 |---|---|
@@ -134,15 +128,14 @@ Expression constraint ใช้ได้กับฟิลด์ scalar ที�
 
 โมดูลเขียน record-rule domain เป็น NX-Expr ได้ เช่น `'[["company_id", "in", companyIds]]'` ผลลัพธ์ต้องเป็น domain ที่ engine ตรวจสอบได้
 
-### ทดลอง Contacts และ Sales
+### โมดูลที่ติดตั้งได้
 
-ตั้ง `NEXA_MODULES=base,contacts,sales_lite` ใน `apps/api/.env` แล้วรีสตาร์ต API เมื่อเปิด tenant ครั้งถัดไป engine จะติดตั้งโมดูลที่ยังขาด จากนั้นเปิดเมนู **Contacts** และ **Sales** เพื่อดูผู้ติดต่อและใบสั่งขายตัวอย่าง
+`NEXA_MODULES` ใน `apps/api/.env` รับโมดูลแพลตฟอร์ม `base`, `mail` และ `report` เช่น `NEXA_MODULES=base,mail,report` แล้วรีสตาร์ต API เมื่อเปิด tenant ครั้งถัดไป engine จะติดตั้งโมดูลที่ยังขาด แอปธุรกิจ เช่น Contacts หรือ Sales สร้างด้วย Studio หรือ starter pack (ดู `apps/api/packs/README.md`)
 
 ## ขอบเขตแพ็กเกจ
 
 | ส่วน | หน้าที่ |
 |---|---|
-| `apps/web` | โครง Angular และชุดพื้นฐาน Spartan UI สำหรับหน้าบ้านใหม่ |
 | `apps/api` | NestJS: HTTP adapter บาง ๆ ของ engine (auth, validation, error mapping) |
 | `packages/engine` | ORM, domain, security, module system และ UI metadata ของ ERP (ทำงานบน PGlite) |
 | `packages/core` | กติกาธุรกิจและ use cases พร้อม interface ของ dependency ที่ use case ต้องใช้ |

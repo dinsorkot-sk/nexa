@@ -16,11 +16,23 @@ import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
 import { recNameField } from './rec-name.js';
 import { companyColumns, companyDomainColumns, companyForValues, writeCompanyValues } from './company-values.js';
+import {
+  capturePeriodCompanyWrite, checkCreatedPeriodRules, checkPeriodDeleteEffects, checkPeriodDependents, checkPeriodRelationWrite, checkRecordBeforeWrite,
+  beginPeriodMutationWait, preparePeriodRowLock, preparePeriodWrite,
+} from '../policy/guards.js';
 
 const MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid']);
 const MAX_ONCHANGE_ROUNDS = 10;
+const MAX_ONCHANGE_RELATION_PATHS = 64;
+const MAX_ONCHANGE_RELATION_DEPTH = 16;
+const MAX_ONCHANGE_RELATION_ROWS = 1000;
 
 type Vals = Record<string, unknown>;
+type OnchangePathTree = Map<string, OnchangePathTree>;
+interface OnchangeDraftEntry {
+  id: number | null;
+  values: Vals;
+}
 
 export class RecordsetImpl implements Recordset {
   constructor(
@@ -80,9 +92,14 @@ export class RecordsetImpl implements Recordset {
     return (await this.search(domain, opts)).read(fields);
   }
 
+  /** Compile a user domain in this recordset's registry and security/company context without reading target rows. */
+  async validateSearchDomain(domain: Domain): Promise<void> {
+    await this.compileUserDomain(domain, []);
+  }
+
   async nameSearch(name: string, domain: Domain = [], opts: SearchOptions = {}): Promise<{ id: number; display_name: string }[]> {
     await this.checkAccess('read');
-    await this.compileUserDomain(domain, []);
+    await this.validateSearchDomain(domain);
     if (typeof name !== 'string') throw new ValidationError('Name search expects text');
     const recName = recNameField(this.meta) ?? 'id';
     const hidden = await hiddenFields(this.env, this.model);
@@ -163,8 +180,21 @@ export class RecordsetImpl implements Recordset {
       ['__count', row.__count],
       ...aggregates.map((aggregate, index) => {
         const value = row['__agg_' + index];
-        const numeric = typeof value === 'string' && ['count', 'count_distinct'].includes(aggregate.op) ? Number(value) : value;
-        return [aggregate.field + '_' + aggregate.op, typeof numeric === 'number' && !Number.isSafeInteger(numeric) ? value : numeric];
+        if (typeof value === 'string') {
+          if (['count', 'count_distinct'].includes(aggregate.op)) {
+            const numeric = Number(value);
+            return [aggregate.field + '_' + aggregate.op, Number.isSafeInteger(numeric) ? numeric : value];
+          }
+          const field = this.field(aggregate.field);
+          const numeric = Number(value);
+          if (field.type === 'float' || field.type === 'monetary' || aggregate.op === 'avg') {
+            return [aggregate.field + '_' + aggregate.op, Number.isFinite(numeric) ? numeric : value];
+          }
+          if (field.type === 'integer') {
+            return [aggregate.field + '_' + aggregate.op, Number.isSafeInteger(numeric) ? numeric : value];
+          }
+        }
+        return [aggregate.field + '_' + aggregate.op, value];
       }),
     ]));
   }
@@ -452,7 +482,10 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('create');
     const list = Array.isArray(vals) ? vals : [vals];
     return this.env.transaction(async () => {
-      if (this.hasParentPath() && list.some((v) => v.parent_id)) await this.lockHierarchy();
+      if (this.hasParentPath() && list.some((v) => v.parent_id)) {
+        await beginPeriodMutationWait(this.env, this.model, list.flatMap(row => Object.keys(row)));
+        await this.lockHierarchy();
+      }
       const ids: number[] = [];
       for (const v of list) {
         if ([...(this.meta.companyDependentFields?.keys() ?? [])].some((name) => Object.hasOwn(this.env.context, 'default_' + name))) {
@@ -480,8 +513,8 @@ export class RecordsetImpl implements Recordset {
           + `VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')}${keys.length ? ', ' : ''}now(), now()) RETURNING id`;
         const [r] = await sqlCall(() => this.env.db.query<{ id: number }>({ text, params }));
         ids.push(r.id);
-        if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues));
-        for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds);
+        if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues, 'create'));
+        for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds, 'create');
       }
       this.env.cache.invalidate();
       if (this.hasParentPath()) for (const id of ids) await this.repathSubtree(id);
@@ -494,6 +527,7 @@ export class RecordsetImpl implements Recordset {
       const done = await recompute(this.env, mergeTodo(own, await affected(this.env, this.model, 'all', ids)));
       await created.checkConstraints('all');
       await validateRecomputed(this.env, done);
+      await checkCreatedPeriodRules(this.env, this.model, ids);
       await recordHooks()?.afterCreate(this.env, this.model, ids);
       return created;
     });
@@ -532,8 +566,10 @@ export class RecordsetImpl implements Recordset {
       return;
     }
     await this.env.transaction(async () => {
+      const index = await beginPeriodMutationWait(this.env, this.model, Object.keys(vals));
       // lock order: hierarchy advisory lock first, then row locks (same as create/unlink/lock)
       if (this.hasParentPath() && 'parent_id' in vals) await this.lockHierarchy();
+      const periodIndex = await preparePeriodWrite(this.env, this.model, this.ids, vals, index);
       if (changesCompanyValues) {
         if (this.hasParentPath() && !('parent_id' in vals)) await this.lockHierarchy();
         const params: unknown[] = [[...this.ids]];
@@ -546,7 +582,8 @@ export class RecordsetImpl implements Recordset {
         await checkRecordRules(this.env, this.model, this.ids, 'write');
       }
       await this.checkWriteDates(opts);
-      await recordGuards()?.beforeWrite(this.env, this.model, this.ids, vals);
+      const periodDependents = await checkRecordBeforeWrite(this.env, this.model, this.ids, vals, periodIndex);
+      const periodSnapshot = await capturePeriodCompanyWrite(this.env, this.model, this.ids, vals);
       const hooks = recordHooks();
       const hookState = await hooks?.beforeWrite(this.env, this.model, this.ids, vals);
       const adminCount = await beginAdminStateChange(this.env.db, this.env.registry, this.model, Object.keys(vals));
@@ -575,7 +612,9 @@ export class RecordsetImpl implements Recordset {
         }));
         if (rows.length !== this.ids.length) throw new MissingRecordError(`Some ${this.model} records no longer exist`);
       }
-      if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, this.ids, companyValues));
+      if (companyValues.size || periodSnapshot) {
+        await sqlCall(() => writeCompanyValues(this.env, this.meta, this.ids, companyValues, 'write', periodSnapshot));
+      }
       for (const id of this.ids) for (const [fname, cmds] of x2many) await this.applyCommands(id, this.field(fname), cmds);
       if (this.hasParentPath() && 'parent_id' in vals) for (const id of this.ids) await this.repathSubtree(id);
       // the new values must keep the records inside the user's rules (e.g. no moving to another company)
@@ -585,6 +624,7 @@ export class RecordsetImpl implements Recordset {
       const done = await recompute(this.env, todo);
       await this.checkConstraints(changed);
       await validateRecomputed(this.env, done);
+      await checkPeriodDependents(this.env, periodDependents, true);
       await assertAdminRemains(this.env.db, adminCount);
       await hooks?.afterWrite(this.env, this.model, this.ids, vals, hookState);
     });
@@ -609,6 +649,8 @@ export class RecordsetImpl implements Recordset {
     if ([...dependencies].some((name) => hidden.has(name))) throw new AccessError('An inverse dependency is restricted');
     await checkRecordRules(this.env, this.model, this.ids, 'read');
     await this.env.transaction(async () => {
+      const index = await beginPeriodMutationWait(this.env, this.model, [...Object.keys(plain), ...targets]);
+      await preparePeriodWrite(this.env, this.model, this.ids, plain, index);
       const ids = await this.lock();
       this.env.cache.invalidate(this.model, ids);
       await checkRecordRules(this.env, this.model, ids, 'read');
@@ -635,11 +677,13 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('unlink');
     if (this.ids.length === 0) return;
     await this.env.transaction(async () => {
+      await beginPeriodMutationWait(this.env, this.model);
       const adminCount = await beginAdminStateChange(this.env.db, this.env.registry, this.model, [], true);
       await checkRecordRules(this.env, this.model, this.ids, 'unlink');
       if (this.hasParentPath()) await this.lockHierarchy();
       await recordGuards()?.beforeUnlink(this.env, this.model, this.ids);
       await recordHooks()?.beforeUnlink(this.env, this.model, this.ids);
+      const periodDependents = await checkPeriodDeleteEffects(this.env, this.model, this.ids);
       const { todo } = await cascadeAffected(this.env, this.model, this.ids);
       const oldPaths = this.hasParentPath() ? (await this.env.db.query<{ parent_path: string | null }>({
         text: `SELECT parent_path FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]],
@@ -647,6 +691,7 @@ export class RecordsetImpl implements Recordset {
       await sqlCall(() => this.env.db.query({ text: `DELETE FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]] }));
       // ON DELETE CASCADE / SET NULL may change rows of other models: drop the whole cache.
       this.env.cache.invalidate();
+      await checkPeriodDependents(this.env, periodDependents, true);
       if (this.hasParentPath()) await this.repathOrphans(oldPaths);
       await validateRecomputed(this.env, await recompute(this.env, todo));
       await assertAdminRemains(this.env.db, adminCount);
@@ -862,8 +907,11 @@ export class RecordsetImpl implements Recordset {
       const h = Object.hasOwn(handlers, key) ? handlers[key] : undefined;
       if (!h) continue;
       const expressionHandler = typeof h === 'string';
-      const res = typeof h === 'string'
-        ? expressionPatch(await evaluateEnvExpression(this.env, h, { ...(draft as Record<string, ExprValue>), record: draft as ExprValue }, { readOnly: true }))
+      const scope = expressionHandler
+        ? await this.buildOnchangeScope(this.model, h, this.ids[0] ?? null, draft, new WeakMap(), { count: 0 })
+        : undefined;
+      const res = expressionHandler
+        ? expressionPatch(await evaluateEnvExpression(this.env, h, { ...scope, record: scope }, { readOnly: true }))
         : (await h(draft, this.env)) ?? {};
       for (const [k, v] of Object.entries(res)) {
         const output = this.field(k);
@@ -877,6 +925,162 @@ export class RecordsetImpl implements Recordset {
       }
     }
     return patch;
+  }
+
+  /** Build an expression evaluation scope for `onchange`, hydrating relational and nested x2many draft/command payloads. */
+  private async buildOnchangeScope(
+    model: string,
+    source: string,
+    recordId: number | null,
+    draftVals: Vals,
+    visiting: WeakMap<OnchangeDraftEntry, Set<string>>,
+    rows: { count: number },
+  ): Promise<Record<string, ExprValue>> {
+    const meta = this.env.registry.get(model);
+    let paths: string[];
+    try {
+      paths = extractDependencies(source);
+    } catch {
+      return toExprObject(draftVals);
+    }
+    const { tree, bare } = collectOnchangePaths(meta, paths);
+    const entry: OnchangeDraftEntry = { id: recordId, values: draftVals };
+    const [hydrated] = await this.hydrateOnchangeEntries(model, [entry], tree, bare, visiting, rows);
+    const base = toExprObject(draftVals);
+    return { ...base, ...hydrated };
+  }
+
+  private async hydrateOnchangeEntries(
+    model: string,
+    entries: OnchangeDraftEntry[],
+    children: OnchangePathTree,
+    bare: Set<string>,
+    visiting: WeakMap<OnchangeDraftEntry, Set<string>>,
+    rows: { count: number },
+  ): Promise<Record<string, ExprValue>[]> {
+    if (!entries.length) return [];
+    const meta = this.env.registry.get(model);
+    for (const root of children.keys()) {
+      if (bare.has(root) && meta.fields.get(root)?.type === 'many2one') {
+        throw new ValidationError(`Expression uses '${root}' both as an id and as a record; write '${root}.id' for the id`);
+      }
+    }
+    for (const name of children.keys()) {
+      if (name !== 'id' && !meta.fields.has(name)) throw new ValidationError(`Unknown field '${model}.${name}'`);
+    }
+    const needed = [...new Set([...children.keys(), ...bare].filter((n) => n !== 'id' && meta.fields.has(n)))];
+    const dbIds = [...new Set(entries.map((e) => e.id).filter((id): id is number => id !== null))];
+    let dbById = new Map<number, Vals>();
+    if (dbIds.length) {
+      const readFields = needed.length ? needed : ['id'];
+      const dbRows = await this.env.model(model).browse(dbIds).read(readFields);
+      if (dbRows.length !== dbIds.length) throw new AccessError(`A related '${model}' record is not readable`);
+      dbById = new Map(dbRows.map((r) => [r.id as number, r]));
+    }
+    if (entries.some((e) => e.id === null)) {
+      await this.env.model(model).checkAccess('read');
+      if (needed.length) {
+        const hidden = await hiddenFields(this.env, model);
+        for (const n of needed) {
+          if (hidden.has(n)) throw new AccessError(`Field '${model}.${n}' is restricted`);
+        }
+      }
+    }
+    const out: Record<string, ExprValue>[] = entries.map((e) => ({ id: e.id }));
+    for (const name of needed) {
+      const f = meta.fields.get(name)!;
+      const sub = children.get(name) ?? new Map();
+      const isTraversed = children.has(name) && sub.size > 0;
+      if (f.type === 'many2one') {
+        if (!isTraversed) {
+          for (let i = 0; i < entries.length; i++) {
+            const e = entries[i]!;
+            const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+            out[i]![name] = isPlainObject(raw) && 'id' in raw ? toExprScalar('many2one', raw.id) : toExprScalar('many2one', raw);
+          }
+          continue;
+        }
+        const childEntries: OnchangeDraftEntry[] = [];
+        const entryIndexByParent = new Map<number, number>();
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i]!;
+          const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+          if (raw === null || raw === false || raw === undefined) {
+            out[i]![name] = null;
+          } else if (okRecordId(raw)) {
+            entryIndexByParent.set(i, childEntries.length);
+            childEntries.push({ id: raw, values: {} });
+          } else if (isPlainObject(raw)) {
+            const subId = 'id' in raw && okRecordId(raw.id) ? raw.id : null;
+            entryIndexByParent.set(i, childEntries.length);
+            childEntries.push({ id: subId, values: raw });
+          } else {
+            throw new ValidationError(`Invalid value for '${model}.${name}'`);
+          }
+        }
+        rows.count += childEntries.length;
+        if (rows.count > MAX_ONCHANGE_RELATION_ROWS) throw new ValidationError('Expression relation row quota exceeded');
+        const hydrated = await this.hydrateOnchangeEntries(f.comodel!, childEntries, sub, new Set(), visiting, rows);
+        for (const [parentIdx, childIdx] of entryIndexByParent) {
+          out[parentIdx]![name] = hydrated[childIdx] ?? null;
+        }
+        continue;
+      }
+      if (f.type === 'one2many' || f.type === 'many2many') {
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i]!;
+          const raw = name in e.values ? e.values[name] : dbById.get(e.id!)?.[name];
+          const lineEntries = parseOnchangeX2Many(f, raw, () => {
+            const existing = dbById.get(e.id!)?.[name];
+            return Array.isArray(existing) ? existing.filter(okRecordId) : [];
+          });
+          rows.count += lineEntries.length;
+          if (rows.count > MAX_ONCHANGE_RELATION_ROWS) throw new ValidationError('Expression relation row quota exceeded');
+          if (!isTraversed) {
+            const lineDbIds = [...new Set(lineEntries.map((le) => le.id).filter((id): id is number => id !== null))];
+            if (lineDbIds.length) {
+              const readable = await this.env.model(f.comodel!).browse(lineDbIds).read(['id']);
+              if (readable.length !== lineDbIds.length) throw new AccessError(`A related '${f.comodel!}' record is not readable`);
+            }
+            if (lineEntries.some((le) => le.id === null)) {
+              await this.env.model(f.comodel!).checkAccess('read');
+            }
+            out[i]![name] = lineEntries.map((le) => (le.id !== null ? le.id : toExprObject(le.values)));
+          } else {
+            out[i]![name] = await this.hydrateOnchangeEntries(f.comodel!, lineEntries, sub, new Set(), visiting, rows);
+          }
+        }
+        continue;
+      }
+      if (sub.size > 0) throw new ValidationError(`Field '${model}.${name}' is not relational`);
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i]!;
+        if (name in e.values) {
+          out[i]![name] = toExprScalar(f.type, e.values[name]);
+        } else if (f.computeExpr && (e.id === null || Object.keys(e.values).length > 0)) {
+          let seen = visiting.get(e);
+          if (!seen) {
+            seen = new Set();
+            visiting.set(e, seen);
+          }
+          if (!seen.has(name)) {
+            seen.add(name);
+            try {
+              const scope = await this.buildOnchangeScope(model, f.computeExpr, e.id, e.values, visiting, rows);
+              const computed = await evaluateEnvExpression(this.env, f.computeExpr, { ...scope, record: scope }, { readOnly: true });
+              out[i]![name] = toExprScalar(f.type, computed);
+            } finally {
+              seen.delete(name);
+            }
+          } else {
+            out[i]![name] = toExprScalar(f.type, dbById.get(e.id!)?.[name]);
+          }
+        } else {
+          out[i]![name] = toExprScalar(f.type, dbById.get(e.id!)?.[name]);
+        }
+      }
+    }
+    return out;
   }
 
   // ----- internal API used by the compute engine -----
@@ -957,7 +1161,7 @@ export class RecordsetImpl implements Recordset {
     }
   }
 
-  private async applyCommands(id: number, f: ResolvedField, cmds: X2ManyCommand[]): Promise<void> {
+  private async applyCommands(id: number, f: ResolvedField, cmds: X2ManyCommand[], op: 'create' | 'write' = 'write'): Promise<void> {
     const co = this.env.model(f.comodel!) as RecordsetImpl;
     if (f.type === 'one2many') {
       const inv = f.inverseName!;
@@ -1004,6 +1208,7 @@ export class RecordsetImpl implements Recordset {
       const ok = await visible(ids);
       const bad = ids.filter((x) => !ok.has(x));
       if (bad.length) throw new AccessError(`Cannot link ${co.model}(${bad.join(',')}): missing or not readable`);
+      await checkPeriodRelationWrite(this.env, f, id, op, true, ids);
       await sqlCall(() => this.env.db.query({
         text: `INSERT INTO ${rel} (${c1}, ${c2}) SELECT $1, x FROM unnest($2::int[]) x ON CONFLICT DO NOTHING`, params: [id, ids],
       }));
@@ -1015,6 +1220,7 @@ export class RecordsetImpl implements Recordset {
         })).map((r) => r.x);
         ids = current.length ? [...(await visible(current))] : [];
       }
+      await checkPeriodRelationWrite(this.env, f, id, op, false, ids);
       await this.env.db.query(ids === null
         ? { text: `DELETE FROM ${rel} WHERE ${c1} = $1`, params: [id] }
         : { text: `DELETE FROM ${rel} WHERE ${c1} = $1 AND ${c2} = ANY($2)`, params: [id, ids] });
@@ -1048,7 +1254,12 @@ export class RecordsetImpl implements Recordset {
       await co.checkAccess(perm);
       await checkRecordRules(this.env, co.model, targets, perm);
     }
-    if (co.hasParentPath()) await co.lockHierarchy();
+    if (co.hasParentPath()) {
+      await beginPeriodMutationWait(this.env, co.model);
+      await co.lockHierarchy();
+    }
+    const updates = new Map(guarded.flatMap(cmd => cmd.op === 'update' ? [[cmd.id, cmd.values] as const] : []));
+    await preparePeriodRowLock(this.env, co.model, ids, id => updates.get(id), undefined, true);
     const rows = await sqlCall(() => this.env.db.query<{ id: number; version: string }>({
       text: `SELECT id, xmin::text AS version FROM "${co.table}" WHERE id = ANY($1) AND "${inverse}" = $2 ORDER BY id FOR UPDATE`,
       params: [ids, parent],
@@ -1400,6 +1611,129 @@ function expressionPatch(value: ExprValue): Vals {
   return patch;
 }
 
+function isPlainObject(v: unknown): v is Vals {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
+}
+
+function okRecordId(x: unknown): x is number {
+  return typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
+}
+
+function toExprScalar(type: string | undefined, value: unknown): ExprValue {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date) {
+    if (!Number.isFinite(value.getTime())) return null;
+    return type === 'date' ? value.toISOString().slice(0, 10) : value.toISOString();
+  }
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
+  return JSON.parse(JSON.stringify(value)) as ExprValue;
+}
+
+function toExprObject(vals: Vals): Record<string, ExprValue> {
+  const out: Record<string, ExprValue> = {};
+  for (const [k, v] of Object.entries(vals)) out[k] = toExprScalar(undefined, v);
+  return out;
+}
+
+function collectOnchangePaths(meta: ResolvedModel, paths: readonly string[]): { tree: OnchangePathTree; bare: Set<string> } {
+  const tree: OnchangePathTree = new Map();
+  const bare = new Set<string>();
+  let count = 0;
+  for (const path of paths) {
+    const parts = path.split('.');
+    const f = meta.fields.get(parts[0]!);
+    if (!f) continue;
+    if (parts.length === 1) {
+      bare.add(parts[0]!);
+      continue;
+    }
+    if (f.type !== 'many2one' && f.type !== 'one2many' && f.type !== 'many2many') {
+      bare.add(parts[0]!);
+      continue;
+    }
+    if (++count > MAX_ONCHANGE_RELATION_PATHS || parts.length > MAX_ONCHANGE_RELATION_DEPTH) {
+      throw new ValidationError('Expression relation quota exceeded');
+    }
+    let node = tree;
+    for (const part of parts) {
+      if (!node.has(part)) node.set(part, new Map());
+      node = node.get(part)!;
+    }
+  }
+  return { tree, bare };
+}
+
+function parseOnchangeX2Many(
+  f: ResolvedField,
+  rawValue: unknown,
+  existingIds: () => number[],
+): OnchangeDraftEntry[] {
+  if (rawValue === undefined) return existingIds().map((id) => ({ id, values: {} }));
+  if (rawValue === false || rawValue === null) return [];
+  if (!Array.isArray(rawValue)) throw new ValidationError(`Field '${f.name}' expects a list of ids, commands, or draft records`);
+  if (!rawValue.length) return [];
+  if (rawValue.every((x) => typeof x === 'number')) {
+    if (!rawValue.every(okRecordId)) throw new ValidationError(`Invalid id in '${f.name}'`);
+    return rawValue.map((id) => ({ id, values: {} }));
+  }
+  const hasCommands = rawValue.some((item) => isPlainObject(item) && 'op' in item);
+  const firstOp = hasCommands && isPlainObject(rawValue[0]) ? rawValue[0].op : undefined;
+  let entries: OnchangeDraftEntry[] = hasCommands && firstOp !== 'clear' && firstOp !== 'set'
+    ? existingIds().map((id) => ({ id, values: {} }))
+    : [];
+  for (const item of rawValue) {
+    if (!isPlainObject(item)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+    if ('op' in item) {
+      const cmd = item as X2ManyCommand;
+      switch (cmd.op) {
+        case 'create':
+          if (!isPlainObject(cmd.values)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          entries.push({ id: null, values: cmd.values });
+          break;
+        case 'update': {
+          if (!okRecordId(cmd.id) || !isPlainObject(cmd.values)) {
+            throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          }
+          const existing = entries.find((e) => e.id === cmd.id);
+          if (existing) existing.values = { ...existing.values, ...cmd.values };
+          else entries.push({ id: cmd.id, values: cmd.values });
+          break;
+        }
+        case 'delete':
+        case 'unlink':
+          if (!okRecordId(cmd.id)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          entries = entries.filter((e) => e.id !== cmd.id);
+          break;
+        case 'link':
+          if (!okRecordId(cmd.id)) throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          if (!entries.some((e) => e.id === cmd.id)) entries.push({ id: cmd.id, values: {} });
+          break;
+        case 'clear':
+          entries = [];
+          break;
+        case 'set':
+          if (!Array.isArray(cmd.ids) || !cmd.ids.every(okRecordId)) {
+            throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+          }
+          entries = cmd.ids.map((id) => ({ id, values: {} }));
+          break;
+        default:
+          throw new ValidationError(`Invalid command for '${f.name}': ${JSON.stringify(item)}`);
+      }
+      continue;
+    }
+    if ('id' in item && item.id !== null && item.id !== undefined && item.id !== false) {
+      if (!okRecordId(item.id)) throw new ValidationError(`Invalid id in '${f.name}': ${JSON.stringify(item.id)}`);
+      const existing = entries.find((e) => e.id === item.id);
+      if (existing) existing.values = { ...existing.values, ...item };
+      else entries.push({ id: item.id, values: item });
+    } else {
+      entries.push({ id: null, values: item });
+    }
+  }
+  return entries;
+}
+
 /** Map database constraint violations to ValidationError. */
 export async function sqlCall<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -1415,8 +1749,8 @@ export async function sqlCall<T>(fn: () => Promise<T>): Promise<T> {
     if (code === '23503') throw new ValidationError('A referenced record is missing or still in use');
     if (code === '23502') throw new ValidationError(`Missing required value${col}`);
     // lock conflicts are retryable concurrency failures, not server errors
-    if (code === '55P03') throw new ConcurrencyError('The record is locked by another operation; try again');
-    if (code === '40P01') throw new ConcurrencyError('Concurrent update conflict (deadlock); try again');
+    if (code === '55P03') throw new ConcurrencyError('The record is locked by another operation; try again', { cause: err });
+    if (code === '40P01') throw new ConcurrencyError('Concurrent update conflict (deadlock); try again', { cause: err });
     throw err;
   }
 }
@@ -1469,6 +1803,6 @@ function normalize(f: ResolvedField, v: unknown, lang?: string): unknown {
     const translations = v as Record<string, unknown>;
     return translations[translationLanguage(lang)] ?? translations.en_US ?? null;
   }
-  if ((f.type === 'monetary' || (f.type === 'float' && f.digits)) && typeof v === 'string') return Number(v);
+  if ((f.type === 'monetary' || f.type === 'float') && typeof v === 'string') return Number(v);
   return v;
 }

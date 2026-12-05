@@ -54,7 +54,7 @@ export function tenantDriver(env: Env): SqlDriver {
 }
 
 /** Bump whenever createServiceTables changes, so existing tenants re-run the (idempotent) DDL. */
-export const SERVICE_SCHEMA_VERSION = 6;
+export const SERVICE_SCHEMA_VERSION = 9;
 
 /**
  * Creates the tenant-local persistence used by the optional engine services. One catalog query per call:
@@ -96,7 +96,7 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_server_action (
       id BIGSERIAL PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, model TEXT,
-      type TEXT NOT NULL CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook')),
+      type TEXT NOT NULL CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook','send_mail','mail_template','report')),
       definition JSONB NOT NULL DEFAULT '{}'::jsonb
     )`, params: [] });
   // tables created by an older build carry the narrower type CHECK: widen it once (single statement, advisory-locked)
@@ -105,14 +105,16 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
       PERFORM pg_advisory_xact_lock(hashtext('nx.service_schema.server_action_type'));
       IF NOT EXISTS (
         SELECT 1 FROM pg_constraint WHERE conrelid = 'nx_server_action'::regclass AND contype = 'c'
-          AND pg_get_constraintdef(oid) LIKE '%webhook%'
+          AND pg_get_constraintdef(oid) LIKE '%send_mail%'
+          AND pg_get_constraintdef(oid) LIKE '%mail_template%'
+          AND pg_get_constraintdef(oid) LIKE '%report%'
       ) THEN
         FOR c IN SELECT conname FROM pg_constraint WHERE conrelid = 'nx_server_action'::regclass AND contype = 'c'
           AND pg_get_constraintdef(oid) ~ '(^|[^a-z_])type([^a-z_]|$)' LOOP
           EXECUTE format('ALTER TABLE nx_server_action DROP CONSTRAINT %I', c.conname);
         END LOOP;
         ALTER TABLE nx_server_action ADD CONSTRAINT nx_server_action_type_check
-          CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook'));
+          CHECK (type IN ('update_record','create_record','post_message','multi','script','call_method','transition','match','unmatch','webhook','send_mail','mail_template','report'));
       END IF;
     END $nx$`, params: [] });
   await driver.query({ text: `
@@ -152,5 +154,16 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
       id BIGSERIAL PRIMARY KEY, model TEXT NOT NULL, record_id BIGINT NOT NULL,
       name TEXT NOT NULL, mimetype TEXT NOT NULL, data BYTEA NOT NULL,
       uid BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`, params: [] });
+  await driver.query({ text: `
+    CREATE TABLE IF NOT EXISTS nx_api_idempotency (
+      scope_key TEXT PRIMARY KEY,
+      tenant_uid BIGINT NOT NULL,
+      endpoint TEXT NOT NULL,
+      model TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      status_code INTEGER NOT NULL,
+      response_json JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`, params: [] });
 }

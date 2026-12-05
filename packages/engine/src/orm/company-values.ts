@@ -4,6 +4,7 @@ import { columnType, companyValueTableName, quoteIdent } from '../schema/sync.js
 import { checkModelAccess, hiddenFields, ruleDomain, userSecurity } from '../security/access.js';
 import { SUPERUSER_ID, type EnvImpl } from './env.js';
 import { isColumn, type ResolvedField } from './registry.js';
+import { checkPeriodCompanyValueWrite, type CompanyWriteSnapshot } from '../policy/guards.js';
 
 export async function companyForValues(env: EnvImpl): Promise<number> {
   if (env.forbidCompanyValues) throw new ValidationError('Company-dependent fields are unavailable in stored computations and constraints');
@@ -95,9 +96,17 @@ export async function companyDomainColumns(env: EnvImpl, model: ResolvedModel, d
   return companyColumns(env, model, [...fields.values()]);
 }
 
-export async function writeCompanyValues(env: EnvImpl, owner: ResolvedModel, ids: readonly number[], values: ReadonlyMap<ResolvedField, unknown>): Promise<void> {
-  if (!values.size || !ids.length) return;
+export async function writeCompanyValues(
+  env: EnvImpl, owner: ResolvedModel, ids: readonly number[], values: ReadonlyMap<ResolvedField, unknown>,
+  op: 'create' | 'write' = 'write', snapshot?: CompanyWriteSnapshot,
+): Promise<void> {
+  if (!ids.length) return;
+  if (!values.size) {
+    if (snapshot) await checkPeriodCompanyValueWrite(env, owner.name, ids, undefined, op, snapshot);
+    return;
+  }
   const company = await companyForValues(env);
+  await checkPeriodCompanyValueWrite(env, owner.name, ids, company, op, snapshot);
   for (const [field, value] of [...values].sort(([a], [b]) => a.name.localeCompare(b.name))) {
     if (field.type === 'many2one' && value !== null) {
       const target = await targetVisibility(env, field);
