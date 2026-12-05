@@ -442,9 +442,8 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
 
   it('sends the quotation by email (template + T29 queue), prints it (T28) and runs the guarded state machine', async () => {
     const alice = tokens.alice!;
-    // "Send by email" is two client calls: queue the template, then the guarded state button (GAP-ACT-1);
-    // queueing a template mail is Settings-only, so the administrator queues it (GAP-MAIL-2)
-    const queued = expectStatus(await post(`mail/templates/${ids.template}/queue`, { recordId: ids.order, requestId: '6f1c1d8e-3c55-4c1e-9d55-0e0a7d1c0a33' }, tokens.admin!), 201);
+    // "Send by email" is two client calls: queue the template as the caller, then run the guarded state button (GAP-ACT-1)
+    const queued = expectStatus(await post(`mail/templates/${ids.template}/queue`, { recordId: ids.order, requestId: '6f1c1d8e-3c55-4c1e-9d55-0e0a7d1c0a33' }, alice), 201);
     expect(queued.messageId).toEqual(expect.any(Number));
     await ok(`model/${ORDER}/button`, { ids: [ids.order], action: 'ncs.mark_sent' }, alice);
     expect((await read(ORDER, ids.order, ['x_state'], alice)).x_state).toBe('sent');
