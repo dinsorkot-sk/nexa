@@ -256,12 +256,19 @@ describe('Thai purchasing & AP WHT starter pack over HTTP (PGlite)', { timeout: 
       ['x_vendor_bill_id', '=', billId],
       ['x_account_id', '=', ids.payable],
     ], ['id']))[0]!.id as number;
-    const payPayableLine = (await searchRead('x_ledger_line', [
+    const payPayableLineRow = (await searchRead('x_ledger_line', [
       ['x_vendor_bill_id', '=', false],
       ['x_partner_id', '=', ids.vendor],
       ['x_account_id', '=', ids.payable],
       ['x_debit', '=', 1570],
-    ], ['id']))[0]!.id as number;
+    ], ['id', 'x_move_id']))[0]!;
+    const payPayableLine = payPayableLineRow.id as number;
+    const payMoveId = Array.isArray(payPayableLineRow.x_move_id)
+      ? (payPayableLineRow.x_move_id[0] as number)
+      : (payPayableLineRow.x_move_id as number);
+    expect(await read('x_ledger_move', payMoveId, ['x_ref'])).toMatchObject({
+      x_ref: 'WHT/2026/0001',
+    });
 
     const recon = await button('x_ledger_line', [billPayableLine, payPayableLine], 'th_acc.reconcile', tokens.accountant!);
     expect(recon.status, JSON.stringify(recon.body)).toBe(200);

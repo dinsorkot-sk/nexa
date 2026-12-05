@@ -2684,7 +2684,7 @@
      "key": "th_pur.sup_payment_post_wht",
      "model_name": "x_supplier_payment",
      "type": "multi",
-     "child_keys": "th_pur.sup_payment_lock_check_wht,th_pur.sup_payment_payable,th_pur.sup_payment_bank,th_pur.sup_payment_wht,th_pur.sup_payment_entry,th_pur.sup_payment_state_wht"
+     "child_keys": "th_pur.sup_payment_lock_check_wht,th_pur.sup_payment_payable,th_pur.sup_payment_bank,th_pur.sup_payment_wht,th_pur.sup_payment_state_wht,th_pur.sup_payment_entry"
     }
    }
   },
