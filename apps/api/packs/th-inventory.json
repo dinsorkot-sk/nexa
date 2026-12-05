@@ -1,0 +1,1279 @@
+{
+  "name": "th_inventory",
+  "version": "1.0.0",
+  "title": "Thailand inventory starter (warehouses, stock locations, pickings, moves and quants)",
+  "description": "Multi-warehouse stock ledger for Thai companies: warehouses, locations, receipts, deliveries, internal transfers, and engine-enforced stock quants with no-negative-stock guard.",
+  "modules": [
+    "base",
+    "uom",
+    "product"
+  ],
+  "params": {
+    "company": {
+      "model": "res.company",
+      "label": "Company to set up"
+    }
+  },
+  "steps": [
+    {
+      "record": {
+        "id": "group_warehouse_user",
+        "model": "res.groups",
+        "values": {
+          "name": "Warehouse User",
+          "code": "th_inv.warehouse_user",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$search": {
+                    "model": "res.groups",
+                    "domain": [
+                      [
+                        "code",
+                        "=",
+                        "base.group_user"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "group_warehouse_manager",
+        "model": "res.groups",
+        "values": {
+          "name": "Warehouse Manager",
+          "code": "th_inv.warehouse_manager",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$ref": "group_warehouse_user"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_warehouse",
+        "description": "Warehouses"
+      }
+    },
+    {
+      "field": {
+        "model": "x_warehouse",
+        "name": "x_name",
+        "type": "char",
+        "label": "ชื่อคลังสินค้า",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_warehouse",
+        "name": "x_code",
+        "type": "char",
+        "label": "รหัสคลัง",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_warehouse",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "บริษัท",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_warehouse",
+        "name": "x_branch",
+        "type": "char",
+        "label": "สาขา",
+        "default": "00000"
+      }
+    },
+    {
+      "field": {
+        "model": "x_warehouse",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "ใช้งาน",
+        "default": true
+      }
+    },
+    {
+      "recName": {
+        "model": "x_warehouse",
+        "field": "x_name"
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_warehouse_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_warehouse warehouse user",
+          "model_name": "x_warehouse",
+          "group_id": {
+            "$ref": "group_warehouse_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_warehouse_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_warehouse warehouse manager",
+          "model_name": "x_warehouse",
+          "group_id": {
+            "$ref": "group_warehouse_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_warehouse_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_warehouse settings admin",
+          "model_name": "x_warehouse",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_x_warehouse_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_warehouse companies",
+          "model_name": "x_warehouse",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_stock_location",
+        "description": "Stock locations"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_name",
+        "type": "char",
+        "label": "ชื่อสถานที่จัดเก็บ",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "บริษัท",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_warehouse_id",
+        "type": "many2one",
+        "comodel": "x_warehouse",
+        "label": "คลังสินค้า"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_usage",
+        "type": "selection",
+        "label": "ประเภท",
+        "required": true,
+        "default": "internal",
+        "selection": [
+          [
+            "supplier",
+            "คู่ค้า (Supplier)"
+          ],
+          [
+            "internal",
+            "ภายในคลัง (Internal)"
+          ],
+          [
+            "customer",
+            "ลูกค้า (Customer)"
+          ],
+          [
+            "inventory",
+            "ปรับปรุงสต็อก (Inventory Loss)"
+          ]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_allow_negative",
+        "type": "boolean",
+        "label": "อนุญาตสต็อกติดลบ",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_location",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "ใช้งาน",
+        "default": true
+      }
+    },
+    {
+      "recName": {
+        "model": "x_stock_location",
+        "field": "x_name"
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_location_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_location warehouse user",
+          "model_name": "x_stock_location",
+          "group_id": {
+            "$ref": "group_warehouse_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_location_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_location warehouse manager",
+          "model_name": "x_stock_location",
+          "group_id": {
+            "$ref": "group_warehouse_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_location_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_location settings admin",
+          "model_name": "x_stock_location",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_x_stock_location_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_stock_location companies",
+          "model_name": "x_stock_location",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_stock_picking",
+        "description": "Stock pickings"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_name",
+        "type": "char",
+        "label": "เลขที่เอกสาร"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "บริษัท",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_warehouse_id",
+        "type": "many2one",
+        "comodel": "x_warehouse",
+        "label": "คลังสินค้า"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_picking_type",
+        "type": "selection",
+        "label": "ประเภทใบงาน",
+        "required": true,
+        "default": "receipt",
+        "selection": [
+          [
+            "receipt",
+            "รับเข้า (Receipt)"
+          ],
+          [
+            "delivery",
+            "จ่ายออก (Delivery)"
+          ],
+          [
+            "internal",
+            "โอนย้ายภายใน (Internal)"
+          ]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_date",
+        "type": "date",
+        "label": "วันที่"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_origin",
+        "type": "char",
+        "label": "เอกสารอ้างอิง"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_state",
+        "type": "selection",
+        "label": "สถานะ",
+        "required": true,
+        "default": "draft",
+        "selection": [
+          [
+            "draft",
+            "ร่าง (Draft)"
+          ],
+          [
+            "confirmed",
+            "ยืนยัน (Confirmed)"
+          ],
+          [
+            "done",
+            "เสร็จสิ้น (Done)"
+          ],
+          [
+            "cancelled",
+            "ยกเลิก (Cancelled)"
+          ]
+        ]
+      }
+    },
+    {
+      "recName": {
+        "model": "x_stock_picking",
+        "field": "x_name"
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_picking_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_picking warehouse user",
+          "model_name": "x_stock_picking",
+          "group_id": {
+            "$ref": "group_warehouse_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_picking_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_picking warehouse manager",
+          "model_name": "x_stock_picking",
+          "group_id": {
+            "$ref": "group_warehouse_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_picking_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_picking settings admin",
+          "model_name": "x_stock_picking",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_x_stock_picking_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_stock_picking companies",
+          "model_name": "x_stock_picking",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_stock_move",
+        "description": "Stock moves"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_picking_id",
+        "type": "many2one",
+        "comodel": "x_stock_picking",
+        "label": "ใบงาน",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "บริษัท",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "product.product",
+        "label": "สินค้า",
+        "required": true,
+        "ondelete": "restrict"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_uom_id",
+        "type": "many2one",
+        "comodel": "uom.uom",
+        "label": "หน่วยนับ"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_src_id",
+        "type": "many2one",
+        "comodel": "x_stock_location",
+        "label": "จากสถานที่",
+        "required": true,
+        "ondelete": "restrict"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_dest_id",
+        "type": "many2one",
+        "comodel": "x_stock_location",
+        "label": "ไปยังสถานที่",
+        "required": true,
+        "ondelete": "restrict"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_qty",
+        "type": "float",
+        "label": "จำนวน",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_state",
+        "type": "selection",
+        "label": "สถานะ",
+        "required": true,
+        "default": "draft",
+        "selection": [
+          [
+            "draft",
+            "ร่าง (Draft)"
+          ],
+          [
+            "confirmed",
+            "ยืนยัน (Confirmed)"
+          ],
+          [
+            "done",
+            "เสร็จสิ้น (Done)"
+          ],
+          [
+            "cancelled",
+            "ยกเลิก (Cancelled)"
+          ]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_qty_ok",
+        "type": "boolean",
+        "label": "จำนวนถูกต้อง",
+        "computeExpr": "x_qty > 0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_move",
+        "name": "x_company_ok",
+        "type": "boolean",
+        "label": "บริษัทตรงกัน",
+        "computeExpr": "x_company_id == x_picking_id.x_company_id && x_src_id.x_company_id == x_company_id && x_dest_id.x_company_id == x_company_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_move_ids",
+        "type": "one2many",
+        "comodel": "x_stock_move",
+        "inverseName": "x_picking_id",
+        "label": "รายการเคลื่อนไหว"
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_move_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_move warehouse user",
+          "model_name": "x_stock_move",
+          "group_id": {
+            "$ref": "group_warehouse_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_move_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_move warehouse manager",
+          "model_name": "x_stock_move",
+          "group_id": {
+            "$ref": "group_warehouse_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_move_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_move settings admin",
+          "model_name": "x_stock_move",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_x_stock_move_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_stock_move companies",
+          "model_name": "x_stock_move",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_stock_quant",
+        "description": "Stock quants"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "product.product",
+        "label": "สินค้า",
+        "required": true,
+        "ondelete": "restrict"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_location_id",
+        "type": "many2one",
+        "comodel": "x_stock_location",
+        "label": "สถานที่จัดเก็บ",
+        "required": true,
+        "ondelete": "restrict"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "บริษัท",
+        "computeExpr": "x_location_id.x_company_id",
+        "store": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_quantity",
+        "type": "float",
+        "label": "จำนวนคงเหลือ",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_reserved_quantity",
+        "type": "float",
+        "label": "จำนวนจอง",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_key",
+        "type": "char",
+        "label": "รหัสอ้างอิงสต็อก",
+        "unique": true,
+        "computeExpr": "x_product_id + ':' + x_location_id",
+        "store": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_negative_ok",
+        "type": "boolean",
+        "label": "อนุญาตติดลบ",
+        "computeExpr": "x_location_id.x_usage != 'internal' || x_location_id.x_allow_negative",
+        "store": true
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_quant_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_quant warehouse user",
+          "model_name": "x_stock_quant",
+          "group_id": {
+            "$ref": "group_warehouse_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_quant_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_quant warehouse manager",
+          "model_name": "x_stock_quant",
+          "group_id": {
+            "$ref": "group_warehouse_manager"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_x_stock_quant_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_stock_quant settings admin",
+          "model_name": "x_stock_quant",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_x_stock_quant_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_stock_quant companies",
+          "model_name": "x_stock_quant",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_stock_quant",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_stock_quant",
+          "engine_fields": [
+            "x_quantity",
+            "x_reserved_quantity"
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_stock_picking",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_stock_picking",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "engine_fields": [
+            "x_name"
+          ],
+          "locks": [
+            {
+              "states": [
+                "done",
+                "cancelled"
+              ],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": [
+                "x_move_ids"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_stock_move",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_stock_move",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": [
+                "done",
+                "cancelled"
+              ],
+              "writable": [],
+              "unlink": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_receipt",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Stock receipts",
+          "code": "th_inv.picking.receipt",
+          "prefix": "WH/IN/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "company_id": {
+            "$param": "company"
+          }
+        },
+        "perCompany": true,
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_delivery",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Stock deliveries",
+          "code": "th_inv.picking.delivery",
+          "prefix": "WH/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "company_id": {
+            "$param": "company"
+          }
+        },
+        "perCompany": true,
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_internal",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Stock internal transfers",
+          "code": "th_inv.picking.internal",
+          "prefix": "WH/INT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "company_id": {
+            "$param": "company"
+          }
+        },
+        "perCompany": true,
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "transition_picking_confirm",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "confirm",
+          "from": [
+            "draft"
+          ],
+          "to": "confirmed",
+          "checks": [
+            {
+              "expr": "x_move_ids.count() > 0",
+              "message": "Picking must have at least one stock move"
+            },
+            {
+              "expr": "x_move_ids.all('x_qty_ok')",
+              "message": "Move quantity must be positive"
+            },
+            {
+              "expr": "x_move_ids.all('x_company_ok')",
+              "message": "Move and location companies must match picking company"
+            }
+          ],
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "x_picking_type == 'receipt' ? 'th_inv.picking.receipt' : (x_picking_type == 'delivery' ? 'th_inv.picking.delivery' : 'th_inv.picking.internal')",
+              "date": "x_date",
+              "company": "x_company_id",
+              "strictCompany": true
+            },
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": {
+                "x_state": "'confirmed'"
+              }
+            }
+          ],
+          "groups": [
+            "th_inv.warehouse_user",
+            "th_inv.warehouse_manager"
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_picking_validate",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "validate",
+          "from": [
+            "draft",
+            "confirmed"
+          ],
+          "to": "done",
+          "already": "skip",
+          "checks": [
+            {
+              "expr": "x_move_ids.count() > 0",
+              "message": "Picking must have at least one stock move"
+            },
+            {
+              "expr": "x_move_ids.all('x_qty_ok')",
+              "message": "Move quantity must be positive"
+            },
+            {
+              "expr": "x_move_ids.all('x_company_ok')",
+              "message": "Move and location companies must match picking company"
+            }
+          ],
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "x_picking_type == 'receipt' ? 'th_inv.picking.receipt' : (x_picking_type == 'delivery' ? 'th_inv.picking.delivery' : 'th_inv.picking.internal')",
+              "date": "x_date",
+              "company": "x_company_id",
+              "strictCompany": true
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_quant",
+              "entries": [
+                {
+                  "key": {
+                    "x_product_id": "line.x_product_id",
+                    "x_location_id": "line.x_src_id"
+                  },
+                  "deltas": {
+                    "x_quantity": "-line.x_qty"
+                  }
+                },
+                {
+                  "key": {
+                    "x_product_id": "line.x_product_id",
+                    "x_location_id": "line.x_dest_id"
+                  },
+                  "deltas": {
+                    "x_quantity": "line.x_qty"
+                  }
+                }
+              ],
+              "checks": [
+                {
+                  "expr": "balance.x_quantity >= 0 || balance.x_negative_ok",
+                  "message": "Insufficient stock: negative stock is not allowed at this location"
+                }
+              ]
+            },
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": {
+                "x_state": "'done'"
+              }
+            }
+          ],
+          "groups": [
+            "th_inv.warehouse_user",
+            "th_inv.warehouse_manager"
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_picking_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "cancel",
+          "from": [
+            "draft",
+            "confirmed"
+          ],
+          "to": "cancelled",
+          "effects": [
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": {
+                "x_state": "'cancelled'"
+              }
+            }
+          ],
+          "groups": [
+            "th_inv.warehouse_user",
+            "th_inv.warehouse_manager"
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_th_inv_picking_confirm",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_inv.picking_confirm",
+          "model_name": "x_stock_picking",
+          "type": "transition",
+          "transition": "confirm"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_th_inv_picking_confirm",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_stock_picking",
+          "action": "th_inv.picking_confirm",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_th_inv_picking_validate",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_inv.picking_validate",
+          "model_name": "x_stock_picking",
+          "type": "transition",
+          "transition": "validate"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_th_inv_picking_validate",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_stock_picking",
+          "action": "th_inv.picking_validate",
+          "guard": "x_state == 'draft' || x_state == 'confirmed'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_th_inv_picking_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_inv.picking_cancel",
+          "model_name": "x_stock_picking",
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_th_inv_picking_cancel",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_stock_picking",
+          "action": "th_inv.picking_cancel",
+          "guard": "x_state == 'draft' || x_state == 'confirmed'"
+        }
+      }
+    }
+  ]
+}
