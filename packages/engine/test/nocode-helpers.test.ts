@@ -1,24 +1,22 @@
 /**
- * T34b: NX-Expr helpers for no-code apps: sequence_next (GAP-SEQ-1), pricelist_price / uom_convert /
- * tax_compute (GAP-PRIM-1) and relational paths in server-action expressions (GAP-REL-1).
+ * T34b: NX-Expr helpers for no-code apps: sequence_next (GAP-SEQ-1) and relational paths in
+ * server-action expressions (GAP-REL-1). (The GAP-PRIM-1 pricing/unit/tax helpers left the engine
+ * with the business modules.)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   AccessError, ButtonService, ModuleCatalog, PgliteTenantManager, ServerActionService, baseModule, evaluateEnvExpression, isImpureHelper,
   type Env, type ModuleManifest, type TenantHandle,
 } from '../src/index.js';
-import { accountCoreModule } from '../src/account-core/manifest.js';
-import { productModule } from '../src/product/index.js';
-import { uomModule } from '../src/uom/index.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
 const testModule: ModuleManifest = {
-  name: 'ncs_helpers', version: '1.0.0', summary: 'helper tests', depends: ['product', 'account_core'],
+  name: 'ncs_helpers', version: '1.0.0', summary: 'helper tests', depends: ['base'],
   models: [{
     name: 'ncs.order', origin: 'module', fields: {
       name: { type: 'char', defaultExpr: "sequence_next('ncs.order')" },
       partner_id: { type: 'many2one', comodel: 'res.partner' },
-      product_id: { type: 'many2one', comodel: 'product.product' },
+      product_id: { type: 'many2one', comodel: 'ncs.item' },
       sequence_id: { type: 'many2one', comodel: 'ir.sequence' },
       note: { type: 'char' },
       price: { type: 'float' },
@@ -35,12 +33,16 @@ const testModule: ModuleManifest = {
       secret: { type: 'boolean' },
     },
   }, {
+    // inline stand-in for a catalog item (no business module in core)
+    name: 'ncs.item', origin: 'module', fields: { name: { type: 'char' }, default_code: { type: 'char' } },
+  }, {
     name: 'ncs.locked', origin: 'module', fields: { name: { type: 'char' }, note: { type: 'char' } },
     onchange: { name: "[['note', name]]" },
   }],
   access: [
     { model: 'ncs.order', group: 'base.group_user', perms: all },
     { model: 'ncs.line', group: 'base.group_user', perms: all },
+    { model: 'ncs.item', group: 'base.group_user', perms: all },
     { model: 'ncs.locked', group: 'base.group_system', perms: all },
   ],
   rules: [{ name: 'ncs_line_public', model: 'ncs.line', groups: ['base.group_user'], perms: all, domain: [['secret', '=', false]] }],
@@ -53,7 +55,7 @@ let user: Env;
 const ids: Record<string, number> = {};
 
 beforeAll(async () => {
-  manager = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule, uomModule, productModule, accountCoreModule, testModule]) });
+  manager = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule, testModule]) });
   handle = await manager.create('nocode-helpers', ['ncs_helpers']);
   root = handle.env({ uid: 1 });
   const add = async (model: string, values: Record<string, unknown>) => (await root.model(model).create(values)).ids[0]!;
@@ -71,17 +73,7 @@ beforeAll(async () => {
   ids.seqGlobal = await add('ir.sequence', { name: 'Orders', code: 'ncs.order', prefix: 'SO/%(year)s/', padding: 5, use_date_range: true, date_range_period: 'year' });
   ids.seqB = await add('ir.sequence', { name: 'Orders B', code: 'ncs.order', prefix: 'B/', padding: 3, company_id: ids.companyB });
 
-  const cat = await add('uom.category', { name: 'Unit' });
-  ids.unit = await add('uom.uom', { name: 'Units', category_id: cat, factor: 1, rounding: 1 });
-  ids.dozen = await add('uom.uom', { name: 'Dozens', category_id: cat, factor: 12, rounding: 0.01 });
-  const tmpl = await add('product.template', { name: 'Chair', uom_id: ids.unit, currency_id: ids.usd, list_price: 120 });
-  ids.chair = await add('product.product', { name: 'Chair', product_tmpl_id: tmpl, default_code: 'CHAIR' });
-  ids.vip = await add('product.pricelist', { name: 'VIP', currency_id: ids.usd });
-  await add('product.pricelist.item', { name: 'VIP chair', pricelist_id: ids.vip, product_id: ids.chair, compute_price: 'fixed', amount: 100 });
-  ids.promo = await add('product.pricelist', { name: 'Promo', currency_id: ids.usd });
-  await add('product.pricelist.item', { name: '10% off', pricelist_id: ids.promo, compute_price: 'percentage', amount: 10 });
-  ids.vat7 = await add('account.tax', { name: 'VAT 7%', amount_type: 'percent', amount: 7 });
-  ids.eco = await add('account.tax', { name: 'Eco', amount_type: 'fixed', amount: 0.5 });
+  ids.chair = await add('ncs.item', { name: 'Chair', default_code: 'CHAIR' });
   ids.partner = await add('res.partner', { name: 'Acme', email: 'a@acme.example' });
 }, 120_000);
 afterAll(() => manager.closeAll());
@@ -125,39 +117,6 @@ describe('sequence_next (GAP-SEQ-1)', () => {
   });
 });
 
-describe('pricing, unit and tax primitives (GAP-PRIM-1)', () => {
-  it('pricelist_price quotes fixed and percentage rules, per unit of measure, with the caller access', async () => {
-    expect(await evaluateEnvExpression(user, `pricelist_price(${ids.vip}, ${ids.chair}, 2)`)).toBe(100);
-    expect(await evaluateEnvExpression(user, `pricelist_price(${ids.promo}, ${ids.chair}, 1)`)).toBe(108);
-    expect(await evaluateEnvExpression(user, `pricelist_price(${ids.vip}, ${ids.chair}, 1, null, ${ids.dozen})`)).toBe(1200);
-    expect(await evaluateEnvExpression(user, `pricelist_price(null, ${ids.chair}, 1)`)).toBe(120);
-    expect(await evaluateEnvExpression(user, `pricelist_price(false, ${ids.chair}, 1, null, ${ids.dozen})`)).toBe(1440);
-    await expect(evaluateEnvExpression(user, `pricelist_price(${ids.vip}, 999999, 1)`)).rejects.toThrow();
-    expect(isImpureHelper('pricelist_price')).toBe(true);
-  });
-
-  it('uom_convert converts within a category and rounds to the target unit', async () => {
-    expect(await evaluateEnvExpression(user, `uom_convert(2, ${ids.dozen}, ${ids.unit})`)).toBe(24);
-    expect(await evaluateEnvExpression(user, `uom_convert(7, ${ids.unit}, ${ids.dozen})`)).toBe(0.58);
-    const other = (await root.model('uom.category').create({ name: 'Weight' })).ids[0]!;
-    const kg = (await root.model('uom.uom').create({ name: 'kg', category_id: other })).ids[0]!;
-    await expect(evaluateEnvExpression(user, `uom_convert(1, ${ids.unit}, ${kg})`)).rejects.toThrow(/different categories/);
-    expect(isImpureHelper('uom_convert')).toBe(true);
-  });
-
-  it('tax_compute returns currency-rounded untaxed / tax / total', async () => {
-    expect(await evaluateEnvExpression(user, `tax_compute([${ids.vat7}], 100, 2)`)).toEqual({ untaxed: 200, tax: 14, total: 214 });
-    expect(await evaluateEnvExpression(user, `tax_compute([${ids.vat7}, ${ids.eco}], 33.333, 3, ${ids.chair}, ${ids.partner}, ${ids.usd})`))
-      .toEqual({ untaxed: 100, tax: 8.5, total: 108.5 });
-    expect(await evaluateEnvExpression(user, 'tax_compute([], 10, 1)')).toEqual({ untaxed: 10, tax: 0, total: 10 });
-    expect(await evaluateEnvExpression(user, `tax_compute([${ids.vat7}], 10, 0)`)).toEqual({ untaxed: 0, tax: 0, total: 0 });
-    expect(await evaluateEnvExpression(user, `tax_compute([${ids.vat7}], 405, 1)`)).toMatchObject({ tax: 28.35 });
-    await expect(evaluateEnvExpression(user, "tax_compute('x', 1, 1)")).rejects.toThrow(/tax ids/);
-    await expect(evaluateEnvExpression(user, 'tax_compute([999999], 1, 1)')).rejects.toThrow();
-    expect(isImpureHelper('tax_compute')).toBe(true);
-  });
-});
-
 describe('relational paths in action expressions (GAP-REL-1)', () => {
   it('follows many2one fields with the caller access in update_record values and button guards', async () => {
     const id = (await user.model('ncs.order').create({ partner_id: ids.partner, product_id: ids.chair, name: 'R' })).ids[0]!;
@@ -167,11 +126,11 @@ describe('relational paths in action expressions (GAP-REL-1)', () => {
       values: {
         note: "partner_id.name + ' / ' + product_id.default_code + ' #' + partner_id.id",
         // a bare many2one in another value expression stays the raw id
-        price: `pricelist_price(${ids.vip}, product_id, 1)`,
+        price: 'product_id',
       },
     });
     await new ServerActionService(user).run('ncs.describe', { model: 'ncs.order', ids: [id] });
-    expect((await root.model('ncs.order').browse(id).read(['note', 'price']))[0]).toMatchObject({ note: `Acme / CHAIR #${ids.partner}`, price: 100 });
+    expect((await root.model('ncs.order').browse(id).read(['note', 'price']))[0]).toMatchObject({ note: `Acme / CHAIR #${ids.partner}`, price: ids.chair });
 
     await actions.define({ key: 'ncs.guarded', model: 'ncs.order', type: 'update_record', values: { note: "'guarded'" } });
     await new ButtonService(root).define({ model: 'ncs.order', action: 'ncs.guarded', guard: "partner_id.name == 'Acme' and record.product_id.name == 'Chair'" });

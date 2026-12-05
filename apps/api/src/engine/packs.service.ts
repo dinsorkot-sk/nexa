@@ -34,6 +34,15 @@ function nestsDeeperThan(value: unknown, max: number): boolean {
   return false;
 }
 const MAX_ARCH_DEPTH = 16;
+/** Pack file names in PACK_DIR; none when the directory is absent (no built-in packs shipped). */
+async function packFiles(): Promise<string[]> {
+  try {
+    return await readdir(PACK_DIR);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
 const packVersion = z.string().max(40).regex(/^[0-9]+(\.[0-9]+){0,3}$/);
 const packSearch = z.strictObject({ model: modelName, domain: z.array(z.unknown()).max(20) });
 
@@ -285,7 +294,7 @@ export class PacksService {
   private readonly applyLocks = new Map<string, Promise<void>>();
 
   async list(): Promise<PackSummary[]> {
-    const files = (await readdir(PACK_DIR)).filter((f) => f.endsWith('.json')).sort();
+    const files = (await packFiles()).filter((f) => f.endsWith('.json')).sort();
     const packs = await Promise.all(files.map(async (f) => this.parse(await readFile(join(PACK_DIR, f), 'utf8'), f)));
     return packs.map(({ name, version, title, description, modules, params }) => ({ name, version, title, description, modules, params }));
   }
@@ -293,7 +302,7 @@ export class PacksService {
   async load(name: string): Promise<StarterPack> {
     if (!PACK_NAME.test(name)) throw new ValidationError(`Unknown starter pack '${name}'`);
     const file = `${name.replace(/_/g, '-')}.json`;
-    if (!(await readdir(PACK_DIR)).includes(file)) throw new ValidationError(`Unknown starter pack '${name}'`);
+    if (!(await packFiles()).includes(file)) throw new ValidationError(`Unknown starter pack '${name}'`);
     const pack = this.parse(await readFile(join(PACK_DIR, file), 'utf8'), file);
     if (pack.name !== name) throw new ValidationError(`Starter pack file '${file}' declares '${pack.name}'`);
     return pack;
