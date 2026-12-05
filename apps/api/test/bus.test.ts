@@ -82,7 +82,7 @@ beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'test');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
   vi.stubEnv('NEXA_TENANTS', TENANT);
-  vi.stubEnv('NEXA_MODULES', 'base,contacts,mail');
+  vi.stubEnv('NEXA_MODULES', 'base,mail');
   vi.stubEnv('NEXA_DEV_AUTH', '1');
   vi.stubEnv('NEXA_BUS_MAX_PER_USER', '2');
   vi.stubEnv('NEXA_BUS_HEARTBEAT_MS', '100');

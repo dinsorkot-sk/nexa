@@ -42,6 +42,11 @@ metadata and records, not code, so it should stay within the no-code surfaces AD
     administrator fixes the cause and applies again.
 - **Proof.** `apps/api/test/th-pack.suite.ts` applies `th_accounting` to an empty tenant, re-applies it,
   and runs the Thai journeys. It runs on PGlite and on real PostgreSQL.
+- **Update (2026-12, generic engine).** The Thai packs (`th_accounting`, `th_purchasing`,
+  `th_inventory`) and their suites were removed together with the business modules they installed.
+  The pack mechanism stays; it is now proven on business-neutral inline packs
+  (`apps/api/test/fixtures/role-pack.ts` in `pack-menus` and `ui-buttons`, plus `pack-views` and
+  `pack-resume`). No pack is shipped; see `apps/api/packs/README.md`.
 
 ## Consequences
 

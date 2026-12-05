@@ -1,8 +1,8 @@
 /**
  * T33 no-code proof: a Sales/CRM app built only through the surfaces a tenant administrator has
- * (Studio API, ir.* records, mail/report/product/uom/tax records, NX-Expr, sandboxed scripts) over
- * HTTP, then used by sales users. Platform modules (base, mail, report, uom, product, account_core)
- * are installed; no application module or engine code is written.
+ * (Studio API, ir.* records, mail/report records, NX-Expr, sandboxed scripts) over HTTP, then used by
+ * sales users. Only the platform modules (base, mail, report) are installed; products, taxes and VIP
+ * pricing are Studio models and fields too. No application module or engine code is written.
  *
  * Test-harness-only steps (not tenant configuration): user passwords are provisioned through
  * AuthService (there is no HTTP endpoint for it), the SMTP transport and the PDF renderer are stubbed,
@@ -128,7 +128,7 @@ beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'production');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
   vi.stubEnv('NEXA_TENANTS', TENANT);
-  vi.stubEnv('NEXA_MODULES', 'base,mail,report,uom,product,account_core');
+  vi.stubEnv('NEXA_MODULES', 'base,mail,report');
   vi.stubEnv('NEXA_BUS_HEARTBEAT_MS', '100');
   app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   await app.listen(0, '127.0.0.1');
@@ -175,23 +175,23 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     }
     ids.admin = (await searchRead('res.users', [['login', '=', 'admin']], ['id']))[0]!.id as number;
 
-    // units, products, pricelist, taxes (T30 primitives configured as data)
-    const unitCat = await create('uom.category', { name: 'Unit' });
-    ids.uomUnit = await create('uom.uom', { name: 'Units', category_id: unitCat, factor: 1, rounding: 1 });
-    ids.uomDozen = await create('uom.uom', { name: 'Dozens', category_id: unitCat, factor: 12, rounding: 1 });
-    const tmplChair = await create('product.template', { name: 'Office Chair', uom_id: ids.uomUnit, currency_id: ids.usd, list_price: 120 });
-    const tmplDesk = await create('product.template', { name: 'Standing Desk', uom_id: ids.uomUnit, currency_id: ids.usd, list_price: 450 });
-    ids.chair = await create('product.product', { name: 'Office Chair', product_tmpl_id: tmplChair, default_code: 'CHAIR' });
-    ids.desk = await create('product.product', { name: 'Standing Desk', product_tmpl_id: tmplDesk, default_code: 'DESK' });
-    ids.pricelistVip = await create('product.pricelist', { name: 'VIP', currency_id: ids.usd });
-    await create('product.pricelist.item', { name: 'VIP chair', pricelist_id: ids.pricelistVip, product_id: ids.chair, compute_price: 'fixed', amount: 100 });
-    ids.vat7 = await create('account.tax', { name: 'VAT 7%', amount_type: 'percent', amount: 7 });
-
-    // the platform primitive itself works through RPC (reference values for the no-code app below)
-    const quote = await ok('model/product.pricelist/call/quote', { ids: [ids.pricelistVip], args: [{ productId: ids.chair, quantity: 2 }] });
-    expect(quote.result).toMatchObject({ unitPrice: 100, currencyId: ids.usd });
-    const taxes = await ok('model/account.tax/call/compute', { ids: [ids.vat7], args: [100, ids.usd, 2] });
-    expect(taxes.result).toMatchObject({ totalExcludingTax: 200, totalTax: 14, totalIncludingTax: 214 });
+    // master data as Studio models (no business module in core): products with a list and a VIP price, taxes with a rate
+    await ok('studio/model', { name: 'x_product', description: 'Product' });
+    await studioField('x_product', 'x_name', { type: 'char', label: 'Name', required: true });
+    await studioField('x_product', 'x_default_code', { type: 'char', label: 'Internal Reference' });
+    await studioField('x_product', 'x_list_price', { type: 'float', label: 'Sales Price', digits: 'Product Price' });
+    await studioField('x_product', 'x_vip_price', { type: 'float', label: 'VIP Price', digits: 'Product Price' });
+    await ok('studio/rec-name', { model: 'x_product', field: 'x_name' });
+    await ok('studio/model', { name: 'x_tax', description: 'Tax' });
+    await studioField('x_tax', 'x_name', { type: 'char', label: 'Name', required: true });
+    await studioField('x_tax', 'x_rate', { type: 'float', label: 'Rate (%)' });
+    await ok('studio/rec-name', { model: 'x_tax', field: 'x_name' });
+    for (const model of ['x_product', 'x_tax']) {
+      await create('ir.model.access', { name: `${model} sales read`, model_name: model, group_id: ids.groupSales, perm_read: true });
+    }
+    ids.chair = await create('x_product', { x_name: 'Office Chair', x_default_code: 'CHAIR', x_list_price: 120, x_vip_price: 100 });
+    ids.desk = await create('x_product', { x_name: 'Standing Desk', x_default_code: 'DESK', x_list_price: 450 });
+    ids.vat7 = await create('x_tax', { x_name: 'VAT 7%', x_rate: 7 });
   });
 
   it('models x_sale_order / x_sale_order_line with Studio: fields, mixins, tracking, precision, expressions', async () => {
@@ -201,8 +201,8 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     await ok('studio/mixin/attach', { model: ORDER, mixin: 'mail.thread' });
     await ok('studio/mixin/attach', { model: ORDER, mixin: 'mail.activity.mixin' });
 
-    // partner pricelist lives on the partner (Studio field on a module model)
-    await studioField('res.partner', 'x_pricelist_id', { type: 'many2one', comodel: 'product.pricelist', label: 'Pricelist' });
+    // VIP pricing is a flag on the partner (Studio field on a module model)
+    await studioField('res.partner', 'x_vip', { type: 'boolean', label: 'VIP customer' });
 
     // ---- order header ----
     // numbered from the ir.sequence on create (sequence_next, GAP-SEQ-1 closed)
@@ -214,7 +214,7 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
       selection: [['draft', 'Quotation'], ['sent', 'Quotation Sent'], ['sale', 'Sales Order'], ['done', 'Locked'], ['cancel', 'Cancelled']],
     });
     await studioField(ORDER, 'x_currency_id', { type: 'many2one', comodel: 'res.currency', label: 'Currency' });
-    await studioField(ORDER, 'x_pricelist_id', { type: 'many2one', comodel: 'product.pricelist', label: 'Pricelist' });
+    await studioField(ORDER, 'x_vip', { type: 'boolean', label: 'VIP pricing' });
     await studioField(ORDER, 'x_company_id', { type: 'many2one', comodel: 'res.company', label: 'Company', defaultExpr: 'company.id' });
     await studioField(ORDER, 'x_user_id', { type: 'many2one', comodel: 'res.users', label: 'Salesperson', defaultExpr: 'user.id' });
     await studioField(ORDER, 'x_note', { type: 'text', label: 'Terms and conditions' });
@@ -225,23 +225,22 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
 
     // ---- order line ----
     await studioField(LINE, 'x_order_id', { type: 'many2one', comodel: ORDER, label: 'Order', required: true });
-    await studioField(LINE, 'x_product_id', { type: 'many2one', comodel: 'product.product', label: 'Product', required: true });
+    await studioField(LINE, 'x_product_id', { type: 'many2one', comodel: 'x_product', label: 'Product', required: true });
     await studioField(LINE, 'x_name', { type: 'char', label: 'Description' });
     await studioField(LINE, 'x_qty', { type: 'float', label: 'Quantity', digits: 'Product Unit of Measure' });
-    await studioField(LINE, 'x_uom_id', { type: 'many2one', comodel: 'uom.uom', label: 'Unit' });
     await studioField(LINE, 'x_price_unit', { type: 'float', label: 'Unit Price', digits: 'Product Price' });
     await studioField(LINE, 'x_discount', { type: 'float', label: 'Discount (%)', digits: 'Discount' });
-    await studioField(LINE, 'x_tax_ids', { type: 'many2many', comodel: 'account.tax', label: 'Taxes' });
+    await studioField(LINE, 'x_tax_ids', { type: 'many2many', comodel: 'x_tax', label: 'Taxes' });
     // stored NX-Expr compute over local scalars (T18); pure round() is allowed in stored computes
     await studioField(LINE, 'x_price_subtotal', {
       type: 'float', label: 'Subtotal', store: true, computeExpr: 'round((x_qty or 0) * (x_price_unit or 0) * (1 - (x_discount or 0) / 100), 2)',
     });
     // non-stored compute may traverse relations (read with the caller's access)
-    await studioField(LINE, 'x_product_code', { type: 'char', label: 'Internal Reference', computeExpr: 'x_product_id.default_code' });
-    // line tax through the account.tax primitive (tax_compute, GAP-PRIM-1); non-stored because it reads tax records
+    await studioField(LINE, 'x_product_code', { type: 'char', label: 'Internal Reference', computeExpr: 'x_product_id.x_default_code' });
+    // line tax from the rates of the line's tax records; non-stored because it reads the tax records
     await studioField(LINE, 'x_price_tax', {
       type: 'float', label: 'Tax',
-      computeExpr: "[tax_compute(x_tax_ids, (x_price_unit or 0) * (1 - (x_discount or 0) / 100), x_qty or 0, x_product_id, x_order_id.x_partner_id, x_order_id.x_currency_id)].sum('tax')",
+      computeExpr: "round((x_price_unit or 0) * (1 - (x_discount or 0) / 100) * (x_qty or 0) * x_tax_ids.sum('x_rate') / 100, 2)",
     });
     // the order's lines (one2many, GAP-O2M-1 closed); the inverse must be a many2one back to the order
     expectRejected(await post('studio/field', { model: ORDER, name: 'x_bad_ids', type: 'one2many', comodel: LINE, inverseName: 'x_product_id' }, tokens.admin!), /must be a stored many2one/);
@@ -252,14 +251,14 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     await ok('studio/expressions', {
       model: LINE,
       // description from product as an onchange (probed below: the onchange draft still holds ids only, GAP-REL-1)
-      onchange: { x_product_id: "[['x_name', x_product_id.name]]" },
+      onchange: { x_product_id: "[['x_name', x_product_id.x_name]]" },
       constraints: [{ name: 'x_discount_range', expression: '(x_discount or 0) >= 0 and (x_discount or 0) <= 100', fields: ['x_discount'], message: 'Discount must be between 0 and 100' }],
     });
 
     // ---- probes of what Studio cannot express (asserted so a fix flips the test) ----
     // GAP-COMP-1 closed (T35a): stored computes may depend on relational paths
     const storedRelational = await post('studio/field', {
-      model: LINE, name: 'x_list_price', type: 'float', store: true, computeExpr: 'x_product_id.product_tmpl_id.list_price',
+      model: LINE, name: 'x_list_price', type: 'float', store: true, computeExpr: 'x_product_id.x_list_price',
     }, tokens.admin!);
     expect(storedRelational.status, JSON.stringify(storedRelational.body)).toBe(200);
     // GAP-COMP-2 (kept): a precision NAME / currency is tenant data, so float_round / currency_round stay impure in stored computes
@@ -315,21 +314,20 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     });
 
     const action = (values: Json) => create('ir.actions.server', values);
-    // --- partner -> pricelist: declarative, the action expression follows the many2one (GAP-REL-1 closed) ---
+    // --- partner -> VIP pricing: declarative, the action expression follows the many2one (GAP-REL-1 closed) ---
     await action({
-      key: 'ncs.order_pricelist', name: 'Pricelist from customer', model_name: ORDER, type: 'update_record',
-      values_json: JSON.stringify({ x_pricelist_id: 'x_partner_id.x_pricelist_id' }),
+      key: 'ncs.order_pricelist', name: 'VIP pricing from customer', model_name: ORDER, type: 'update_record',
+      values_json: JSON.stringify({ x_vip: 'x_partner_id.x_vip' }),
     });
-    // --- line defaults: description, unit and unit price from the pricelist primitive (GAP-PRIM-1 closed) ---
+    // --- line defaults: description and unit price (VIP price for VIP orders, else list price) from the product ---
     await action({
       key: 'ncs.line_defaults', name: 'Line defaults from product', model_name: LINE, type: 'update_record', values_json: JSON.stringify({
-        x_name: 'x_name or x_product_id.name',
-        x_uom_id: 'x_uom_id or x_product_id.product_tmpl_id.uom_id',
-        x_price_unit: 'x_price_unit or pricelist_price(x_order_id.x_pricelist_id, x_product_id, x_qty or 0, x_order_id.x_date, x_uom_id)',
+        x_name: 'x_name or x_product_id.x_name',
+        x_price_unit: 'x_price_unit or ((x_order_id.x_vip and x_product_id.x_vip_price) ? x_product_id.x_vip_price : x_product_id.x_list_price)',
       }),
     });
     // --- order totals from its lines: still a script, because a line change must write the order and stored
-    //     relational computes are not allowed (GAP-COMP-1); the line tax comes from tax_compute (x_price_tax) ---
+    //     relational computes are not allowed (GAP-COMP-1); the line tax comes from x_price_tax ---
     await action({
       key: 'ncs.order_totals', name: 'Recompute order totals', model_name: LINE, type: 'script', code: `
         const round2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
@@ -383,30 +381,28 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     });
   });
 
-  it('lets a salesperson create a quotation: defaults, partner pricelist, line pricing, subtotals and totals', async () => {
+  it('lets a salesperson create a quotation: defaults, partner VIP pricing, line pricing, subtotals and totals', async () => {
     const alice = tokens.alice!;
-    ids.customer = await create('res.partner', { name: 'Acme Corp', email: 'buyer@acme.example', x_pricelist_id: ids.pricelistVip }, alice);
+    ids.customer = await create('res.partner', { name: 'Acme Corp', email: 'buyer@acme.example', x_vip: true }, alice);
     ids.customer2 = await create('res.partner', { name: 'Globex', email: 'buyer@globex.example' }, alice);
 
     const defaults = (await ok(`model/${ORDER}/default_get`, { fields: ['x_state', 'x_user_id', 'x_company_id', 'x_currency_id', 'x_date'] }, alice)).values as Json;
     expect(defaults).toMatchObject({ x_state: 'draft', x_user_id: ids.alice, x_company_id: ids.companyA, x_currency_id: ids.usd, x_date: today() });
 
     ids.order = await create(ORDER, { x_partner_id: ids.customer }, alice);
-    let order = await read(ORDER, ids.order, ['x_state', 'x_user_id', 'x_company_id', 'x_currency_id', 'x_pricelist_id', 'x_date'], alice);
-    expect(order).toMatchObject({ x_state: 'draft', x_user_id: ids.alice, x_company_id: ids.companyA, x_currency_id: ids.usd, x_pricelist_id: ids.pricelistVip });
+    let order = await read(ORDER, ids.order, ['x_state', 'x_user_id', 'x_company_id', 'x_currency_id', 'x_vip', 'x_date'], alice);
+    expect(order).toMatchObject({ x_state: 'draft', x_user_id: ids.alice, x_company_id: ids.companyA, x_currency_id: ids.usd, x_vip: true });
     // the order reference is drawn from the ir.sequence by the x_name default (GAP-SEQ-1 closed)
     expect((await read(ORDER, ids.order, ['x_name'], alice)).x_name).toBe(`SO/${year()}/0001`);
 
-    // onchange probe: server actions now follow relations (GAP-REL-1), but the onchange draft is still flat,
-    // so the product name is not reachable from an onchange expression (GAP-REL-2)
+    // onchange now follows relations (GAP-REL-2 closed), so the product name is reachable from an onchange expression
     const change = await ok(`model/${LINE}/onchange`, { values: { x_order_id: ids.order, x_product_id: ids.chair }, field: 'x_product_id' }, alice);
-    // the handler runs but resolves the name to null (and would blank a typed description)
-    expect(change.value).toEqual({ x_name: null });
+    expect(change.value).toEqual({ x_name: 'Office Chair' });
 
     ids.line1 = await create(LINE, { x_order_id: ids.order, x_product_id: ids.chair, x_qty: 2, x_tax_ids: [{ op: 'set', ids: [ids.vat7] }] }, alice);
     ids.line2 = await create(LINE, { x_order_id: ids.order, x_product_id: ids.desk, x_qty: 1, x_discount: 10, x_tax_ids: [{ op: 'set', ids: [ids.vat7] }] }, alice);
-    const line1 = await read(LINE, ids.line1, ['x_name', 'x_uom_id', 'x_price_unit', 'x_price_subtotal', 'x_product_code'], alice);
-    expect(line1).toMatchObject({ x_name: 'Office Chair', x_uom_id: ids.uomUnit, x_price_unit: 100, x_price_subtotal: 200, x_product_code: 'CHAIR' });
+    const line1 = await read(LINE, ids.line1, ['x_name', 'x_price_unit', 'x_price_subtotal', 'x_product_code'], alice);
+    expect(line1).toMatchObject({ x_name: 'Office Chair', x_price_unit: 100, x_price_subtotal: 200, x_product_code: 'CHAIR' });
     const line2 = await read(LINE, ids.line2, ['x_name', 'x_price_unit', 'x_price_subtotal'], alice);
     expect(line2).toMatchObject({ x_name: 'Standing Desk', x_price_unit: 450, x_price_subtotal: 405 });
     // the order lists its lines (one2many, GAP-O2M-1 closed)
@@ -415,9 +411,7 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     order = await read(ORDER, ids.order, ['x_amount_untaxed', 'x_amount_tax', 'x_amount_total'], alice);
     expect(order).toEqual(expect.objectContaining({ x_amount_untaxed: 605, x_amount_tax: 42.35, x_amount_total: 647.35 }));
 
-    // the line tax comes from the T30 tax primitive through tax_compute (GAP-PRIM-1 closed); same number as the RPC
-    const reference = await ok('model/account.tax/call/compute', { ids: [ids.vat7], args: [405, ids.usd, 1] }, alice);
-    expect(reference.result).toMatchObject({ totalTax: 28.35 });
+    // the line tax comes from the rates of its tax records: 7% of 405
     expect((await read(LINE, ids.line2, ['x_price_tax'], alice)).x_price_tax).toBe(28.35);
 
     // editing a line recomputes the stored subtotal and the order totals
@@ -431,8 +425,8 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     expect((await read(LINE, ids.line2, ['x_qty'], alice)).x_qty).toBe(1.235);
     await ok(`model/${LINE}/write`, { ids: [ids.line2], values: { x_qty: 1 } }, alice);
 
-    // a partner change refills the pricelist (on_change_fields automation) and is tracked in the chatter
-    await ok(`model/res.partner/write`, { ids: [ids.customer2], values: { x_pricelist_id: ids.pricelistVip } }, tokens.admin!);
+    // a partner change refills the VIP flag (on_change_fields automation) and is tracked in the chatter
+    await ok(`model/res.partner/write`, { ids: [ids.customer2], values: { x_vip: true } }, tokens.admin!);
     await ok(`model/${ORDER}/write`, { ids: [ids.order], values: { x_partner_id: ids.customer2 } }, alice);
     await ok(`model/${ORDER}/write`, { ids: [ids.order], values: { x_partner_id: ids.customer } }, alice);
     // chatter internals are Settings-only for direct reads (GAP-MAIL-2): inspected as the administrator
@@ -442,9 +436,8 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
 
   it('sends the quotation by email (template + T29 queue), prints it (T28) and runs the guarded state machine', async () => {
     const alice = tokens.alice!;
-    // "Send by email" is two client calls: queue the template, then the guarded state button (GAP-ACT-1);
-    // queueing a template mail is Settings-only, so the administrator queues it (GAP-MAIL-2)
-    const queued = expectStatus(await post(`mail/templates/${ids.template}/queue`, { recordId: ids.order, requestId: '6f1c1d8e-3c55-4c1e-9d55-0e0a7d1c0a33' }, tokens.admin!), 201);
+    // "Send by email" is two client calls: queue the template as the caller, then run the guarded state button (GAP-ACT-1)
+    const queued = expectStatus(await post(`mail/templates/${ids.template}/queue`, { recordId: ids.order, requestId: '6f1c1d8e-3c55-4c1e-9d55-0e0a7d1c0a33' }, alice), 201);
     expect(queued.messageId).toEqual(expect.any(Number));
     await ok(`model/${ORDER}/button`, { ids: [ids.order], action: 'ncs.mark_sent' }, alice);
     expect((await read(ORDER, ids.order, ['x_state'], alice)).x_state).toBe('sent');
@@ -624,14 +617,6 @@ describe('T33 no-code Sales app, built over HTTP by an administrator', { timeout
     await ok(`model/${ORDER}/write`, { ids: [orderId], values: { x_line_ids: [{ op: 'delete', id: lines[1] }] } }, tokens.admin!);
     expect((await read(ORDER, orderId, ['x_line_ids'], alice)).x_line_ids).toEqual([lines[0]]);
     ids.inlineOrder = orderId;
-  });
-
-  it('prices a line per dozen through the pricelist primitive with unit-of-measure conversion (GAP-PRIM-1)', async () => {
-    const alice = tokens.alice!;
-    const line = await create(LINE, { x_order_id: ids.inlineOrder, x_product_id: ids.chair, x_qty: 1, x_uom_id: ids.uomDozen }, alice);
-    // VIP fixed price 100 per unit -> 1200 per dozen; the description still comes from the product
-    expect(await read(LINE, line, ['x_name', 'x_uom_id', 'x_price_unit', 'x_price_subtotal'], alice))
-      .toMatchObject({ x_name: 'Office Chair', x_uom_id: ids.uomDozen, x_price_unit: 1200, x_price_subtotal: 1200 });
   });
 
   it('previews never draw numbers and onchange needs the model access (review)', async () => {

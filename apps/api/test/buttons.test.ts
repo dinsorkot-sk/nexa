@@ -15,10 +15,14 @@ let engine: EngineService;
 let companyId: number;
 let lockedId: number;
 
-async function post(path: string, body?: unknown, token?: string) {
+async function post(path: string, body?: unknown, token?: string, headers?: Record<string, string>) {
   const response = await fetch(new URL(`/api/${path}`, base), {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const content = await response.text();
@@ -95,5 +99,49 @@ describe('POST /api/model/:model/button', () => {
 
     // only registered action buttons can be invoked
     expect((await post('model/res.company/button', { ids: [companyId], action: 'btn.unknown' }, admin)).status).toBe(403);
+  });
+
+  it('enforces idempotency_key / Idempotency-Key and retries transient 40001 errors', async () => {
+    const admin = await session('admin', adminPassword);
+    const su = (await engine.tenant('btn')).env({ uid: 1 });
+    const [idemCoId] = (await su.model('res.company').create({ name: 'IdemCo' })).ids as number[];
+
+    const first = await post('model/res.company/button', { ids: [idemCoId], action: 'btn.close' }, admin, { 'Idempotency-Key': 'btn-idem-1' });
+    expect(first).toEqual({ status: 200, body: { result: true } });
+    expect(await companyName(idemCoId)).toBe('IdemCo (closed)');
+
+    // Replaying with the same key (via body or header) returns the cached result without re-running
+    const replay = await post('model/res.company/button', { ids: [idemCoId], action: 'btn.close', idempotency_key: 'btn-idem-1' }, admin);
+    expect(replay).toEqual({ status: 200, body: { result: true } });
+    expect(await companyName(idemCoId)).toBe('IdemCo (closed)');
+
+    // Reusing the key with a different payload fails with 422
+    const mismatch = await post('model/res.company/button', { ids: [companyId], action: 'btn.close', idempotency_key: 'btn-idem-1' }, admin);
+    expect(mismatch.status).toBe(422);
+
+    // Rolled-back failures do not persist an idempotency record
+    const failed = await post('model/res.company/button', { ids: [lockedId], action: 'btn.close', idempotency_key: 'btn-idem-rollback' }, admin);
+    expect(failed.status).toBe(422);
+    const rows = await (await engine.tenant('btn')).driver.query({
+      text: `SELECT 1 FROM nx_api_idempotency WHERE scope_key LIKE '%btn-idem-rollback'`, params: [],
+    });
+    expect(rows).toHaveLength(0);
+
+    // Bounded retry on SQLSTATE 40001 succeeds on retry
+    const origExecute = ButtonService.prototype.execute;
+    let calls = 0;
+    const spy = vi.spyOn(ButtonService.prototype, 'execute').mockImplementation(function (this: ButtonService, ...args) {
+      calls++;
+      if (calls === 1) return Promise.reject(Object.assign(new Error('could not serialize access'), { code: '40001' }));
+      return origExecute.apply(this, args);
+    });
+    try {
+      const retried = await post('model/res.company/button', { ids: [idemCoId], action: 'btn.close', idempotency_key: 'btn-idem-retry' }, admin);
+      expect(retried).toEqual({ status: 200, body: { result: true } });
+      expect(calls).toBe(2);
+      expect(await companyName(idemCoId)).toBe('IdemCo (closed) (closed)');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -598,13 +598,32 @@ export function isColumn(f: FieldDef): boolean {
   return true;
 }
 
+/** Installed modules of a model map built by a ModelRegistry with a module source. */
+const builtModules = new WeakMap<ReadonlyMap<string, ResolvedModel>, ReadonlySet<string>>();
+
+/** The installed-module set recorded for a map produced by `ModelRegistry.build()`, if any. */
+export function installedModulesOf(models: ReadonlyMap<string, ResolvedModel>): ReadonlySet<string> | undefined {
+  return builtModules.get(models);
+}
+
 export class ModelRegistry implements Registry {
   private current = new Map<string, ResolvedModel>();
+  private moduleSource?: () => Promise<Iterable<string>>;
 
   constructor(private readonly source: () => Promise<readonly ModelDef[]>) {}
 
   get models(): ReadonlyMap<string, ResolvedModel> {
     return this.current;
+  }
+
+  /** Installed catalog modules of the current map (see Registry.modules). */
+  get modules(): ReadonlySet<string> | undefined {
+    return builtModules.get(this.current);
+  }
+
+  /** Read the installed module names on every build (same transaction as the model source). */
+  setModuleSource(source: () => Promise<Iterable<string>>): void {
+    this.moduleSource = source;
   }
 
   get(name: string): ResolvedModel {
@@ -620,7 +639,9 @@ export class ModelRegistry implements Registry {
 
   /** Resolve the source into a new model map without installing it (throws on invalid defs). */
   async build(): Promise<Map<string, ResolvedModel>> {
-    return resolveModels(await this.source());
+    const map = resolveModels(await this.source());
+    if (this.moduleSource) builtModules.set(map, new Set(await this.moduleSource()));
+    return map;
   }
 
   /** Install a map previously produced by `build()` (atomic reference swap). */

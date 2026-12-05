@@ -72,7 +72,7 @@ describe('report definitions and rendering', () => {
   });
 
   it('registers a report module with readable internal definitions and admin-only writes', async () => {
-    expect(reportModule.depends).toContain('mail');
+    expect(reportModule.depends).toContain('base');
     await expect(user.model('ir.actions.report').browse(reportId!).write({ name: 'Changed' })).rejects.toThrow(AccessError);
     expect(await user.model('ir.actions.report').browse(reportId!).read(['name'])).toMatchObject([{ name: 'Document summary' }]);
   });
@@ -103,5 +103,23 @@ describe('report definitions and rendering', () => {
     expect(Buffer.from(result!.content, 'base64').toString()).toContain('%PDF-fake:<h1>');
     await expect(new ReportService(root, { render: async () => new Uint8Array([1, 2, 3, 4, 5]) })
       .render(reportId!, [readableId!], 'pdf')).rejects.toThrow(ValidationError);
+  });
+
+  it('provides mail.template and ir.actions.report when booting with base module only', async () => {
+    const baseOnlyMgr = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule]) });
+    try {
+      const baseTenant = await baseOnlyMgr.create('base-only-reports', ['base']);
+      const baseRoot = baseTenant.env({ uid: 1 });
+      expect(baseTenant.registry.models.has('mail.template')).toBe(true);
+      expect(baseTenant.registry.models.has('ir.actions.report')).toBe(true);
+      const [partnerId] = (await baseRoot.model('res.partner').create({ name: 'Base Only Co', email: 'base@example.test' })).ids;
+      const [repId] = (await baseRoot.model('ir.actions.report').create({
+        name: 'Partner Card', model_name: 'res.partner', body_html: '<p>{{ name }}</p>',
+      })).ids;
+      const [rendered] = await new ReportService(baseRoot).render(repId!, [partnerId!]);
+      expect(rendered).toMatchObject({ res_id: partnerId, format: 'html', content: '<p>Base Only Co</p>' });
+    } finally {
+      await baseOnlyMgr.closeAll();
+    }
   });
 });

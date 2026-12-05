@@ -1,5 +1,6 @@
 import { AccessError, type Domain, type DomainTerm } from '../contracts/index.js';
-import { evaluateExpression, parseExpression, type ExprNode } from '../expr/index.js';
+import { parseExpression, type ExprNode } from '../expr/index.js';
+import { evaluateAst } from '../expr/evaluate.js';
 
 interface RuleIdentity {
   uid: number;
@@ -58,21 +59,28 @@ function isNestedDomain(value: unknown): boolean {
   catch { return false; }
 }
 
-export function validateRuleExpression(source: string): void {
-  const ast = parseExpression(source, { maxLength: 2_000, maxTokens: 1_000, maxDepth: 32 });
+const ruleOptions = { maxLength: 2_000, maxTokens: 1_000, maxDepth: 32, maxSteps: 2_000, maxCollectionSize: 500 };
+
+function parseRuleExpression(source: string): ExprNode {
+  const ast = parseExpression(source, ruleOptions);
   validateAst(ast);
+  return ast;
 }
 
-export function evaluateRuleExpression(source: string, identity: RuleIdentity): Domain {
+export function validateRuleExpression(source: string): void {
+  parseRuleExpression(source);
+}
+
+export function evaluateRuleExpression(source: string, identity: RuleIdentity, deadline?: number): Domain {
   try {
-    validateRuleExpression(source);
-    const value = evaluateExpression(source, {
+    const ast = parseRuleExpression(source);
+    const value = evaluateAst(ast, {
       user: { id: identity.uid, company_id: identity.companyId ?? false },
       company: { id: identity.companyId ?? false },
       companies: identity.companyIds.map((id) => ({ id })),
       companyIds: [...identity.companyIds],
       context: { lang: 'en_US' },
-    }, { maxLength: 2_000, maxTokens: 1_000, maxDepth: 32, maxSteps: 2_000, timeoutMs: 5, maxCollectionSize: 500 });
+    }, ruleOptions, deadline);
     validateDomain(value);
     return value;
   } catch (error) {

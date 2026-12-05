@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Header, HttpCode, Inject, Param, Post, StreamableFile, UnauthorizedException, Req } from '@nestjs/common';
-import { AccessError, ButtonService, getAction, getMenus, getView, MailAliasService, MailQueueService, MailTemplateService, MetadataStore, receiveWebhook, ReportService, userSecurity, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type TenantHandle, type ViewNode } from '@nexa/engine';
+import { createHash } from 'node:crypto';
+import { Body, Controller, Get, Header, Headers, HttpCode, Inject, Param, Post, StreamableFile, UnauthorizedException, Req } from '@nestjs/common';
+import { AccessError, ButtonService, EngineError, ensureServiceTables, EnvImpl, getAction, getMenus, getView, installedModuleDefs, MailAliasService, MailQueueService, MailTemplateService, MetadataStore, ModelRegistry, ModuleService, receiveWebhook, RecordsetImpl, ReportService, userSecurity, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type FieldDef, type ModelDef, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode } from '@nexa/engine';
 import {
-  buttonRequestSchema, callRequestSchema, copyRequestSchema, createRequestSchema, defaultGetRequestSchema, fieldsGetRequestSchema,
+  buttonRequestSchema, callRequestSchema, copyRequestSchema, createRequestSchema, defaultGetRequestSchema, domainSchema, fieldsGetRequestSchema,
   nameSearchRequestSchema, onchangeRequestSchema, readGroupRequestSchema, readRequestSchema, searchCountRequestSchema,
   searchReadRequestSchema, unlinkRequestSchema, writeRequestSchema, type ModelRequestContext,
 } from '@nexa/shared';
@@ -66,6 +67,84 @@ const studioView = z.object({
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(80),
   type: z.enum(['list', 'form', 'search', 'gantt', 'map']),
   arch: viewNodeSchema,
+  draft: z.boolean().optional(),
+  revisionId: z.number().int().positive().optional(),
+});
+type StudioViewRequest = z.infer<typeof studioView>;
+type DraftSnapshot = NonNullable<Awaited<ReturnType<MetadataStore['getRevision']>>>['snapshot'];
+
+/** Resolve draft fields and relations without swapping the tenant's live registry. */
+async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot): Promise<Registry> {
+  const fields = new Map<string, Record<string, FieldDef>>();
+  for (const field of snapshot.fields) {
+    const modelFields = fields.get(field.model) ?? {};
+    modelFields[field.name] = {
+      ...field.field_options,
+      type: field.ttype,
+      ...(field.default_value != null ? { default: field.default_value } : {}),
+      ...(field.comodel !== null ? { comodel: field.comodel } : {}),
+      ...(field.inverse_name !== null ? { inverseName: field.inverse_name } : {}),
+      ...(field.relation_table !== null ? { relationTable: field.relation_table } : {}),
+      ...(field.selection !== null ? { selection: field.selection } : {}),
+    };
+    fields.set(field.model, modelFields);
+  }
+  const mixins = new Map<string, string[]>();
+  for (const { model, mixin } of snapshot.mixins) mixins.set(model, [...(mixins.get(model) ?? []), mixin]);
+  const customNames = new Set(snapshot.models.map(({ name }) => name));
+  const custom: ModelDef[] = snapshot.models.map(({ name, rec_name, order }) => ({
+    name, origin: 'custom', fields: fields.get(name) ?? {}, extends: mixins.get(name),
+    recName: rec_name ?? undefined, order: order ?? undefined,
+  }));
+  for (const name of new Set([...fields.keys(), ...mixins.keys()])) {
+    if (!customNames.has(name)) custom.push({
+      name, origin: 'custom', fields: fields.get(name) ?? {}, extends: [name, ...(mixins.get(name) ?? [])],
+    });
+  }
+  const moduleDefs = await installedModuleDefs(handle.driver, ModuleService.for(handle).catalog)();
+  const registry = new ModelRegistry(async () => [...moduleDefs, ...custom]);
+  try { await registry.reload(); }
+  catch (err) { throw new ValidationError(`Invalid draft view metadata: ${err instanceof Error ? err.message : String(err)}`); }
+  return registry;
+}
+
+function studioViewModel(registry: Registry, model: string): ResolvedModel {
+  const meta = registry.models.get(model);
+  if (meta?.def.origin !== 'custom') throw new ValidationError('Studio views can only be added to custom models');
+  return meta;
+}
+
+async function validateStudioView(req: StudioViewRequest, meta: ResolvedModel, env: EnvImpl): Promise<void> {
+  const tags = new Set(['field', 'group', 'notebook', 'page', 'separator', 'label', 'filter', 'button', req.type]);
+  const records = new RecordsetImpl(env, req.model, []);
+  const visit = async (node: ViewNode): Promise<void> => {
+    if (!tags.has(node.tag)) throw new ValidationError(`Unsupported Studio view element '${node.tag}'`);
+    const { name, domain, groups } = node.attrs ?? {};
+    if (groups !== undefined && (!Array.isArray(groups) || !groups.every((g) => typeof g === 'string' && g.trim()))) {
+      throw new ValidationError('Studio view groups must be a list of group codes');
+    }
+    if (node.tag === 'field' && (typeof name !== 'string' || !meta.fields.has(name))) {
+      throw new ValidationError(`Unknown field '${String(name)}' on '${req.model}'`);
+    }
+    if (node.tag === 'filter') {
+      const parsed = domainSchema.safeParse(domain);
+      if (!parsed.success) throw new ValidationError('Studio filter domain must be a valid domain array');
+      try { await records.validateSearchDomain(parsed.data as Domain); }
+      catch (err) {
+        if (!(err instanceof EngineError)) throw err;
+        throw new ValidationError(`Invalid Studio filter domain: ${err.message}`);
+      }
+    }
+    for (const child of node.children ?? []) await visit(child);
+  };
+  await visit(req.arch);
+}
+
+const revisionDraftBody = z.strictObject({ summary: z.string().max(200).optional() });
+const revisionPublishBody = z.strictObject({ confirmDestructive: z.boolean().optional() });
+const revisionRollbackBody = z.strictObject({
+  confirmDestructive: z.boolean().optional(),
+  summary: z.string().max(200).optional(),
 });
 
 /**
@@ -84,6 +163,106 @@ async function mixinOwnFields(handle: TenantHandle, model: string, mixin: string
     for (const name of registry.models.get(other)?.fields.keys() ?? []) others.add(name);
   }
   return [...parent.fields.keys()].filter((name) => target.fields.has(name) && !others.has(name)).sort();
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : canonicalJson(v))).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+}
+
+function hashRequestPayload(payload: unknown): string {
+  return createHash('sha256').update(canonicalJson(payload)).digest('hex');
+}
+
+function resolveIdempotencyKey(headerValue: string | string[] | undefined, bodyKey: string | undefined): string | undefined {
+  if (Array.isArray(headerValue)) throw new ValidationError('Duplicate Idempotency-Key header');
+  if (headerValue !== undefined && (headerValue.length < 1 || headerValue.length > 128)) {
+    throw new ValidationError('Idempotency-Key must be between 1 and 128 characters');
+  }
+  if (headerValue !== undefined && bodyKey !== undefined && headerValue !== bodyKey) {
+    throw new ValidationError('Conflicting idempotency keys in header and body');
+  }
+  return bodyKey ?? headerValue;
+}
+
+function isRetryableTxError(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
+    const code = (cur as { code?: unknown }).code;
+    if (code === '40001' || code === '40P01') return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+async function withTxRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= maxRetries || !isRetryableTxError(err)) throw err;
+    }
+  }
+}
+
+async function runIdempotent<T extends Record<string, unknown>>(
+  env: Env,
+  endpoint: 'create' | 'write' | 'button',
+  model: string,
+  key: string | undefined,
+  payload: unknown,
+  fn: (txEnv: Env) => Promise<T>,
+  authorizeReplay?: (txEnv: Env) => Promise<void>,
+): Promise<T> {
+  if (!key) return withTxRetry(() => env.transaction(fn));
+  await ensureServiceTables(env);
+  const requestHash = hashRequestPayload(payload);
+  const legacyScopeKey = `${env.uid}:${endpoint}:${model}:${key}`;
+  const buttonEnv = endpoint === 'button' ? env as EnvImpl : undefined;
+  // Keep implicit rights intact while pinning the numbering company beyond security cache refreshes.
+  const implicitCompany = buttonEnv && !buttonEnv.companyIds.length ? (await userSecurity(buttonEnv)).valueCompanyId : undefined;
+  const scopeEnv = buttonEnv && implicitCompany !== undefined ? buttonEnv.withPinnedSequenceCompany(implicitCompany) : env;
+  const companyScope = buttonEnv && (implicitCompany === undefined
+    ? `explicit:${JSON.stringify(buttonEnv.companyIds)}`
+    : `implicit:${implicitCompany ?? 'none'}`);
+  const scopeKey = companyScope
+    ? `${env.uid}:button-company:${companyScope}:${model}:${key}`
+    : legacyScopeKey;
+  return withTxRetry(() =>
+    scopeEnv.transaction(async (txEnv) => {
+      const db = (txEnv as Env & { db: SqlDriver }).db;
+      await db.query({ text: 'SELECT pg_advisory_xact_lock(hashtext($1))', params: [scopeKey] });
+      const existing = await db.query<{ request_hash: string; response_json: T }>({
+        text: 'SELECT request_hash, response_json FROM nx_api_idempotency WHERE scope_key = $1 FOR UPDATE',
+        params: [scopeKey],
+      });
+      if (existing.length > 0) {
+        if (existing[0]!.request_hash !== requestHash) {
+          throw new ValidationError('Idempotency key reused with a different request payload');
+        }
+        await authorizeReplay?.(txEnv);
+        return existing[0]!.response_json;
+      }
+      if (buttonEnv) {
+        // Old rows have no company metadata. Replaying them could leak another company's result;
+        // executing them again could duplicate a previously committed action.
+        const legacy = await db.query({
+          text: 'SELECT 1 FROM nx_api_idempotency WHERE scope_key = $1', params: [legacyScopeKey],
+        });
+        if (legacy.length) throw new ValidationError('This button idempotency key predates company scoping; verify the previous operation before using a new key');
+      }
+      const response = await fn(txEnv);
+      await db.query({
+        text: `INSERT INTO nx_api_idempotency (scope_key, tenant_uid, endpoint, model, request_hash, status_code, response_json)
+               VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+        params: [scopeKey, txEnv.uid, endpoint, model, requestHash, 200, JSON.stringify(response)],
+      });
+      return response;
+    }),
+  );
 }
 
 /**
@@ -173,9 +352,7 @@ export class EngineController {
     return { ok: true };
   }
 
-  private async model(caller: Caller, model: string, context?: ModelRequestContext) {
-    const env = await this.env(caller, context?.companyIds);
-    const name = modelName.parse(model);
+  private async modelOnEnv(env: Env, name: string, context?: ModelRequestContext) {
     if (!context) return env.model(name);
     const { lang, activeTest, defaults } = context;
     const fieldDefaults = Object.fromEntries(Object.entries(defaults ?? {}).map(([field, value]) => [`default_${field}`, value]));
@@ -184,6 +361,10 @@ export class EngineController {
       ...(activeTest !== undefined ? { activeTest } : {}),
       ...fieldDefaults,
     }).model(name);
+  }
+
+  private async model(caller: Caller, model: string, context?: ModelRequestContext) {
+    return this.modelOnEnv(await this.env(caller, context?.companyIds), modelName.parse(model), context);
   }
 
   private async studio(caller: Caller) {
@@ -208,8 +389,8 @@ export class EngineController {
   @HttpCode(200)
   async createStudioModel(@CallerParam() c: Caller, @Body() body: unknown) {
     const req = studioModel.parse(body);
-    const { handle } = await this.studio(c);
-    return createStudioModel(handle, req);
+    const { env, handle } = await this.studio(c);
+    return createStudioModel(handle, req, env.uid);
   }
 
   @Get('studio/models')
@@ -234,8 +415,8 @@ export class EngineController {
   @HttpCode(200)
   async setStudioRecName(@CallerParam() c: Caller, @Body() body: unknown) {
     const req = studioRecName.parse(body);
-    const { handle } = await this.studio(c);
-    return setStudioRecName(handle, req);
+    const { env, handle } = await this.studio(c);
+    return setStudioRecName(handle, req, env.uid);
   }
 
   @Post('studio/field')
@@ -308,9 +489,15 @@ export class EngineController {
   @Post('studio/expressions')
   @HttpCode(200)
   async setStudioExpressions(@CallerParam() c: Caller, @Body() body: unknown) {
-    const { model, onchange, constraints } = studioExpressions.parse(body);
-    const { handle } = await this.studio(c);
-    await MetadataStore.for(handle).setModelExpressions(model, { onchange, constraints });
+    const { model, onchange, constraints, draft, revisionId } = studioExpressions.parse(body);
+    const { env, handle } = await this.studio(c);
+    const store = MetadataStore.for(handle);
+    const targetRevId = revisionId ?? (draft ? (await store.createDraft({ authorId: env.uid })).id : null);
+    if (targetRevId !== null) {
+      await store.draftSetExpressions(targetRevId, model, { onchange, constraints });
+      return { model, revisionId: targetRevId, draft: true };
+    }
+    await store.setModelExpressions(model, { onchange, constraints });
     return { model };
   }
 
@@ -319,28 +506,41 @@ export class EngineController {
   async createStudioView(@CallerParam() c: Caller, @Body() body: unknown) {
     const req = studioView.parse(body);
     const { env, handle } = await this.studio(c);
-    const modelDef = handle.registry.models.get(req.model);
-    if (!modelDef?.def || !modelDef.def.origin || modelDef.def.origin !== 'custom') {
-      throw new ValidationError('Studio views can only be added to custom models');
-    }
-    const model = env.model(req.model);
-    await model.checkAccess('read');
-    const meta = handle.registry.get(req.model);
-    const visit = (node: ViewNode) => {
-      if (!['field', 'group', 'notebook', 'page', 'separator', 'label', req.type].includes(node.tag)) {
-        throw new ValidationError(`Unsupported Studio view element '${node.tag}'`);
-      }
-      if (node.tag === 'field') {
-        const field = node.attrs?.name;
-        if (typeof field !== 'string' || !meta.fields.has(field)) throw new ValidationError(`Unknown field '${String(field)}' on '${req.model}'`);
-      }
-      for (const child of node.children ?? []) visit(child);
-    };
-    visit(req.arch);
     if (req.arch.tag !== req.type) throw new ValidationError(`View root must be '${req.type}'`);
     const xmlId = `studio.${req.name}`;
+    const store = MetadataStore.for(handle);
+    if (req.revisionId !== undefined || req.draft) {
+      const revision = req.revisionId !== undefined
+        ? await store.getRevision(req.revisionId)
+        : await store.createDraft({ authorId: env.uid });
+      if (!revision || revision.status !== 'draft') throw new ValidationError(`Metadata revision ${req.revisionId} is not a draft`);
+      await store.draftUpsertView(revision.id, {
+        module: 'studio',
+        xml_id: xmlId,
+        model: req.model,
+        type: req.type,
+        priority: 16,
+        arch: req.arch,
+        inherit_from: null,
+        patches: null,
+        groups: [],
+      }, async (snapshot) => {
+        const registry = await studioDraftRegistry(handle, snapshot);
+        const draftEnv = new EnvImpl({ tenant: env.tenant, uid: env.uid, companyIds: env.companyIds, context: env.context, registry, db: handle.driver });
+        await validateStudioView(req, studioViewModel(registry, req.model), draftEnv);
+        const views = snapshot.views.flatMap((view) =>
+          view.module === 'studio' && view.model === req.model && view.arch ? [{ arch: view.arch as ViewNode, groups: view.groups }] : []);
+        await new ButtonService(draftEnv).validateViewButtons(req.model, views);
+      });
+      return { xmlId, revisionId: revision.id, draft: true };
+    }
     try {
-      await handle.driver.transaction(async (tx) => {
+      await store.changeLive(async (tx) => {
+        const meta = studioViewModel(handle.registry, req.model);
+        const txEnv = new EnvImpl({ tenant: env.tenant, uid: env.uid, companyIds: env.companyIds, context: env.context, registry: handle.registry, db: tx });
+        await txEnv.model(req.model).checkAccess('read');
+        await validateStudioView(req, meta, txEnv);
+        await new ButtonService(txEnv).validateViewButtons(req.model, [{ arch: req.arch }], true);
         const existing = await tx.query({
           text: `SELECT 1 FROM nx_view WHERE model = $1 AND type = $2 AND inherit_from IS NULL`,
           params: [req.model, req.type],
@@ -352,7 +552,9 @@ export class EngineController {
           text: `INSERT INTO nx_view (module, xml_id, model, type, priority, arch) VALUES ('studio', $1, $2, $3, 16, $4::jsonb)`,
           params: [xmlId, req.model, req.type, JSON.stringify(req.arch)],
         });
-        if (req.type === 'gantt' || req.type === 'map') await validateViews(env, { model: req.model, type: req.type });
+        if (req.type === 'gantt' || req.type === 'map') {
+          await validateViews(txEnv, { model: req.model, type: req.type });
+        }
       });
     } catch (err) {
       if (typeof err === 'object' && err !== null && 'code' in err && err.code === '23505') {
@@ -361,6 +563,57 @@ export class EngineController {
       throw err;
     }
     return { xmlId };
+  }
+
+  /** List metadata revisions and the currently active revision id (Settings administrators). */
+  @Get('studio/revisions')
+  async listStudioRevisions(@CallerParam() c: Caller) {
+    const { handle } = await this.studio(c);
+    return MetadataStore.for(handle).listRevisions();
+  }
+
+  /** Create (or return the open) draft metadata revision (Settings administrators). */
+  @Post('studio/revisions/draft')
+  @HttpCode(200)
+  async createStudioDraft(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = revisionDraftBody.parse(body ?? {});
+    const { env, handle } = await this.studio(c);
+    const revision = await MetadataStore.for(handle).createDraft({ authorId: env.uid, summary: req.summary });
+    return { revision };
+  }
+
+  /** Validate and publish a draft metadata revision atomically into live tables and registry. */
+  @Post('studio/revisions/:id/publish')
+  @HttpCode(200)
+  async publishStudioRevision(@CallerParam() c: Caller, @Param('id') rawId: string, @Body() body: unknown) {
+    const id = pathRecordId.parse(rawId);
+    const req = revisionPublishBody.parse(body ?? {});
+    const { handle } = await this.studio(c);
+    return MetadataStore.for(handle).publishRevision(id, { allowDestructive: req.confirmDestructive });
+  }
+
+  /** Roll back active metadata to a previously published revision (creates a new published revision). */
+  @Post('studio/revisions/:id/rollback')
+  @HttpCode(200)
+  async rollbackStudioRevision(@CallerParam() c: Caller, @Param('id') rawId: string, @Body() body: unknown) {
+    const id = pathRecordId.parse(rawId);
+    const req = revisionRollbackBody.parse(body ?? {});
+    const { env, handle } = await this.studio(c);
+    return MetadataStore.for(handle).rollbackToRevision(id, {
+      authorId: env.uid,
+      summary: req.summary,
+      allowDestructive: req.confirmDestructive,
+    });
+  }
+
+  /** Discard an unpublished draft metadata revision. */
+  @Post('studio/revisions/:id/discard')
+  @HttpCode(200)
+  async discardStudioRevision(@CallerParam() c: Caller, @Param('id') rawId: string) {
+    const id = pathRecordId.parse(rawId);
+    const { handle } = await this.studio(c);
+    await MetadataStore.for(handle).discardDraft(id);
+    return { ok: true };
   }
 
   @Post('model/:model/search_read')
@@ -392,9 +645,20 @@ export class EngineController {
 
   @Post('model/:model/create')
   @HttpCode(200)
-  async create(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
+  async create(
+    @CallerParam() c: Caller,
+    @Param('model') model: string,
+    @Body() body: unknown,
+    @Headers('idempotency-key') idempotencyHeader?: string | string[],
+  ) {
     const req = createRequestSchema.parse(body);
-    return { ids: (await (await this.model(c, model, req.context)).create(req.values)).ids };
+    const key = resolveIdempotencyKey(idempotencyHeader, req.idempotency_key);
+    const parsedModel = modelName.parse(model);
+    const env = await this.env(c, req.context?.companyIds);
+    return runIdempotent(env, 'create', parsedModel, key, { values: req.values, context: req.context ?? null }, async (txEnv) => {
+      const m = await this.modelOnEnv(txEnv, parsedModel, req.context);
+      return { ids: (await m.create(req.values)).ids };
+    });
   }
 
   @Post('model/:model/name_search')
@@ -438,10 +702,28 @@ export class EngineController {
 
   @Post('model/:model/write')
   @HttpCode(200)
-  async write(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
+  async write(
+    @CallerParam() c: Caller,
+    @Param('model') model: string,
+    @Body() body: unknown,
+    @Headers('idempotency-key') idempotencyHeader?: string | string[],
+  ) {
     const req = writeRequestSchema.parse(body);
-    await (await this.model(c, model, req.context)).browse(req.ids).write(req.values, req.check_write_date ? { checkWriteDate: req.check_write_date } : undefined);
-    return { ok: true };
+    const key = resolveIdempotencyKey(idempotencyHeader, req.idempotency_key);
+    const parsedModel = modelName.parse(model);
+    const env = await this.env(c, req.context?.companyIds);
+    return runIdempotent(
+      env,
+      'write',
+      parsedModel,
+      key,
+      { ids: req.ids, values: req.values, context: req.context ?? null, check_write_date: req.check_write_date ?? null },
+      async (txEnv) => {
+        const m = await this.modelOnEnv(txEnv, parsedModel, req.context);
+        await m.browse(req.ids).write(req.values, req.check_write_date ? { checkWriteDate: req.check_write_date } : undefined);
+        return { ok: true };
+      },
+    );
   }
 
   @Post('model/:model/unlink')
@@ -468,10 +750,12 @@ export class EngineController {
   async call(@CallerParam() c: Caller, @Param('model') model: string, @Param('method') method: string, @Body() body: unknown) {
     const req = callRequestSchema.parse(body ?? {});
     const m = await this.model(c, model);
+    const name = methodName.parse(method);
     await m.checkAccess('read');
     // the target records must exist and pass the user's read rules before any method runs on them
     if (req.ids.length) await m.browse(req.ids).read(['id']);
-    return { result: await m.browse(req.ids).call(methodName.parse(method), ...req.args) };
+    await new ButtonService(m.env).checkViewAccess(model, { method: name });
+    return { result: await m.browse(req.ids).call(name, ...req.args) };
   }
 
   @Post('reports/:id/pdf')
@@ -536,15 +820,39 @@ export class EngineController {
    */
   @Post('model/:model/button')
   @HttpCode(200)
-  async button(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
+  async button(
+    @CallerParam() c: Caller,
+    @Param('model') model: string,
+    @Body() body: unknown,
+    @Headers('idempotency-key') idempotencyHeader?: string | string[],
+  ) {
     const req = buttonRequestSchema.parse(body ?? {});
-    const env = await this.env(c);
-    const result = await new ButtonService(env).execute(modelName.parse(model), req.ids, {
+    const key = resolveIdempotencyKey(idempotencyHeader, req.idempotency_key);
+    const parsedModel = modelName.parse(model);
+    const env = await this.env(c, req.context?.companyIds);
+    const call = {
       ...(req.action !== undefined ? { action: req.action } : {}),
       ...(req.method !== undefined ? { method: req.method, args: req.args ?? [] } : {}),
       ...(req.expected_link_id !== undefined ? { expectedLinkId: req.expected_link_id } : {}),
-    });
-    return { result };
+    };
+    return runIdempotent(
+      env,
+      'button',
+      parsedModel,
+      key,
+      {
+        ids: req.ids,
+        action: req.action ?? null,
+        method: req.method ?? null,
+        args: req.args ?? null,
+        expected_link_id: req.expected_link_id ?? null,
+      },
+      async (txEnv) => {
+        const result = await new ButtonService(txEnv, { pdfRenderer: this.reportsPdf }).execute(parsedModel, req.ids, call);
+        return { result };
+      },
+      (txEnv) => new ButtonService(txEnv).checkReplayAccess(parsedModel, req.ids, call),
+    );
   }
 
   /** Who the caller is (uid, name, group codes, companies). Display help only: rights stay enforced per call. */
@@ -562,7 +870,7 @@ export class EngineController {
   @HttpCode(200)
   async buttons(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = uiButtonsRequest.parse(body ?? {});
-    return uiButtons(await this.env(c), modelName.parse(model), req.ids);
+    return uiButtons(await this.env(c, req.context?.companyIds), modelName.parse(model), req.ids, { pdfRenderer: this.reportsPdf });
   }
 
   @Get('ui/view/:model/:type')

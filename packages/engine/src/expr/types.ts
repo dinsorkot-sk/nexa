@@ -21,7 +21,7 @@ export interface ExprOptions {
   maxLength?: number;
   /** Maximum parser/evaluator operations. Defaults to 20,000. */
   maxSteps?: number;
-  /** Wall clock budget in milliseconds. Defaults to 25ms. */
+  /** Wall clock budget in milliseconds. Defaults to 250ms. */
   timeoutMs?: number;
   /** Maximum collection elements visited or produced. Defaults to 2,000. */
   maxCollectionSize?: number;

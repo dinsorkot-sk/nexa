@@ -107,22 +107,35 @@ async function loadRules(env: EnvImpl): Promise<UserSecurity['ruleRows']> {
   }));
 }
 
+// Shared across all matching JSON and expression rules on one model/operation cache miss.
+const RULE_DOMAIN_TIMEOUT_MS = 500;
+
 /** Combined record-rule domain for `op` on `model`, or null when no rule applies (sync, after load). */
 export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperation): Domain | null {
   const key = `${model}:${op}`;
   if (sec.rules.has(key)) return sec.rules.get(key)!;
+  const deadline = performance.now() + RULE_DOMAIN_TIMEOUT_MS;
+  const checkDeadline = (): void => {
+    if (performance.now() >= deadline) throw new AccessError('Record rules failed closed: combined time quota exceeded');
+  };
   const globals: Domain[] = [];
   const grouped: Domain[] = [];
   for (const r of sec.ruleRows) {
     if (r.model !== model || !r.perms[op]) continue;
     if (r.groups.length && !r.groups.some((g) => sec.groups.has(g))) continue;
-    const d = resolveRuleDomain(r.domain, sec);
+    let d: Domain;
+    try {
+      d = resolveRuleDomain(r.domain, sec, deadline);
+    } finally {
+      checkDeadline();
+    }
     if (!r.groups.length) globals.push(d);
     else grouped.push(d);
   }
   const parts = [...globals];
   if (grouped.length) parts.push(combine('|', grouped));
   const result = parts.length ? combine('&', parts) : null;
+  checkDeadline();
   sec.rules.set(key, result);
   return result;
 }
@@ -211,8 +224,8 @@ function normalizeAnd(d: Domain): DomainTerm[] {
 export type RuleIdentity = Pick<UserSecurity, 'uid' | 'companyId' | 'companyIds' | 'groups'>;
 
 /** Evaluates an NX-Expr rule domain or substitutes the placeholders of a JSON rule domain. */
-export function resolveRuleDomain(domain: Domain | string, sec: RuleIdentity): Domain {
-  return typeof domain === 'string' ? evaluateRuleExpression(domain, sec) : substitute(domain, sec);
+export function resolveRuleDomain(domain: Domain | string, sec: RuleIdentity, deadline?: number): Domain {
+  return typeof domain === 'string' ? evaluateRuleExpression(domain, sec, deadline) : substitute(domain, sec);
 }
 
 function substitute(domain: Domain, sec: RuleIdentity): Domain {

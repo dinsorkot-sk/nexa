@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PgliteTenantManager, ValidationError, type Env, type ModelDef } from '../src/index.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PgliteTenantManager, ValidationError, type Env, type ModelDef, type SqlDriver } from '../src/index.js';
 
 const models: ModelDef[] = [
   { name: 'api.company', origin: 'module', fields: { name: { type: 'char', required: true } } },
@@ -56,10 +56,13 @@ const models: ModelDef[] = [
 
 let manager: PgliteTenantManager;
 let env: Env;
+let db: SqlDriver;
 
 beforeAll(async () => {
   manager = new PgliteTenantManager({ models: async () => models });
-  env = (await manager.open('orm-api')).env({ uid: 1 });
+  const tenant = await manager.open('orm-api');
+  db = tenant.driver;
+  env = tenant.env({ uid: 1 });
 }, 60_000);
 
 afterAll(() => manager.closeAll());
@@ -100,6 +103,36 @@ describe('T16 ORM API', () => {
     const months = await model.readGroup([['name', 'in', ['One', 'Two', 'Three']]], ['happened_at:month'], []);
     expect(months.map((row) => row['happened_at:month'])).toHaveLength(2);
     expect(await model.readGroup([['name', '=', 'missing']], [], [])).toEqual([{ __count: 0 }]);
+  });
+
+  it('preserves unsafe count aggregates on numeric fields while coercing averages', async () => {
+    const query = db.query.bind(db);
+    const querySpy = vi.spyOn(db, 'query').mockImplementation(async <T>(sql) => {
+      if (sql.text.includes('AS "__agg_2"')) {
+        return [{
+          __count: 0,
+          __agg_0: '9007199254740992',
+          __agg_1: '9007199254740993',
+          __agg_2: '2.5000',
+        }] as unknown as T[];
+      }
+      return query<T>(sql);
+    });
+
+    try {
+      expect(await env.model('api.item').readGroup([], [], [
+        { field: 'amount', op: 'count' },
+        { field: 'amount', op: 'count_distinct' },
+        { field: 'amount', op: 'avg' },
+      ])).toEqual([{
+        __count: 0,
+        amount_count: '9007199254740992',
+        amount_count_distinct: '9007199254740993',
+        amount_avg: 2.5,
+      }]);
+    } finally {
+      querySpy.mockRestore();
+    }
   });
 
   it('copies one2many rows and gives delegated records a new parent', async () => {

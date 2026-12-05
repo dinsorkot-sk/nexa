@@ -1,5 +1,6 @@
 import { BadRequestException, Logger, RequestTimeoutException } from '@nestjs/common';
-import { AccessError, ButtonService, EngineError, UserError, userSecurity, ValidationError, type Env, type EnvImpl } from '@nexa/engine';
+import { AccessError, ButtonService, EngineError, UserError, userSecurity, ValidationError, type Env, type EnvImpl, type PdfRenderer } from '@nexa/engine';
+import { buttonCompanyContextSchema } from '@nexa/shared';
 import { z } from 'zod';
 
 /**
@@ -14,6 +15,7 @@ const MAX_BUTTONS = 50;
 
 export const uiButtonsRequest = z.strictObject({
   ids: z.array(z.number().int().positive().max(2_147_483_647)).max(MAX_BUTTON_PROBE_IDS).optional(),
+  context: buttonCompanyContextSchema,
 });
 
 export interface MeResponse {
@@ -37,7 +39,7 @@ export async function authMe(env: Env): Promise<MeResponse> {
     name: typeof user?.name === 'string' ? user.name : '',
     groups: [...security.groups].sort(),
     companyId: security.companyId,
-    // the companies the user may work in (the active selection is a request header concern, not a right)
+    // Companies this user may select in request context.
     companyIds: [...security.allowedCompanyIds].sort((a, b) => a - b),
   };
 }
@@ -60,6 +62,7 @@ export interface ButtonInfo {
 export interface UiButtonsOptions {
   maxProbes?: number;
   timeoutMs?: number;
+  pdfRenderer?: PdfRenderer;
 }
 
 const logger = new Logger('UiButtons');
@@ -72,10 +75,10 @@ const GUARD_MESSAGE = /^This operation is not allowed for record/;
  * nothing is kept. Known limit: a document number drawn from a `standard` (database) sequence is not given back
  * by the rollback, so buttons that number documents must use `no_gap` sequences (the pack's all do).
  */
-async function probe(env: Env, model: string, id: number, call: { action?: string; method?: string }): Promise<ButtonState> {
+async function probe(env: Env, model: string, id: number, call: { action?: string; method?: string }, pdfRenderer?: PdfRenderer): Promise<ButtonState> {
   try {
     await env.transaction(async () => {
-      await new ButtonService(env).execute(model, [id], call.action !== undefined ? { action: call.action } : { method: call.method!, args: [] });
+      await new ButtonService(env, pdfRenderer ? { pdfRenderer } : {}).execute(model, [id], call.action !== undefined ? { action: call.action } : { method: call.method!, args: [] });
       throw new RolledBack();
     });
     return { enabled: true };
@@ -132,7 +135,7 @@ export async function uiButtons(
         if (Date.now() >= deadline) {
           throw new RequestTimeoutException(`ตรวจปุ่มใช้เวลาเกิน ${Math.round(timeoutMs / 1000)} วินาที ลองเลือกเรคคอร์ดให้น้อยลง / Checking the buttons took longer than ${Math.round(timeoutMs / 1000)} s; ask for fewer records`);
         }
-        states[id] = await probe(env, model, id, info.action !== null ? { action: info.action } : { method: info.method! });
+        states[id] = await probe(env, model, id, info.action !== null ? { action: info.action } : { method: info.method! }, options.pdfRenderer);
       }
       info.records = states;
     }

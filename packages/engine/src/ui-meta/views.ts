@@ -41,6 +41,34 @@ async function groupCheck(env: Env): Promise<(groups: readonly string[]) => bool
   return (groups) => !groups.length || groups.some((g) => sec.groups.has(g));
 }
 
+export interface StudioButtonView {
+  arch: ViewNode;
+  groups?: readonly string[];
+}
+
+interface ViewButton {
+  attrs: NonNullable<ViewNode['attrs']>;
+  groupClauses: readonly unknown[];
+}
+
+/** Each group clause on the view, button or its ancestors is an independent visibility restriction. */
+export function* viewButtons(arch: ViewNode, inherited: readonly unknown[] = []): Generator<ViewButton> {
+  const attrs = arch.attrs ?? {};
+  const groups = attrs.groups;
+  const groupClauses = groups === undefined || (Array.isArray(groups) && groups.length === 0) ? inherited : [...inherited, groups];
+  if (arch.tag === 'button') yield { attrs, groupClauses };
+  for (const child of arch.children ?? []) yield* viewButtons(child, groupClauses);
+}
+
+/** Read Studio button declarations before role filtering or primary-view selection. */
+export async function studioButtonViews(env: EnvImpl, model: string): Promise<StudioButtonView[]> {
+  const rows = await env.db.query<Pick<ViewRow, 'arch' | 'groups'>>({
+    text: `SELECT arch, groups FROM nx_view WHERE module = 'studio' AND model = $1 AND arch IS NOT NULL`,
+    params: [model],
+  });
+  return rows.flatMap(({ arch, groups }) => arch ? [{ arch, groups }] : []);
+}
+
 /**
  * The view the current user gets for (model, type): the primary view with the lowest priority
  * (or `xmlId`), extended by every applicable inheriting view (recursively, in priority order),
