@@ -6,7 +6,9 @@ policies, sequences, server actions, buttons, master data). Decision: [ADR 0005]
 
 | Pack | File | What it sets up |
 |---|---|---|
-| `th_accounting` | `th-accounting.json` | Thailand: sales order → tax invoice (VAT 7%) → ledger → payment (withholding tax is hidden in v1, see below) → reconciliation; credit and debit notes. Not a statutory-compliance claim. |
+| `th_accounting` | `th-accounting.json` | Thailand: sales order → tax invoice (VAT 7%) → ledger → payment (withholding tax is hidden in v1, see below) → reconciliation; credit and debit notes; PP.30 report data. Not a statutory-compliance claim. |
+| `th_purchasing` | `th-purchasing.json` | Thailand: purchase order → approval → vendor bill (input VAT 7%, duplicate supplier invoice guard) → supplier payment (WHT, 50 bis, PND.3/53) → reconciliation. Requires `th_accounting` applied first. |
+| `th_inventory` | `th-inventory.json` | Warehouses, stock locations, pickings/moves (receipts, deliveries, internal transfers), stock quants with no-negative-stock guard, and immutable done moves. |
 
 ## Apply
 
@@ -15,6 +17,8 @@ A Settings administrator calls:
 ```http
 GET  /api/packs                              # list packs and their parameters
 POST /api/packs/th_accounting/apply          # body: { "params": { "company": <res.company id> } }
+POST /api/packs/th_purchasing/apply          # apply after th_accounting for the same company
+POST /api/packs/th_inventory/apply           # body: { "params": { "company": <res.company id> } }
 ```
 
 The target company must be one of the administrator's allowed companies. The pack runs with the
