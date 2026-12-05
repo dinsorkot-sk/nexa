@@ -106,8 +106,8 @@ export function thPackSuite(pgUrl?: string): void {
       rejected(await post('packs/th_accounting/apply', { params: { company: wrongCurrency } }), /requires currency 'THB'/);
 
       const first = await ok('packs/th_accounting/apply', { params: { company: ids.company } });
-      // B3.1 adds x_vat_rule to the previous 13 models.
-      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 14 } });
+      // B3.1 added x_vat_rule (14 models); B3.2 PP.30 adds 2 more models (16 total).
+      expect(first).toMatchObject({ pack: 'th_accounting', created: { models: 16 } });
       expect((first.created as Json).fields as number).toBeGreaterThan(60);
       expect((first.created as Json).records as number).toBeGreaterThan(50);
 
