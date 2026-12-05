@@ -60,7 +60,7 @@ beforeAll(async () => {
   vi.stubEnv('NEXA_DB', 'pglite');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
   vi.stubEnv('NEXA_TENANTS', 'dtx');
-  vi.stubEnv('NEXA_MODULES', 'base,contacts');
+  vi.stubEnv('NEXA_MODULES', 'base');
   const nest = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false, abortOnError: false, bodyParser: false });
   configureBodyParsers(nest);
   app = nest;

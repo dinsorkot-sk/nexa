@@ -20,7 +20,6 @@ export { ensureUiTables, writeModuleUi, removeModuleUi, assertSlug, menuSlug, SL
 export { applyPatches, parseSelector, filterArch } from './ui-meta/arch.js';
 export { getView, getAction, getMenus, defaultArch, validateViews, type ResolvedView, type FieldInfo, type MenuNode, type ResolvedAction } from './ui-meta/views.js';
 export { baseModule } from './base/manifest.js';
-export { contactsModule, salesLiteModule, demoModules } from './demo/index.js';
 export {
   ensureServiceTables, SequenceService, SchedulerService, AutomationService, AuditService, AttachmentService,
   type SequenceOptions, type ScheduledJob, type ClaimedJob, type AutomationEvent, type AutomationRule,
@@ -51,9 +50,6 @@ export { SavedFilterService, type SavedFilterInput, type SavedFilter } from './s
 export { ExternalIdService, type ExternalIdRow } from './services/external-ids.js';
 export * from './mail/index.js';
 export * from './report/index.js';
-export * from './uom/index.js';
-export * from './product/index.js';
-export * from './account-core/index.js';
 export { ExpressionError, evaluateEnvExpression, registerExpressionHelper, precisionDigits, fieldDigits, type ExpressionHelperDef, type EvaluateOptions } from './orm/expr-helpers.js';
 export { localClock } from './orm/clock.js';
 export * from './bus/index.js';

@@ -2,6 +2,10 @@
 
 Status: Accepted (user, 2026-11-26). Supersedes ADR 0003.
 
+> Note (2026-12, generic engine): the business modules (`account_core`, `product`, `uom`, and the demo
+> modules) were removed from `@nexa/engine`, which is now a generic platform. Business content returns
+> later as an optional add-on package (milestone). The decision text below is kept as history.
+
 ## Context
 
 ADR 0003 placed the ledger in a hard-coded `account` module. The user ruled that out: the engine core

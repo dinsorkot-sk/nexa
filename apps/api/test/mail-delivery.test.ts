@@ -33,7 +33,7 @@ beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'test');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
   vi.stubEnv('NEXA_TENANTS', TENANT);
-  vi.stubEnv('NEXA_MODULES', 'base,contacts,mail');
+  vi.stubEnv('NEXA_MODULES', 'base,mail');
   vi.stubEnv('NEXA_DEV_AUTH', '1');
   app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   await app.listen(0, '127.0.0.1');
