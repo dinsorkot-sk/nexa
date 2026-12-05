@@ -6,6 +6,7 @@ import { errorResponseSchema, TENANT_HEADER, UID_HEADER } from '@nexa/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { EngineService } from '../src/engine/engine.service';
+import { ReportPdfService } from '../src/engine/report-pdf.service';
 
 let app: INestApplication;
 let base: URL;
@@ -573,5 +574,38 @@ describe('Studio draft / publish / rollback revisions', () => {
     const replay = await post('/api/model/res.company/button', admin, { ids: [recordId], action: 'approval.report', idempotency_key: 'approval-button-1' });
     expect(replay).toEqual(once);
     expect((await post('/api/model/res.company/button', admin, { ids: [otherRecordId], action: 'approval.report', idempotency_key: 'approval-button-1' })).status).toBe(422);
+
+    await env.model('ir.actions.server').create([
+      { key: 'approval.mail_template', name: 'Queue approval email', model_name: 'res.company', type: 'mail_template', template_ref: String(templateId) },
+      { key: 'approval.report_pdf', name: 'Approval PDF report', model_name: 'res.company', type: 'report', report_ref: String(reportId), report_format: 'pdf' },
+    ]);
+    await button.define({ model: 'res.company', action: 'approval.mail_template' });
+    await button.define({ model: 'res.company', action: 'approval.report_pdf' });
+
+    const queuedRes = await post('/api/model/res.company/button', admin, { ids: [recordId], action: 'approval.mail_template', idempotency_key: 'approval-mail-tpl-1' });
+    expect(queuedRes.status).toBe(200);
+    expect(queuedRes.body.result).toEqual([expect.any(Number)]);
+    const queuedId = (queuedRes.body.result as number[])[0]!;
+    const outbox = await handle.driver.query<{ message_id: number; subject: string; state: string }>({
+      text: `SELECT message_id, subject, state FROM nx_mail_outgoing WHERE message_id = $1`,
+      params: [queuedId],
+    });
+    expect(outbox).toEqual([{ message_id: queuedId, subject: 'Approved Approval Action Target', state: 'pending' }]);
+
+    const pdfSpy = vi.spyOn(app.get(ReportPdfService), 'render').mockResolvedValue(new TextEncoder().encode('%PDF-1.7\n% stub\n%%EOF\n'));
+    try {
+      const pdfBtn = await post('/api/model/res.company/button', admin, { ids: [recordId], action: 'approval.report_pdf', idempotency_key: 'approval-pdf-1' });
+      expect(pdfBtn.status).toBe(200);
+      expect(pdfBtn.body.result).toEqual([{
+        res_id: recordId,
+        format: 'pdf',
+        contentType: 'application/pdf',
+        content: expect.any(String),
+      }]);
+      const pdfPrefix = Buffer.from((pdfBtn.body.result as Array<{ content: string }>)[0]!.content, 'base64').subarray(0, 5).toString('ascii');
+      expect(pdfPrefix).toBe('%PDF-');
+    } finally {
+      pdfSpy.mockRestore();
+    }
   }, 30_000);
 });

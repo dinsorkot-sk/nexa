@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AccessError, AutomationRuleService, ButtonService, ModuleCatalog, PgliteTenantManager, SchedulerService, ServerActionService, UserError, ValidationError,
+  AccessError, AutomationRuleService, ButtonService, ExternalIdService, ModuleCatalog, PgliteTenantManager, SchedulerService, ServerActionService, UserError, ValidationError,
   baseModule, ensureSecurityTables, securityModels, writeModuleSecurity, writeModuleUi, type EnvImpl, type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 
@@ -584,6 +584,62 @@ describe('core-only send_mail and report server actions', () => {
 
       const rendered = await actions.run('act.render_partner', { model: 'res.partner', ids: [partnerId!] });
       expect(rendered).toEqual([{ res_id: partnerId, format: 'html', contentType: 'text/html', content: '<div>Acme</div>' }]);
+    } finally {
+      await baseMgr.closeAll();
+    }
+  });
+
+  it('queues mail_template actions (numeric and xmlId) and renders PDF reports via button/multi', async () => {
+    const baseMgr = new PgliteTenantManager({ catalog: new ModuleCatalog([baseModule]) });
+    try {
+      const h = await baseMgr.create('core-mail-template-actions', ['base']);
+      const su = h.env({ uid: 1 });
+      const [partnerId] = (await su.model('res.partner').create({ name: 'Globex', email: 'globex@example.test' })).ids;
+      const [tplId] = (await su.model('mail.template').create({
+        name: 'Quote', model_name: 'res.partner', subject: 'Quote for {{ name }}', body_html: '<p>Hi {{ name }}</p>', email_to: 'email',
+      })).ids;
+      await new ExternalIdService(su).bind('pack_custom', 'tpl_quote', 'mail.template', tplId!);
+      const [repId] = (await su.model('ir.actions.report').create({
+        name: 'Partner PDF', model_name: 'res.partner', body_html: '<div>{{ name }}</div>',
+      })).ids;
+
+      const pdfBytes = new Uint8Array(Buffer.from('%PDF-1.4\n%test'));
+      const actions = new ServerActionService(su, {
+        pdfRenderer: { render: async () => pdfBytes },
+      });
+      await expect(actions.define({ key: 'act.bad_tpl', model: 'res.partner', type: 'mail_template' })).rejects.toThrow(ValidationError);
+      await actions.define({ key: 'act.bad_tpl_ref', model: 'res.partner', type: 'mail_template', templateRef: 'pack_custom.missing' });
+      await expect(actions.run('act.bad_tpl_ref', { model: 'res.partner', ids: [partnerId!] })).rejects.toThrow(ValidationError);
+
+      await su.model('ir.actions.server').create([
+        { key: 'act.queue_tpl_xml', model_name: 'res.partner', type: 'mail_template', template_ref: 'pack_custom.tpl_quote' },
+        { key: 'act.mark_sent', model_name: 'res.partner', type: 'update_record', values_json: JSON.stringify({ street: "'sent'" }) },
+        { key: 'act.send_and_mark', model_name: 'res.partner', type: 'multi', child_keys: 'act.queue_tpl_xml,act.mark_sent' },
+        { key: 'act.render_pdf', model_name: 'res.partner', type: 'report', report_ref: String(repId), report_format: 'pdf' },
+      ]);
+      await su.model('ir.button').create([
+        { name: 'Send by email', model_name: 'res.partner', action: 'act.send_and_mark' },
+        { name: 'Print PDF', model_name: 'res.partner', action: 'act.render_pdf' },
+      ]);
+
+      const buttons = new ButtonService(su, { pdfRenderer: { render: async () => pdfBytes } });
+      await buttons.execute('res.partner', [partnerId!], { action: 'act.send_and_mark' });
+      const [partner] = await su.model('res.partner').browse(partnerId!).read(['street']);
+      expect(partner?.street).toBe('sent');
+
+      const outbox = await h.driver.query<{ message_id: number; subject: string; state: string }>({
+        text: `SELECT message_id, subject, state FROM nx_mail_outgoing ORDER BY id`,
+        params: [],
+      });
+      expect(outbox).toEqual([{ message_id: expect.any(Number), subject: 'Quote for Globex', state: 'pending' }]);
+
+      const pdfResult = await buttons.execute('res.partner', [partnerId!], { action: 'act.render_pdf' });
+      expect(pdfResult).toEqual([{
+        res_id: partnerId,
+        format: 'pdf',
+        contentType: 'application/pdf',
+        content: Buffer.from(pdfBytes).toString('base64'),
+      }]);
     } finally {
       await baseMgr.closeAll();
     }

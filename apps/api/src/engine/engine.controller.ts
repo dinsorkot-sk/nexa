@@ -848,7 +848,7 @@ export class EngineController {
         expected_link_id: req.expected_link_id ?? null,
       },
       async (txEnv) => {
-        const result = await new ButtonService(txEnv).execute(parsedModel, req.ids, call);
+        const result = await new ButtonService(txEnv, { pdfRenderer: this.reportsPdf }).execute(parsedModel, req.ids, call);
         return { result };
       },
       (txEnv) => new ButtonService(txEnv).checkReplayAccess(parsedModel, req.ids, call),
@@ -870,7 +870,7 @@ export class EngineController {
   @HttpCode(200)
   async buttons(@CallerParam() c: Caller, @Param('model') model: string, @Body() body: unknown) {
     const req = uiButtonsRequest.parse(body ?? {});
-    return uiButtons(await this.env(c, req.context?.companyIds), modelName.parse(model), req.ids);
+    return uiButtons(await this.env(c, req.context?.companyIds), modelName.parse(model), req.ids, { pdfRenderer: this.reportsPdf });
   }
 
   @Get('ui/view/:model/:type')
