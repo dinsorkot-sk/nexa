@@ -22,7 +22,7 @@ import { validateRuleExpression } from './rule-expression.js';
  *   hide users / groups / security records from base.group_system; ACL rows on them could hand
  *   security administration or other documents' content to non-system groups.
  * - Reference data models ({@link isReferenceModel}: res.lang, res.currency*, res.country*,
- *   mail.message.subtype, decimal.precision, uom.*) accept group rules but no global rules, which
+ *   mail.message.subtype, decimal.precision and models with `referenceData: true`) accept group rules but no global rules, which
  *   would hide reference data from every user, administrators included.
  * - Sync is serialized per tenant with a transaction-level advisory lock and runs DELETE, then
  *   SELECT of the active records, then INSERT, so concurrent admin transactions cannot resurrect
@@ -46,8 +46,9 @@ export function isProtectedModel(model: string): boolean {
   return PROTECTED.has(model) || model.startsWith('ir.');
 }
 
-export function isReferenceModel(model: string): boolean {
-  return REFERENCE.has(model) || /^res\.(currency|country)(\.|$)/.test(model) || model.startsWith('uom.');
+/** Core reference models, plus any model whose definition sets `referenceData: true`. */
+export function isReferenceModel(env: EnvImpl, model: string): boolean {
+  return REFERENCE.has(model) || /^res\.(currency|country)(\.|$)/.test(model) || env.registry.models.get(model)?.def.referenceData === true;
 }
 
 function syncable(env: EnvImpl, model: string): boolean {
@@ -112,7 +113,7 @@ export async function checkRuleRecords(records: Recordset): Promise<void> {
   for (const row of rows) {
     const label = `Record rule '${row.name}'`;
     assertTargetModel(env, row.model_name, label);
-    if (row.global && isReferenceModel(row.model_name)) {
+    if (row.global && isReferenceModel(env, row.model_name)) {
       throw new ValidationError(`${label}: '${row.model_name}' is reference data; only group rules are allowed on it`);
     }
     if (!OPS.some((op) => row[`perm_${op}`])) throw new ValidationError(`${label}: at least one operation must be selected`);

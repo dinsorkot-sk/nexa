@@ -12,14 +12,14 @@ async function validateUnits(records: Recordset): Promise<void> {
 
 export const uomModels: ModelDef[] = [
   {
-    name: 'uom.category', origin: 'module', module: 'uom', order: 'name asc', description: 'Unit of Measure Category',
+    name: 'uom.category', origin: 'module', module: 'uom', referenceData: true, order: 'name asc', description: 'Unit of Measure Category',
     fields: {
       name: { type: 'char', required: true },
       unit_ids: { type: 'one2many', comodel: 'uom.uom', inverseName: 'category_id' },
     },
   },
   {
-    name: 'uom.uom', origin: 'module', module: 'uom', order: 'category_id asc, name asc', description: 'Unit of Measure',
+    name: 'uom.uom', origin: 'module', module: 'uom', referenceData: true, order: 'category_id asc, name asc', description: 'Unit of Measure',
     fields: {
       name: { type: 'char', required: true },
       category_id: { type: 'many2one', comodel: 'uom.category', required: true, ondelete: 'cascade', index: true },

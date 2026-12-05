@@ -1,4 +1,5 @@
 // Engine contracts (ADR 0001). Implementations live in sibling folders (orm, domain, schema, ...).
+import type { ExprValue } from '../expr/index.js';
 
 // ---------- Fields ----------
 export type ScalarFieldType =
@@ -103,6 +104,8 @@ export interface ModelDef {
   methods?: Record<string, ModelMethod>;
   origin: 'module' | 'custom'; // code (low-code) vs nx_model (no-code)
   module?: string;
+  /** Reference data (shared, read-mostly): record rules on it must be group rules, never global. */
+  referenceData?: boolean;
 }
 
 export interface ConstraintDef {
@@ -316,12 +319,41 @@ export interface ModuleManifest {
   actions?: ActionDef[];
   menus?: MenuDef[];
   data?: DataRecord[];
+  /**
+   * NX-Expr helpers contributed by this module (name -> helper). ModuleCatalog registers them
+   * process-wide tagged with this module; they fail at call time in tenants where it is not installed.
+   */
+  expressionHelpers?: Record<string, ModuleExpressionHelper>;
+  /** Model methods this module exposes to `call_method` server actions (registered by ModuleCatalog). */
+  callableMethods?: ModuleCallableMethod[];
   hooks?: {
     preInit?: (env: Env) => Promise<void>;
     postInit?: (env: Env) => Promise<void>;
     migrate?: Record<string, (env: Env) => Promise<void>>; // by version
     uninstall?: (env: Env) => Promise<void>;
   };
+}
+
+/** A module NX-Expr helper: exactly one of `sync` / `resolve` (see registerExpressionHelper). */
+export interface ModuleExpressionHelper {
+  /** Deterministic helpers (result depends only on arguments) may be used in stored computes. */
+  pure?: boolean;
+  sync?: (...args: ExprValue[]) => ExprValue;
+  /** Runs with the caller's env; must apply that env's access rights. */
+  resolve?: (env: Env, args: ExprValue[]) => Promise<ExprValue> | ExprValue;
+  /** Changes data; unavailable in read-only evaluations. */
+  sideEffects?: boolean;
+  /**
+   * Models that must exist in the tenant registry for the helper to run; default: the models the
+   * owning module defines. Required when the module defines no models.
+   */
+  requires?: string[];
+}
+
+/** A model method exposed to `call_method` server actions. */
+export interface ModuleCallableMethod {
+  model: string;
+  method: string;
 }
 
 export interface DataRecord {
