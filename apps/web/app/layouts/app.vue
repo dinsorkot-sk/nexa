@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui';
+import CommandPalette from '~/components/shell/CommandPalette.vue';
 import type { MenuNode } from '~/composables/useAuthStore';
 import type { BusStreamEvent } from '~/composables/useBus';
 
@@ -19,6 +20,7 @@ const toast = useToast();
 const { tenant } = useTenantResolver();
 
 const sidebarOpen = ref(false);
+const commandPaletteOpen = ref(false);
 const companyNames = ref<Record<number, string>>({});
 const tenantPlan = ref<string | null>(null);
 let unsubscribeBus: (() => void) | null = null;
@@ -285,6 +287,8 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
 
           <template #right>
             <div class="flex items-center gap-2">
+              <UDashboardSearchButton size="sm" />
+
               <USelectMenu
                 v-if="companyOptions.length > 0"
                 v-model="selectedCompany"
@@ -317,5 +321,7 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
         </UContainer>
       </template>
     </UDashboardPanel>
+
+    <CommandPalette v-model:open="commandPaletteOpen" />
   </UDashboardGroup>
 </template>
