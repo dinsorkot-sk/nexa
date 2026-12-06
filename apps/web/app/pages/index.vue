@@ -31,72 +31,74 @@ useSeoMeta({
   description: 'Metadata-driven multi-tenant ERP and Thai VAT/WHT accounting platform built for growing teams.',
 });
 
-const heroLinks: ButtonProps[] = [
+const { t } = useI18n();
+
+const heroLinks = computed<ButtonProps[]>(() => [
   {
-    label: 'Start Free Workspace',
+    label: t('landing.startFreeWorkspace'),
     to: '/signup',
     color: 'primary',
     size: 'lg',
     trailingIcon: 'i-lucide-arrow-right',
   },
   {
-    label: 'View Pricing',
+    label: t('landing.viewPricing'),
     to: '/pricing',
     color: 'neutral',
     variant: 'outline',
     size: 'lg',
   },
-];
+]);
 
-const features = [
+const features = computed(() => [
   {
     icon: 'i-lucide-blocks',
-    title: 'Studio Builder',
-    description: 'Design custom models, fields, views, and workflow buttons without writing boilerplate code.',
+    title: t('landing.featStudioTitle'),
+    description: t('landing.featStudioDesc'),
   },
   {
     icon: 'i-lucide-receipt-text',
-    title: 'Thai VAT & WHT',
-    description: 'Built-in 7% VAT calculation, withholding tax certificates, and compliant tax invoice/credit note flows.',
+    title: t('landing.featVatTitle'),
+    description: t('landing.featVatDesc'),
   },
   {
     icon: 'i-lucide-book-open-check',
-    title: 'Real-time Ledger',
-    description: 'Multi-company general ledger with soft and hard lock dates, audit trails, and bank reconciliation.',
+    title: t('landing.featLedgerTitle'),
+    description: t('landing.featLedgerDesc'),
   },
   {
     icon: 'i-lucide-shield-check',
-    title: 'Role & Record Security',
-    description: 'Granular model ACLs, field-level permissions, record scope rules, and TOTP two-factor authentication.',
+    title: t('landing.featSecurityTitle'),
+    description: t('landing.featSecurityDesc'),
   },
   {
     icon: 'i-lucide-building-2',
-    title: 'Multi-Company Ready',
-    description: 'Manage multiple legal entities under one workspace with isolated company contexts and tax IDs.',
+    title: t('landing.featCompanyTitle'),
+    description: t('landing.featCompanyDesc'),
   },
   {
     icon: 'i-lucide-plug-zap',
-    title: 'API & Portal Access',
-    description: 'Issue scoped API keys for integrations and share token-protected portal documents with partners.',
+    title: t('landing.featApiTitle'),
+    description: t('landing.featApiDesc'),
   },
-];
+]);
 
-const ctaLinks: ButtonProps[] = [
+const ctaLinks = computed<ButtonProps[]>(() => [
   {
-    label: 'Create Account',
+    label: t('landing.createAccount'),
     to: '/signup',
     color: 'primary',
     size: 'lg',
     trailingIcon: 'i-lucide-arrow-right',
   },
   {
-    label: 'Compare Plans',
+    label: t('landing.comparePlans'),
     to: '/pricing',
     color: 'neutral',
     variant: 'subtle',
     size: 'lg',
   },
-];
+]);
 </script>
 
 <template>
@@ -121,16 +123,16 @@ const ctaLinks: ButtonProps[] = [
         <template #title>
           <span class="block tracking-tight">Nexa ERP</span>
           <span class="mt-2 block text-2xl font-semibold tracking-tight text-toned sm:text-3xl">
-            ขาย ซื้อ สต็อก บัญชี ภาษี ครบในที่เดียว
+            {{ t('landing.subtitle') }}
           </span>
         </template>
 
         <template #description>
           <span class="block font-mono text-sm text-cobalt-600 dark:text-cobalt-400">
-            สำหรับ SME ไทย &middot; VAT &middot; หัก ณ ที่จ่าย &middot; e-Tax
+            {{ t('landing.tagline') }}
           </span>
           <span class="mt-2 block">
-            Launch an isolated multi-tenant workspace with Studio metadata modeling, Thai VAT/WHT compliance, and real-time financial controls.
+            {{ t('landing.heroDescription') }}
           </span>
         </template>
 
@@ -143,8 +145,8 @@ const ctaLinks: ButtonProps[] = [
     <UPageSection
       id="features"
       headline="// SYSTEM_CAPABILITIES"
-      title="Everything you need to run operations and finance"
-      description="From custom operational workflows in Studio to compliant Thai accounting and multi-company reporting."
+      :title="t('landing.featuresTitle')"
+      :description="t('landing.featuresDesc')"
     >
       <UPageGrid>
         <UPageFeature
@@ -159,8 +161,8 @@ const ctaLinks: ButtonProps[] = [
 
     <UPageSection>
       <UPageCTA
-        title="Ready to launch your workspace?"
-        description="Start free with 1 company and 3 users, or try Pro free for 14 days."
+        :title="t('landing.ctaTitle')"
+        :description="t('landing.ctaDesc')"
         variant="subtle"
         :links="ctaLinks"
       />

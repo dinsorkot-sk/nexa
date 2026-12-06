@@ -1,5 +1,15 @@
+<script setup lang="ts">
+const { locale, uiLocale } = useI18n();
+
+useHead({
+  htmlAttrs: {
+    lang: locale,
+  },
+});
+</script>
+
 <template>
-  <UApp>
+  <UApp :locale="uiLocale">
     <NuxtLoadingIndicator />
     <NuxtLayout>
       <NuxtPage />

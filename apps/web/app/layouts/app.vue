@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui';
 import CommandPalette from '~/components/shell/CommandPalette.vue';
+import LocaleSwitcher from '~/components/shell/LocaleSwitcher.vue';
 import type { MenuNode } from '~/composables/useAuthStore';
 import type { BusStreamEvent } from '~/composables/useBus';
 
@@ -18,6 +19,7 @@ const auth = useAuthStore();
 const bus = useBus();
 const toast = useToast();
 const { tenant } = useTenantResolver();
+const { t } = useI18n();
 
 useHead({
   htmlAttrs: {
@@ -126,56 +128,56 @@ const adminNavItems = computed<NavigationMenuItem[]>(() => {
   if (!auth.isAdmin.value) return [];
   return [
     {
-      label: 'Admin Console',
+      label: t('appShell.adminConsole'),
       type: 'label',
     },
     {
-      label: 'Studio Home',
+      label: t('appShell.studioHome'),
       icon: 'i-lucide-layout-dashboard',
       to: '/app',
     },
     {
-      label: 'Models & Fields',
+      label: t('appShell.modelsFields'),
       icon: 'i-lucide-database',
       to: '/studio/models',
     },
     {
-      label: 'Views & Buttons',
+      label: t('appShell.viewsButtons'),
       icon: 'i-lucide-panels-top-left',
       to: '/studio/views',
     },
     {
-      label: 'Studio Copilot',
+      label: t('appShell.studioCopilot'),
       icon: 'i-lucide-sparkles',
       to: '/studio/copilot',
     },
     {
-      label: 'Pack Marketplace',
+      label: t('appShell.packMarketplace'),
       icon: 'i-lucide-package',
       to: '/studio/marketplace',
     },
     {
-      label: 'Roles & Access',
+      label: t('appShell.rolesAccess'),
       icon: 'i-lucide-shield-check',
       to: '/admin/roles',
     },
     {
-      label: 'Users & Invites',
+      label: t('appShell.usersInvites'),
       icon: 'i-lucide-users',
       to: '/admin/users',
     },
     {
-      label: 'Company & Packs',
+      label: t('appShell.companyPacks'),
       icon: 'i-lucide-building-2',
       to: '/admin/company',
     },
     {
-      label: 'Plan & Billing',
+      label: t('appShell.planBilling'),
       icon: 'i-lucide-credit-card',
       to: '/admin/billing',
     },
     {
-      label: 'Tenant Control Plane',
+      label: t('appShell.tenantControlPlane'),
       icon: 'i-lucide-server-cog',
       to: '/platform/tenants',
     },
@@ -195,7 +197,7 @@ const workspaceNavItems = computed<NavigationMenuItem[]>(() => {
   if (mapped.length === 0) return [];
   return [
     {
-      label: 'Workspace',
+      label: t('appShell.workspace'),
       type: 'label',
     },
     ...mapped,
@@ -204,7 +206,7 @@ const workspaceNavItems = computed<NavigationMenuItem[]>(() => {
 
 const companyOptions = computed(() =>
   (auth.me.value?.companyIds ?? []).map((id) => ({
-    label: companyNames.value[id] || `Company #${id}`,
+    label: companyNames.value[id] || t('appShell.companyFallback', { id }),
     value: id,
   })),
 );
@@ -219,30 +221,30 @@ const selectedCompany = computed({
 const userMenuItems = computed<DropdownMenuItem[][]>(() => [
   [
     {
-      label: auth.me.value?.name || 'Account',
+      label: auth.me.value?.name || t('appShell.account'),
       type: 'label',
     },
   ],
   [
     {
-      label: 'Security Settings',
+      label: t('appShell.securitySettings'),
       icon: 'i-lucide-lock',
       to: '/settings/security',
     },
     {
-      label: 'Docs & User Manual',
+      label: t('appShell.docsManual'),
       icon: 'i-lucide-book-open',
       to: '/docs',
     },
     {
-      label: 'Updates & Changelog',
+      label: t('appShell.updatesChangelog'),
       icon: 'i-lucide-sparkles',
       to: '/updates',
     },
   ],
   [
     {
-      label: 'Sign out',
+      label: t('common.signOut'),
       icon: 'i-lucide-log-out',
       color: 'error',
       onSelect: () => auth.logout(),
@@ -304,7 +306,10 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
             size="xs"
             class="truncate"
           />
-          <UColorModeButton size="xs" />
+          <div class="flex items-center gap-1">
+            <LocaleSwitcher size="xs" />
+            <UColorModeButton size="xs" />
+          </div>
         </div>
       </template>
     </UDashboardSidebar>
@@ -322,7 +327,7 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
                 :items="companyOptions"
                 value-key="value"
                 label-key="label"
-                placeholder="Select company"
+                :placeholder="t('appShell.selectCompany')"
                 size="sm"
                 class="w-40"
               />

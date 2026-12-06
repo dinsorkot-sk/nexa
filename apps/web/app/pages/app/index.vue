@@ -28,6 +28,7 @@ interface FlatMenuRow {
 
 const api = useApi();
 const auth = useAuthStore();
+const { t } = useI18n();
 
 const {
   data: modelsData,
@@ -82,11 +83,11 @@ const fetchError = computed(() => {
   return null;
 });
 
-const columns: TableColumn<FlatMenuRow>[] = [
-  { accessorKey: 'name', header: 'Name' },
-  { accessorKey: 'action', header: 'Action XML ID' },
+const columns = computed<TableColumn<FlatMenuRow>[]>(() => [
+  { accessorKey: 'name', header: t('workspaceHome.colName') },
+  { accessorKey: 'action', header: t('workspaceHome.colActionXmlId') },
   { id: 'open', header: '' },
-];
+]);
 
 async function refreshWorkspace(): Promise<void> {
   menusError.value = null;
@@ -110,15 +111,15 @@ async function refreshWorkspace(): Promise<void> {
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">
-          Studio-First Workspace
+          {{ t('workspaceHome.title') }}
         </h1>
         <p class="text-sm text-muted">
-          Signed in as {{ auth.me.value?.name || 'User' }}.
+          {{ t('workspaceHome.signedInAs', { name: auth.me.value?.name || 'User' }) }}
         </p>
       </div>
 
       <UButton
-        label="Refresh"
+        :label="t('common.refresh')"
         icon="i-lucide-refresh-cw"
         color="neutral"
         variant="ghost"
@@ -151,13 +152,13 @@ async function refreshWorkspace(): Promise<void> {
     <UPageGrid>
       <UPageCard
         v-if="auth.isAdmin.value"
-        :title="`Models (${modelsCount})`"
-        description="Manage custom models, fields, and relations."
+        :title="t('workspaceHome.modelsTitle', { count: modelsCount })"
+        :description="t('workspaceHome.modelsDesc')"
         icon="i-lucide-database"
       >
         <template #footer>
           <UButton
-            label="Open Models"
+            :label="t('workspaceHome.openModels')"
             to="/studio/models"
             trailing-icon="i-lucide-arrow-right"
             color="primary"
@@ -168,17 +169,17 @@ async function refreshWorkspace(): Promise<void> {
       </UPageCard>
 
       <UPageCard
-        :title="`Active Menus (${flatMenus.length})`"
+        :title="t('workspaceHome.activeMenusTitle', { count: flatMenus.length })"
         :description="
           auth.isAdmin.value
-            ? 'Configure workspace navigation, views, and actions.'
-            : 'Available workspace modules and quick links.'
+            ? t('workspaceHome.activeMenusDescAdmin')
+            : t('workspaceHome.activeMenusDescUser')
         "
         icon="i-lucide-panels-top-left"
       >
         <template v-if="auth.isAdmin.value" #footer>
           <UButton
-            label="Open Views"
+            :label="t('workspaceHome.openViews')"
             to="/studio/views"
             trailing-icon="i-lucide-arrow-right"
             color="neutral"
@@ -189,17 +190,17 @@ async function refreshWorkspace(): Promise<void> {
       </UPageCard>
 
       <UPageCard
-        title="Company & Starter Packs"
+        :title="t('workspaceHome.companyTitle')"
         :description="
           auth.activeCompany.value !== null
-            ? `Active company #${auth.activeCompany.value} · Thai v1 Ready`
-            : 'Configure company profile and starter packs.'
+            ? t('workspaceHome.companyDescActive', { id: auth.activeCompany.value })
+            : t('workspaceHome.companyDescDefault')
         "
         icon="i-lucide-building-2"
       >
         <template v-if="auth.isAdmin.value" #footer>
           <UButton
-            label="Setup"
+            :label="t('workspaceHome.setup')"
             to="/admin/company"
             trailing-icon="i-lucide-arrow-right"
             color="neutral"
@@ -215,14 +216,14 @@ async function refreshWorkspace(): Promise<void> {
         <div class="flex items-center justify-between gap-2">
           <div>
             <h2 class="text-base font-semibold">
-              Quick Launch
+              {{ t('workspaceHome.quickLaunch') }}
             </h2>
             <p class="text-xs text-muted">
-              Workspace actions from your active menu tree.
+              {{ t('workspaceHome.quickLaunchDesc') }}
             </p>
           </div>
           <UBadge
-            :label="`${flatMenus.length} items`"
+            :label="t('common.items', { count: flatMenus.length })"
             color="neutral"
             variant="subtle"
             size="xs"
@@ -234,16 +235,16 @@ async function refreshWorkspace(): Promise<void> {
       <UEmpty
         v-if="flatMenus.length === 0 && !pending"
         icon="i-lucide-compass"
-        title="No workspace menus yet"
+        :title="t('workspaceHome.noMenusTitle')"
         :description="
           auth.isAdmin.value
-            ? 'Install a starter pack or configure company settings to populate your workspace.'
-            : 'Ask your administrator to configure workspace menus and starter packs.'
+            ? t('workspaceHome.noMenusDescAdmin')
+            : t('workspaceHome.noMenusDescUser')
         "
       >
         <template v-if="auth.isAdmin.value" #actions>
           <UButton
-            label="Go to Company & Packs"
+            :label="t('workspaceHome.goToCompanyPacks')"
             to="/admin/company"
             trailing-icon="i-lucide-arrow-right"
             color="primary"
@@ -272,7 +273,7 @@ async function refreshWorkspace(): Promise<void> {
             <template #open-cell="{ row }">
               <div class="flex justify-end">
                 <UButton
-                  label="Open"
+                  :label="t('common.open')"
                   :to="`/app/${row.original.action}`"
                   trailing-icon="i-lucide-arrow-right"
                   color="primary"
@@ -298,7 +299,7 @@ async function refreshWorkspace(): Promise<void> {
               </div>
 
               <UButton
-                label="Open"
+                :label="t('common.open')"
                 :to="`/app/${item.action}`"
                 trailing-icon="i-lucide-arrow-right"
                 color="primary"
