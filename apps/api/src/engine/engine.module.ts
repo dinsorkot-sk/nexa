@@ -2,6 +2,7 @@ import { PacksService } from './packs.service';
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { EngineController } from './engine.controller';
+import { AttachmentsController } from './attachments.controller';
 import { DataTransferController } from './data-transfer.controller';
 import { EngineErrorFilter } from './errors.filter';
 import { EngineService } from './engine.service';
@@ -16,7 +17,7 @@ import { SmtpMailService } from './smtp-mail.service';
 import { SchedulerWorker } from './scheduler.worker';
 
 @Module({
-  controllers: [AuthController, EngineController, DataTransferController, PortalController, BusController, PlatformController],
+  controllers: [AuthController, EngineController, AttachmentsController, DataTransferController, PortalController, BusController, PlatformController],
   providers: [EngineService, AuthService, AuthInviteWorker, ReportPdfService, SmtpMailService, PacksService, SchedulerWorker, { provide: APP_FILTER, useClass: EngineErrorFilter }],
   exports: [EngineService],
 })

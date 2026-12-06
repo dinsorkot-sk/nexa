@@ -101,11 +101,45 @@ async function postMessage(): Promise<void> {
 
 const bus = useBus();
 
+const activeTab = ref('messages');
+const activitiesPanelRef = ref<{ refresh: () => Promise<void>; count: number } | null>(null);
+const attachmentsPanelRef = ref<{ refresh: () => Promise<void>; count: number } | null>(null);
+
+const chatterTabs = computed(() => [
+  {
+    label: `Messages (${messages.value.length})`,
+    icon: 'i-lucide-message-square',
+    slot: 'messages',
+    value: 'messages',
+  },
+  {
+    label: activitiesPanelRef.value ? `Activities (${activitiesPanelRef.value.count})` : 'Activities',
+    icon: 'i-lucide-calendar-clock',
+    slot: 'activities',
+    value: 'activities',
+  },
+  {
+    label: attachmentsPanelRef.value ? `Attachments (${attachmentsPanelRef.value.count})` : 'Attachments',
+    icon: 'i-lucide-paperclip',
+    slot: 'attachments',
+    value: 'attachments',
+  },
+]);
+
+function refreshAll(): void {
+  void loadMessages();
+  void activitiesPanelRef.value?.refresh();
+  void attachmentsPanelRef.value?.refresh();
+}
+
 bus.onEvent((ev) => {
   if (ev.event === 'bus.ready') return;
   const targetChannel = `${props.model},${props.recordId}`;
   if (!ev.channel || ev.channel === targetChannel) {
     void loadMessages();
+    if (ev.event === 'mail.activity.done') {
+      void activitiesPanelRef.value?.refresh();
+    }
   }
 });
 
@@ -145,81 +179,110 @@ watch(
             color="neutral"
             variant="ghost"
             :loading="loading"
-            @click="loadMessages"
+            @click="refreshAll"
           />
         </div>
       </div>
     </template>
 
-    <div class="flex flex-col gap-4">
-      <div class="flex flex-col gap-2">
-        <UTextarea
-          v-model="messageBody"
-          placeholder="Write a message or internal note..."
-          :rows="2"
-          :disabled="posting"
-          class="w-full"
-        />
-        <div class="flex items-center justify-between gap-2">
-          <p v-if="postError" class="text-xs text-error">
-            {{ postError }}
-          </p>
-          <span v-else />
-          <UButton
-            label="Post"
-            icon="i-lucide-send"
-            size="sm"
-            color="primary"
-            :loading="posting"
-            :disabled="!messageBody.trim()"
-            @click="postMessage"
-          />
-        </div>
-      </div>
-
-      <UAlert
-        v-if="loadError"
-        color="error"
-        variant="subtle"
-        icon="i-lucide-alert-circle"
-        title="Failed to load messages"
-        :description="loadError"
-      />
-
-      <UEmpty
-        v-else-if="messages.length === 0 && !loading"
-        icon="i-lucide-messages-square"
-        title="No messages yet"
-        description="Post a note to start the conversation on this record."
-      />
-
-      <ul v-else class="flex flex-col gap-3 divide-y divide-default">
-        <li v-for="msg in messages" :key="msg.id" class="pt-3 first:pt-0">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-medium">
-                {{ msg.author_id ? (authorNames[msg.author_id] || `Partner #${msg.author_id}`) : 'System' }}
-              </span>
-              <UBadge
-                v-if="msg.message_type && msg.message_type !== 'comment'"
-                :label="msg.message_type"
-                color="neutral"
-                variant="subtle"
-                size="xs"
+    <UTabs
+      v-model="activeTab"
+      :items="chatterTabs"
+      class="w-full"
+    >
+      <template #messages>
+        <div class="flex flex-col gap-4 pt-4">
+          <div class="flex flex-col gap-2">
+            <UTextarea
+              v-model="messageBody"
+              placeholder="Write a message or internal note..."
+              :rows="2"
+              :disabled="posting"
+              class="w-full"
+            />
+            <div class="flex items-center justify-between gap-2">
+              <p v-if="postError" class="text-xs text-error">
+                {{ postError }}
+              </p>
+              <span v-else />
+              <UButton
+                label="Post"
+                icon="i-lucide-send"
+                size="sm"
+                color="primary"
+                :loading="posting"
+                :disabled="!messageBody.trim()"
+                @click="postMessage"
               />
             </div>
-            <span class="text-xs text-muted">
-              {{ formatDate(msg.date, 'th-TH') }}
-            </span>
           </div>
-          <p v-if="msg.subject" class="text-xs font-medium text-muted mb-0.5">
-            {{ msg.subject }}
-          </p>
-          <p class="text-sm whitespace-pre-line">
-            {{ stripHtml(msg.body) || '(empty message)' }}
-          </p>
-        </li>
-      </ul>
-    </div>
+
+          <UAlert
+            v-if="loadError"
+            color="error"
+            variant="subtle"
+            icon="i-lucide-alert-circle"
+            title="Failed to load messages"
+            :description="loadError"
+          />
+
+          <UEmpty
+            v-else-if="messages.length === 0 && !loading"
+            icon="i-lucide-messages-square"
+            title="No messages yet"
+            description="Post a note to start the conversation on this record."
+          />
+
+          <ul v-else class="flex flex-col gap-3 divide-y divide-default">
+            <li v-for="msg in messages" :key="msg.id" class="pt-3 first:pt-0">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-medium">
+                    {{ msg.author_id ? (authorNames[msg.author_id] || `Partner #${msg.author_id}`) : 'System' }}
+                  </span>
+                  <UBadge
+                    v-if="msg.message_type && msg.message_type !== 'comment'"
+                    :label="msg.message_type"
+                    color="neutral"
+                    variant="subtle"
+                    size="xs"
+                  />
+                </div>
+                <span class="text-xs text-muted">
+                  {{ formatDate(msg.date, 'th-TH') }}
+                </span>
+              </div>
+              <p v-if="msg.subject" class="text-xs font-medium text-muted mb-0.5">
+                {{ msg.subject }}
+              </p>
+              <p class="text-sm whitespace-pre-line">
+                {{ stripHtml(msg.body) || '(empty message)' }}
+              </p>
+            </li>
+          </ul>
+        </div>
+      </template>
+
+      <template #activities>
+        <div class="pt-4">
+          <ActivitiesPanel
+            ref="activitiesPanelRef"
+            :model="model"
+            :record-id="recordId"
+            @changed="loadMessages"
+          />
+        </div>
+      </template>
+
+      <template #attachments>
+        <div class="pt-4">
+          <AttachmentsPanel
+            ref="attachmentsPanelRef"
+            :model="model"
+            :record-id="recordId"
+          />
+        </div>
+      </template>
+    </UTabs>
   </UCard>
 </template>
