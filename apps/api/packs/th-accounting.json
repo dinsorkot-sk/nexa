@@ -216,6 +216,7 @@
           ["vat", "VAT"],
           ["wht", "WHT"],
           ["receivable", "Receivable"],
+          ["payable", "Payable"],
           ["bank", "Bank"]
         ],
         "default": "base"
@@ -226,6 +227,43 @@
     { "field": { "model": "x_move_line", "name": "x_credit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Credit", "default": 0 } },
     { "field": { "model": "x_move_line", "name": "x_amount_currency", "type": "monetary", "currencyField": "x_currency_id", "label": "Amount in Currency", "default": 0 } },
     { "field": { "model": "x_move_line", "name": "x_balance", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Balance", "store": true, "computeExpr": "float_round(x_debit - x_credit, 0.01)" } },
+    { "field": { "model": "x_move_line", "name": "x_pnl_amount", "type": "monetary", "currencyField": "x_company_currency_id", "label": "P&L Amount", "store": true, "computeExpr": "float_round(x_credit - x_debit, 0.01)" } },
+    {
+      "field": {
+        "model": "x_move_line",
+        "name": "x_account_type",
+        "type": "selection",
+        "label": "Account Type",
+        "selection": [
+          ["asset", "Asset"],
+          ["liability", "Liability"],
+          ["equity", "Equity"],
+          ["income", "Revenue"],
+          ["expense", "Expense"]
+        ],
+        "store": true,
+        "computeExpr": "x_account_id.x_type"
+      }
+    },
+    { "field": { "model": "x_move_line", "name": "x_date", "type": "date", "label": "Date", "store": true, "computeExpr": "x_move_id.x_date" } },
+    {
+      "field": {
+        "model": "x_move_line",
+        "name": "x_move_type",
+        "type": "selection",
+        "label": "Move Type",
+        "selection": [
+          ["entry", "Journal Entry"],
+          ["out_invoice", "Customer Invoice"],
+          ["out_refund", "Credit Note"],
+          ["out_debit", "Debit Note"],
+          ["in_invoice", "Vendor Bill"],
+          ["in_refund", "Vendor Credit Note"]
+        ],
+        "store": true,
+        "computeExpr": "x_move_id.x_move_type"
+      }
+    },
     { "field": { "model": "x_move_line", "name": "x_match_amount", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Match Amount" } },
     { "field": { "model": "x_move_line", "name": "x_residual", "type": "float", "label": "Residual" } },
     { "field": { "model": "x_move_line", "name": "x_residual_currency", "type": "float", "label": "Residual in Currency" } },
@@ -302,6 +340,21 @@
     { "field": { "model": "x_payment", "name": "x_date", "type": "date", "label": "Date", "required": true } },
     { "field": { "model": "x_payment", "name": "x_amount", "type": "monetary", "currencyField": "x_currency_id", "label": "Amount", "required": true } },
     { "field": { "model": "x_payment", "name": "x_wht_amount", "type": "monetary", "currencyField": "x_currency_id", "label": "WHT Deducted", "default": 0 } },
+    {
+      "field": {
+        "model": "x_payment",
+        "name": "x_wht_form",
+        "type": "selection",
+        "label": "WHT Form",
+        "selection": [
+          ["none", "None"],
+          ["pnd3", "P.N.D. 3 (Individual)"],
+          ["pnd53", "P.N.D. 53 (Corporate)"]
+        ],
+        "default": "none"
+      }
+    },
+    { "field": { "model": "x_payment", "name": "x_wht_rate", "type": "float", "label": "WHT Rate (%)", "default": 0 } },
     { "field": { "model": "x_payment", "name": "x_bank_account_id", "type": "many2one", "comodel": "x_account", "label": "Bank Account", "required": true, "checkCompany": true } },
     { "field": { "model": "x_payment", "name": "x_receivable_id", "type": "many2one", "comodel": "x_account", "label": "Receivable Account", "required": true, "checkCompany": true } },
     { "field": { "model": "x_payment", "name": "x_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "ondelete": "restrict" } },
@@ -887,6 +940,75 @@
         "viewTypes": ["list", "form"]
       }
     },
+    {
+      "menu": {
+        "id": "reporting",
+        "name": "Reporting",
+        "parent": "accounting",
+        "sequence": 70,
+        "groups": ["th_accounting.user"]
+      }
+    },
+    {
+      "menu": {
+        "id": "report_trial_balance",
+        "name": "Trial Balance",
+        "parent": "reporting",
+        "model": "x_move_line",
+        "sequence": 10,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_state", "=", "posted"]],
+        "viewTypes": ["pivot", "list"]
+      }
+    },
+    {
+      "menu": {
+        "id": "report_pnl",
+        "name": "Profit & Loss",
+        "parent": "reporting",
+        "model": "x_move_line",
+        "sequence": 20,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_state", "=", "posted"], ["x_account_type", "in", ["income", "expense"]]],
+        "viewTypes": ["pivot", "list"]
+      }
+    },
+    {
+      "menu": {
+        "id": "report_balance_sheet",
+        "name": "Balance Sheet",
+        "parent": "reporting",
+        "model": "x_move_line",
+        "sequence": 30,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_state", "=", "posted"], ["x_account_type", "in", ["asset", "liability", "equity"]]],
+        "viewTypes": ["pivot", "list"]
+      }
+    },
+    {
+      "menu": {
+        "id": "report_vat_pp30",
+        "name": "VAT Report (ภ.พ.30)",
+        "parent": "reporting",
+        "model": "x_move",
+        "sequence": 40,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_state", "=", "posted"], ["x_move_type", "in", ["out_invoice", "out_refund", "out_debit", "in_invoice", "in_refund"]]],
+        "viewTypes": ["pivot", "list"]
+      }
+    },
+    {
+      "menu": {
+        "id": "report_wht_pnd",
+        "name": "WHT Report (ภ.ง.ด.3/53)",
+        "parent": "reporting",
+        "model": "x_payment",
+        "sequence": 50,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_state", "=", "posted"], ["x_wht_amount", ">", 0]],
+        "viewTypes": ["pivot", "list"]
+      }
+    },
 
     {
       "view": {
@@ -1137,16 +1259,36 @@
         "arch": {
           "tag": "list",
           "children": [
+            { "tag": "field", "attrs": { "name": "x_date" } },
             { "tag": "field", "attrs": { "name": "x_move_id" } },
             { "tag": "field", "attrs": { "name": "x_account_id" } },
+            { "tag": "field", "attrs": { "name": "x_account_type" } },
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_name" } },
             { "tag": "field", "attrs": { "name": "x_role" } },
             { "tag": "field", "attrs": { "name": "x_debit" } },
             { "tag": "field", "attrs": { "name": "x_credit" } },
-            { "tag": "field", "attrs": { "name": "x_amount_currency" } },
-            { "tag": "field", "attrs": { "name": "x_residual" } },
+            { "tag": "field", "attrs": { "name": "x_balance" } },
+            { "tag": "field", "attrs": { "name": "x_pnl_amount" } },
             { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "move_line_pivot",
+        "model": "x_move_line",
+        "type": "pivot",
+        "arch": {
+          "tag": "pivot",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_account_type", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_account_id", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_debit", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_credit", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_balance", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_pnl_amount", "type": "measure" } }
           ]
         }
       }
@@ -1164,8 +1306,25 @@
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_date" } },
             { "tag": "field", "attrs": { "name": "x_amount" } },
+            { "tag": "field", "attrs": { "name": "x_wht_form" } },
             { "tag": "field", "attrs": { "name": "x_wht_amount" } },
             { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "payment_pivot",
+        "model": "x_payment",
+        "type": "pivot",
+        "arch": {
+          "tag": "pivot",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_wht_form", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_amount", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_wht_amount", "type": "measure" } }
           ]
         }
       }
