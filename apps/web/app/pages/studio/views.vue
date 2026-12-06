@@ -29,10 +29,12 @@ interface FieldInfo {
   comodel?: string;
 }
 
+type StudioViewType = 'list' | 'form' | 'search' | 'kanban' | 'pivot' | 'graph' | 'calendar';
+
 interface ResolvedViewResponse {
   xmlId: string | null;
   model: string;
-  type: 'list' | 'form' | 'search';
+  type: StudioViewType;
   arch: ViewNode;
   fields: Record<string, FieldInfo>;
 }
@@ -79,6 +81,10 @@ interface SearchReadResponse<T> {
 const VIEW_TYPES = [
   { label: 'Form', value: 'form' },
   { label: 'List', value: 'list' },
+  { label: 'Kanban', value: 'kanban' },
+  { label: 'Pivot', value: 'pivot' },
+  { label: 'Graph', value: 'graph' },
+  { label: 'Calendar', value: 'calendar' },
   { label: 'Search', value: 'search' },
 ] as const;
 
@@ -129,7 +135,7 @@ const modelOptions = computed(() =>
 // 1. View Designer
 // -----------------
 const selectedModel = ref<string>('');
-const selectedViewType = ref<'list' | 'form' | 'search'>('form');
+const selectedViewType = ref<StudioViewType>('form');
 const viewName = ref<string>('');
 const viewFields = ref<ViewFieldItem[]>([]);
 const viewLoading = ref(false);
@@ -777,6 +783,57 @@ async function onCreateMenu() {
                           variant="subtle"
                         >
                           {{ f.label }}
+                        </UBadge>
+                      </div>
+                    </div>
+
+                    <!-- Kanban Preview -->
+                    <div v-else-if="selectedViewType === 'kanban'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div class="rounded-lg border border-default p-3 space-y-2 bg-elevated/30">
+                        <div class="flex items-center justify-between text-xs font-semibold">
+                          <span>Column A</span>
+                          <UBadge label="2" color="neutral" variant="subtle" size="xs" />
+                        </div>
+                        <UCard>
+                          <div class="space-y-1 text-xs">
+                            <div
+                              v-for="f in visiblePreviewFields.slice(0, 4)"
+                              :key="f.name"
+                              class="flex justify-between gap-2"
+                            >
+                              <span class="text-muted">{{ f.label }}</span>
+                              <span>{{ f.type }}</span>
+                            </div>
+                          </div>
+                        </UCard>
+                      </div>
+                      <div class="rounded-lg border border-default p-3 space-y-2 bg-elevated/30">
+                        <div class="flex items-center justify-between text-xs font-semibold">
+                          <span>Column B</span>
+                          <UBadge label="1" color="neutral" variant="subtle" size="xs" />
+                        </div>
+                        <UCard>
+                          <div class="text-xs text-muted">Sample card</div>
+                        </UCard>
+                      </div>
+                    </div>
+
+                    <!-- Pivot / Graph / Calendar Preview -->
+                    <div
+                      v-else-if="selectedViewType === 'pivot' || selectedViewType === 'graph' || selectedViewType === 'calendar'"
+                      class="space-y-3"
+                    >
+                      <div class="text-xs text-muted">
+                        Configured fields for {{ selectedViewType }} view:
+                      </div>
+                      <div class="flex flex-wrap gap-2">
+                        <UBadge
+                          v-for="f in visiblePreviewFields"
+                          :key="f.name"
+                          color="primary"
+                          variant="subtle"
+                        >
+                          {{ f.label }} ({{ f.type }})
                         </UBadge>
                       </div>
                     </div>

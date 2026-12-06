@@ -1,0 +1,93 @@
+import { expect, test } from '@playwright/test';
+
+const TENANT = process.env.PLAYWRIGHT_TENANT || 'default';
+const LOGIN_EMAIL = process.env.PLAYWRIGHT_EMAIL || '';
+const LOGIN_PASSWORD = process.env.PLAYWRIGHT_PASSWORD || '';
+const ACTION_XML_ID = process.env.PLAYWRIGHT_ACTION_XML_ID || '';
+
+test.describe('Public SaaS Funnel', () => {
+  test('navigates Landing (/) -> Pricing (/pricing) -> Signup (/signup)', async ({ page }) => {
+    await page.goto('/');
+    await expect(page).toHaveTitle(/Nexa ERP/);
+
+    const pricingLink = page.getByRole('link', { name: /View Pricing/i }).first();
+    await expect(pricingLink).toBeVisible();
+    await pricingLink.click();
+
+    await expect(page).toHaveURL(/\/pricing/);
+    await expect(page).toHaveTitle(/Pricing/);
+    await expect(page.getByText('Starter')).toBeVisible();
+    await expect(page.getByText('Pro')).toBeVisible();
+
+    const trialLink = page.getByRole('link', { name: /Start 14-Day Trial/i }).first();
+    await expect(trialLink).toBeVisible();
+    await trialLink.click();
+
+    await expect(page).toHaveURL(/\/signup/);
+    await expect(page).toHaveTitle(/Create Workspace/);
+    await expect(page.getByLabel(/Workspace Slug/i)).toBeVisible();
+    await expect(page.getByLabel(/Work Email/i)).toBeVisible();
+    await expect(page.getByLabel(/Password/i)).toBeVisible();
+  });
+});
+
+test.describe('Authenticated Studio & Dynamic Workspace', () => {
+  test('visits Studio (/studio/models, /studio/views) and Dynamic Workspace (/app/[actionXmlId] List/Kanban/Pivot/Graph/Form)', async ({ page }) => {
+    if (LOGIN_EMAIL && LOGIN_PASSWORD) {
+      await page.goto('/login');
+      await page.getByLabel(/Workspace/i).fill(TENANT);
+      await page.getByLabel(/^Login$/i).fill(LOGIN_EMAIL);
+      await page.getByLabel(/Password/i).fill(LOGIN_PASSWORD);
+      await page.getByRole('button', { name: /Sign in|Log in|Continue/i }).click();
+    } else {
+      const slug = `e2e-${Date.now().toString(36)}`;
+      await page.goto('/signup?plan=pro');
+      await page.getByLabel(/Workspace Slug/i).fill(slug);
+      await page.getByLabel(/Admin Name/i).fill('E2E Admin');
+      await page.getByLabel(/Work Email/i).fill(`admin+${slug}@example.com`);
+      await page.getByLabel(/Password/i).fill('NexaSmokeTest!123');
+      await page.getByRole('button', { name: /Create Workspace|Sign up|Continue/i }).click();
+    }
+
+    await page.waitForURL(/\/app/, { timeout: 15_000 });
+
+    // Studio: Models
+    await page.goto('/studio/models');
+    await expect(page).toHaveURL(/\/studio\/models/);
+    await expect(page).toHaveTitle(/Studio Models/);
+    await expect(page.getByRole('button', { name: /New Model/i })).toBeVisible();
+
+    // Studio: Views
+    await page.goto('/studio/views');
+    await expect(page).toHaveURL(/\/studio\/views/);
+    await expect(page).toHaveTitle(/Views, Buttons & Menus/);
+    await expect(page.getByRole('tab', { name: /View Designer/i })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Buttons & Server Actions/i })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Menus & Window Actions/i })).toBeVisible();
+
+    // Dynamic Workspace: /app/[actionXmlId]
+    if (ACTION_XML_ID) {
+      await page.goto(`/app/${encodeURIComponent(ACTION_XML_ID)}`);
+    } else {
+      await page.goto('/app');
+      const firstActionLink = page.locator('a[href^="/app/"]').first();
+      await expect(firstActionLink).toBeVisible();
+      await firstActionLink.click();
+    }
+
+    await expect(page).toHaveURL(/\/app\/[^/]+/);
+
+    // Switch through List, Kanban, Pivot, Graph views
+    for (const mode of ['List', 'Kanban', 'Pivot', 'Graph'] as const) {
+      const modeButton = page.getByRole('button', { name: new RegExp(`^${mode}$`, 'i') });
+      await expect(modeButton).toBeVisible();
+      await modeButton.click();
+    }
+
+    // Open Form view (/app/[actionXmlId]/new)
+    const newButton = page.getByRole('button', { name: /^New Record$/i }).or(page.getByRole('link', { name: /^New Record$/i }));
+    await expect(newButton.first()).toBeVisible();
+    await newButton.first().click();
+    await expect(page).toHaveURL(/\/app\/[^/]+\/new/);
+  });
+});

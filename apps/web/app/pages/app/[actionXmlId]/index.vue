@@ -69,6 +69,16 @@ const totalCount = ref(0);
 const m2oLabels = ref<Record<string, Record<number, string>>>({});
 
 // Search, filter, pagination
+type ViewMode = 'list' | 'kanban' | 'pivot' | 'graph';
+
+const activeView = ref<ViewMode>('list');
+const viewOptions: Array<{ value: ViewMode; label: string; icon: string }> = [
+  { value: 'list', label: 'List', icon: 'i-lucide-list' },
+  { value: 'kanban', label: 'Kanban', icon: 'i-lucide-kanban' },
+  { value: 'pivot', label: 'Pivot', icon: 'i-lucide-table-2' },
+  { value: 'graph', label: 'Graph', icon: 'i-lucide-bar-chart-3' },
+];
+
 const searchQuery = ref('');
 const debouncedSearch = ref('');
 const savedFilters = ref<SavedFilterItem[]>([]);
@@ -165,6 +175,8 @@ function buildDomain(): unknown[] {
   }
   return terms;
 }
+
+const activeDomain = computed(() => buildDomain());
 
 async function resolveMany2OneLabels(rows: Array<Record<string, unknown>>): Promise<void> {
   const byComodel = new Map<string, Set<number>>();
@@ -528,15 +540,34 @@ const showingRange = computed(() => {
       </template>
 
       <template #right>
-        <UButton
-          label="Save Filter"
-          icon="i-lucide-bookmark-plus"
-          color="neutral"
-          variant="ghost"
-          size="sm"
-          :disabled="!modelName"
-          @click="saveFilterOpen = true"
-        />
+        <div class="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="View switcher"
+            class="flex items-center gap-0.5 rounded-md border border-default p-0.5"
+          >
+            <UButton
+              v-for="view in viewOptions"
+              :key="view.value"
+              :label="view.label"
+              :icon="view.icon"
+              size="xs"
+              :color="activeView === view.value ? 'primary' : 'neutral'"
+              :variant="activeView === view.value ? 'solid' : 'ghost'"
+              :aria-pressed="activeView === view.value"
+              @click="activeView = view.value"
+            />
+          </div>
+          <UButton
+            label="Save Filter"
+            icon="i-lucide-bookmark-plus"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            :disabled="!modelName"
+            @click="saveFilterOpen = true"
+          />
+        </div>
       </template>
     </UDashboardToolbar>
 
@@ -559,6 +590,32 @@ const showingRange = computed(() => {
         />
       </template>
     </UAlert>
+
+    <ViewsKanbanView
+      v-else-if="activeView === 'kanban' && modelName"
+      :model-name="modelName"
+      :action-xml-id="actionXmlId"
+      :fields-meta="fieldsMeta"
+      :list-fields="listFields"
+      :records="records"
+      :m2o-labels="m2oLabels"
+      :loading="loading || recordsLoading"
+      @updated="fetchRecords"
+    />
+
+    <ViewsPivotView
+      v-else-if="activeView === 'pivot' && modelName"
+      :model-name="modelName"
+      :fields-meta="fieldsMeta"
+      :domain="activeDomain"
+    />
+
+    <ViewsGraphView
+      v-else-if="activeView === 'graph' && modelName"
+      :model-name="modelName"
+      :fields-meta="fieldsMeta"
+      :domain="activeDomain"
+    />
 
     <UEmpty
       v-else-if="!loading && !recordsLoading && records.length === 0"

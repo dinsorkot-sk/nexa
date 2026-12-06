@@ -26,3 +26,7 @@ apps/api/data/
 .nuxt/
 .output/
 .data/
+
+# Playwright
+playwright-report/
+test-results/

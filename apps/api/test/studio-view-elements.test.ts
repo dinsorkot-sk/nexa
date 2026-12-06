@@ -324,4 +324,18 @@ describe('Studio view filters and buttons', () => {
     await ok(`studio/revisions/${revisionId}/publish`, {});
     expect(await ok(`ui/view/${model}/form`)).toMatchObject({ xmlId: 'studio.x_ticket_missing_button' });
   }, 30_000);
+
+  it('supports kanban, calendar, pivot, and graph studio view types', async () => {
+    for (const type of ['kanban', 'calendar', 'pivot', 'graph'] as const) {
+      const name = `x_ticket_${type}`;
+      await ok('studio/view', {
+        model, name, type,
+        arch: { tag: type, children: [field] },
+      });
+      expect(await ok(`ui/view/${model}/${type}`)).toMatchObject({
+        xmlId: `studio.${name}`,
+        type,
+      });
+    }
+  }, 30_000);
 });
