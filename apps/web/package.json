@@ -1,6 +1,7 @@
 {
   "name": "@nexa/web",
   "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE-COMMERCIAL.md",
   "private": true,
   "type": "module",
   "scripts": {

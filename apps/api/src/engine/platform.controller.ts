@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { MAX_LOGIN_LENGTH } from './auth-requests';
 import { AuthService } from './auth.service';
 import { EngineService } from './engine.service';
-import { PLAN_LIMITS } from './platform-tenants';
+import { LicenseService } from './license.service';
 import { callerFrom, CallerParam, type Caller } from './request-env';
 
 const signupRequest = z.object({
@@ -27,6 +27,10 @@ const tenantPlanRequest = z.strictObject({
   plan: z.enum(['starter', 'pro', 'enterprise']),
 });
 
+const licenseActivateRequest = z.strictObject({
+  key: z.string().trim().min(10).max(4096),
+});
+
 function matchesAdminKey(provided: string | undefined, expected: string | undefined): boolean {
   if (!provided || !expected) return false;
   const a = Buffer.from(provided, 'utf8');
@@ -39,6 +43,7 @@ export class PlatformController {
   constructor(
     @Inject(EngineService) private readonly engine: EngineService,
     @Inject(AuthService) private readonly auth: AuthService,
+    @Inject(LicenseService) private readonly license: LicenseService,
   ) {}
 
   @Post('signup')
@@ -116,7 +121,8 @@ export class PlatformController {
     const handle = await this.engine.tenant(identity.tenant);
 
     const record = this.engine.platformTenants.get(identity.tenant);
-    const plan = record?.plan ?? 'enterprise';
+    const effective = this.license.resolveForTenant(identity.tenant);
+    const plan = effective.edition;
     const status = record?.status ?? 'active';
     const name = record?.name ?? identity.tenant;
 
@@ -134,12 +140,41 @@ export class PlatformController {
       name,
       plan,
       status,
-      limits: PLAN_LIMITS[plan],
+      limits: effective.limits,
       usage: {
         users: userCountRow?.count ?? 0,
         companies: companyCountRow?.count ?? 0,
       },
+      license: {
+        edition: effective.edition,
+        source: effective.source,
+        holder: effective.holder,
+        licenseId: effective.licenseId,
+        features: effective.features,
+        issuedAt: effective.issuedAt,
+        expiresAt: effective.expiresAt,
+        inGracePeriod: effective.inGracePeriod,
+        expired: effective.expired,
+      },
     };
+  }
+
+  @Post('license/activate')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async activateLicense(@CallerParam() caller: Caller, @Body() body: unknown) {
+    const identity = await this.resolveCaller(caller);
+    const env = await this.engine.env(identity.tenant, identity.uid);
+    if (!env.su && !(await userSecurity(env as Parameters<typeof userSecurity>[0])).groups.has('base.group_system')) {
+      throw new AccessError('Only Settings administrators can activate a license key');
+    }
+    const input = licenseActivateRequest.parse(body);
+    try {
+      const effective = await this.license.activateKey(input.key);
+      return { license: effective };
+    } catch (error) {
+      throw new UnauthorizedException(error instanceof Error ? error.message : 'Invalid license key');
+    }
   }
 
   @Get('tenants')

@@ -1,12 +1,14 @@
 {
   "name": "@nexa/api",
   "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE-COMMERCIAL.md",
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "auth:provision": "node dist/engine/auth-provision.js",
+    "license:issue": "node dist/engine/license-issue.js",
     "tenant:backup": "node dist/engine/tenant-backup.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
