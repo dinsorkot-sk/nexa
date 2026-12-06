@@ -21,3 +21,8 @@ apps/api/data/
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# Nuxt
+.nuxt/
+.output/
+.data/
