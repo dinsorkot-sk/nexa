@@ -4,24 +4,34 @@ import {
   reportModule, withUserContext, type Env, type ModuleManifest, type TenantHandle,
 } from '@nexa/engine';
 import { loadEngineConfig, type EngineConfig } from './config';
+import { PlatformTenantRegistry } from './platform-tenants';
 
 /** Core platform modules; business features are built on them (no-code models, Studio, packs). */
 export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule];
 
 /**
- * Owns the per-tenant engine instances. Only tenants listed in NEXA_TENANTS can be opened; a listed
- * tenant is created (with NEXA_MODULES installed) on first use.
+ * Owns the per-tenant engine instances. Tenants listed in NEXA_TENANTS or registered in the
+ * platform tenant registry can be opened; a tenant is created (with NEXA_MODULES installed) on first use.
  */
 @Injectable()
 export class EngineService implements OnApplicationShutdown {
   private readonly logger = new Logger('Engine');
   readonly config: EngineConfig = loadEngineConfig();
+  readonly platformTenants = new PlatformTenantRegistry(this.config.dataDir);
   private readonly manager = this.createManager();
   private readonly ready = new Map<string, Promise<TenantHandle>>();
   private closing = false;
 
+  hasTenant(name: string): boolean {
+    return this.config.tenants.has(name) || this.platformTenants.has(name);
+  }
+
   tenant(name: string): Promise<TenantHandle> {
-    if (!this.config.tenants.has(name)) return Promise.reject(new AccessError(`Unknown tenant '${name}'`));
+    const registered = this.platformTenants.get(name);
+    if (registered?.status === 'suspended') {
+      return Promise.reject(new AccessError('Tenant is suspended'));
+    }
+    if (!this.hasTenant(name)) return Promise.reject(new AccessError(`Unknown tenant '${name}'`));
     if (this.closing) return Promise.reject(new Error('The engine is shutting down'));
     let p = this.ready.get(name);
     if (!p) {

@@ -1,6 +1,7 @@
 import {
   Body, Controller, Header, HttpCode, HttpException, Inject, InternalServerErrorException, Param, Post, Req, Res, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
+import { AccessError } from '@nexa/engine';
 import type { Request, Response } from 'express';
 import { AuthService, type EnrollmentProof, type IssuedToken } from './auth.service';
 import { acceptInvitationRequest, confirmRequest, createInvitationRequest, enrollRequest, invitationIdRequest, loginRequest, manageInvitationRequest, parseAuthRequest, recoverRequest, verifyRequest } from './auth-requests';
@@ -113,6 +114,7 @@ export class AuthController {
 /** SQL/crypto failures can contain implementation details. Keep them out of both responses and the global error logger. */
 async function safeAuth<T>(work: () => Promise<T>): Promise<T> {
   try { return await work(); } catch (error) {
+    if (error instanceof AccessError) throw error;
     if (error instanceof HttpException && error.getStatus() < 500) throw error;
     if (error instanceof ServiceUnavailableException) throw new ServiceUnavailableException('Authentication unavailable');
     throw new InternalServerErrorException('Authentication unavailable');
