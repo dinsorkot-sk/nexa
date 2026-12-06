@@ -58,6 +58,16 @@ const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
           to: '/studio/views',
         },
         {
+          label: 'Studio Copilot',
+          icon: 'i-lucide-sparkles',
+          to: '/studio/copilot',
+        },
+        {
+          label: 'Pack Marketplace',
+          icon: 'i-lucide-package',
+          to: '/studio/marketplace',
+        },
+        {
           label: 'Roles',
           icon: 'i-lucide-shield-check',
           to: '/admin/roles',
@@ -76,6 +86,11 @@ const groups = computed<CommandPaletteGroup<CommandPaletteItem>[]>(() => {
           label: 'Billing',
           icon: 'i-lucide-credit-card',
           to: '/admin/billing',
+        },
+        {
+          label: 'Tenant Control Plane',
+          icon: 'i-lucide-server-cog',
+          to: '/platform/tenants',
         },
       ],
     });

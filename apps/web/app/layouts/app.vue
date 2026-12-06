@@ -139,6 +139,16 @@ const adminNavItems = computed<NavigationMenuItem[]>(() => {
       to: '/studio/views',
     },
     {
+      label: 'Studio Copilot',
+      icon: 'i-lucide-sparkles',
+      to: '/studio/copilot',
+    },
+    {
+      label: 'Pack Marketplace',
+      icon: 'i-lucide-package',
+      to: '/studio/marketplace',
+    },
+    {
       label: 'Roles & Access',
       icon: 'i-lucide-shield-check',
       to: '/admin/roles',
@@ -157,6 +167,11 @@ const adminNavItems = computed<NavigationMenuItem[]>(() => {
       label: 'Plan & Billing',
       icon: 'i-lucide-credit-card',
       to: '/admin/billing',
+    },
+    {
+      label: 'Tenant Control Plane',
+      icon: 'i-lucide-server-cog',
+      to: '/platform/tenants',
     },
   ];
 });

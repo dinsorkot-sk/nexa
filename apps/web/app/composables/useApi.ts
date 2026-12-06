@@ -90,13 +90,19 @@ export function useApi() {
       const fetchError = err as {
         status?: number;
         statusCode?: number;
-        data?: { message?: string; code?: string; error?: string };
+        data?: { message?: string; code?: string; error?: string | { type?: string; message?: string } };
         message?: string;
       };
       const status = fetchError.status ?? fetchError.statusCode ?? 500;
+      const nestedError = fetchError.data?.error;
+      const nestedMessage = typeof nestedError === 'string'
+        ? nestedError
+        : nestedError && typeof nestedError === 'object'
+          ? nestedError.message
+          : undefined;
       const message =
         fetchError.data?.message
-        ?? fetchError.data?.error
+        ?? nestedMessage
         ?? fetchError.message
         ?? 'Request failed';
       const code = fetchError.data?.code;

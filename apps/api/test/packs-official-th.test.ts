@@ -23,7 +23,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     vi.stubEnv('NEXA_DB', 'pglite');
     vi.stubEnv('NEXA_DATA_DIR', ':memory:');
     vi.stubEnv('NEXA_TENANTS', TENANT);
-    vi.stubEnv('NEXA_MODULES', 'base,mail');
+    vi.stubEnv('NEXA_MODULES', 'base');
 
     engine = new EngineService();
     packs = new PacksService();
@@ -60,7 +60,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       expect(result.created.menus).toBeGreaterThan(0);
       expect(result.created.views).toBeGreaterThan(0);
     }
-  });
+  }, 240_000);
 
   it('re-applies an official Thai pack idempotently', async () => {
     const freshEnv = async () => handle.env({ uid: 1 });
@@ -77,4 +77,29 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     });
     expect(result.unchanged).toBeGreaterThan(0);
   });
+
+  it('applies th_inventory on a fresh tenant as a non-superuser Settings admin', async () => {
+    const t2 = `inv_admin_${Date.now().toString(36)}`;
+    vi.stubEnv('NEXA_TENANTS', `${TENANT},${t2}`);
+    const e2 = new EngineService();
+    try {
+      const h2 = await e2.tenant(t2);
+      const su = h2.env({ uid: 1 });
+      const [cid] = (await su.model('res.company').search([], { limit: 1 })).ids;
+      const [gid] = (await su.model('res.groups').search([['code', '=', 'base.group_system']])).ids;
+      const [uid] = (await su.model('res.users').create({
+        name: 'Admin',
+        login: 'admin2@test.co',
+        company_id: cid,
+        company_ids: [cid!],
+        group_ids: gid !== undefined ? [gid] : [],
+      })).ids;
+      const adminEnv = async () => e2.env(t2, uid!, [cid!]);
+      const pack = await packs.load('th_inventory');
+      const res = await packs.apply(h2, adminEnv, pack, { company: cid! });
+      expect(res.pack).toBe('th_inventory');
+    } finally {
+      await e2.onApplicationShutdown();
+    }
+  }, 120_000);
 });

@@ -4,7 +4,7 @@
   "freshFrom": "1.0.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
-  "modules": ["base", "mail"],
+  "modules": ["base"],
   "params": {
     "company": {
       "model": "res.company",

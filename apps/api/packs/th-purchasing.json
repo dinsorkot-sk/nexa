@@ -4,7 +4,7 @@
   "freshFrom": "1.0.0",
   "title": "Thailand Purchasing",
   "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, and role-based access.",
-  "modules": ["base", "mail"],
+  "modules": ["base"],
   "params": {
     "company": {
       "model": "res.company",

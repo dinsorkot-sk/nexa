@@ -4,7 +4,7 @@
   "freshFrom": "1.0.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: stock locations, warehouse transfers (WH/IN, WH/OUT), stock moves, and role-based access.",
-  "modules": ["base", "mail"],
+  "modules": ["base"],
   "params": {
     "company": {
       "model": "res.company",
