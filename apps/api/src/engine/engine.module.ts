@@ -12,13 +12,14 @@ import { AuthInviteWorker } from './auth-invite-worker';
 import { PortalController } from './portal.controller';
 import { BusController } from './bus.controller';
 import { PlatformController } from './platform.controller';
+import { LicenseService } from './license.service';
 import { ReportPdfService } from './report-pdf.service';
 import { SmtpMailService } from './smtp-mail.service';
 import { SchedulerWorker } from './scheduler.worker';
 
 @Module({
   controllers: [AuthController, EngineController, AttachmentsController, DataTransferController, PortalController, BusController, PlatformController],
-  providers: [EngineService, AuthService, AuthInviteWorker, ReportPdfService, SmtpMailService, PacksService, SchedulerWorker, { provide: APP_FILTER, useClass: EngineErrorFilter }],
+  providers: [EngineService, AuthService, AuthInviteWorker, ReportPdfService, SmtpMailService, PacksService, SchedulerWorker, LicenseService, { provide: APP_FILTER, useClass: EngineErrorFilter }],
   exports: [EngineService],
 })
 export class EngineModule {}

@@ -8,6 +8,18 @@ useSeoMeta({
   title: 'Plan & Billing — Nexa ERP',
 });
 
+interface LicenseInfo {
+  edition: string;
+  source: 'license_key' | 'saas_plan' | 'default';
+  holder: string;
+  licenseId: string | null;
+  features: string[];
+  issuedAt: string | null;
+  expiresAt: string | null;
+  inGracePeriod: boolean;
+  expired: boolean;
+}
+
 interface PlatformTenantResponse {
   slug: string;
   name: string;
@@ -22,10 +34,37 @@ interface PlatformTenantResponse {
     users: number;
     companies: number;
   };
+  license?: LicenseInfo;
 }
 
 const api = useApi();
+const toast = useToast();
 const { formatNumber, formatDate } = useFormatters();
+
+const licenseKeyInput = ref('');
+const activating = ref(false);
+const activateError = ref<string | null>(null);
+
+async function onActivateLicense(): Promise<void> {
+  const key = licenseKeyInput.value.trim();
+  if (!key) return;
+  activating.value = true;
+  activateError.value = null;
+  try {
+    await api.post('/platform/license/activate', { key });
+    licenseKeyInput.value = '';
+    toast.add({
+      title: 'License activated',
+      description: 'Workspace entitlements have been updated.',
+      color: 'success',
+    });
+    await refresh();
+  } catch (err: unknown) {
+    activateError.value = err instanceof Error ? err.message : 'Unable to activate license key.';
+  } finally {
+    activating.value = false;
+  }
+}
 
 const { data, pending, error, refresh } = await useAsyncData<PlatformTenantResponse>(
   'platform-tenant',
@@ -212,6 +251,110 @@ function formatUsageText(current: number, limit: number | null | undefined): str
               />
             </div>
           </template>
+        </UCard>
+
+        <!-- Commercial License & Entitlements -->
+        <UCard v-if="data">
+          <template #header>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-semibold">
+                  Commercial License &amp; Entitlements
+                </h2>
+                <p class="text-xs text-muted">
+                  Core platform is Apache-2.0; Thai Starter Packs, AI Copilot, and Control Plane are governed by your commercial license.
+                </p>
+              </div>
+              <UBadge
+                v-if="data.license"
+                :label="data.license.source === 'license_key' ? 'Offline Key (NX1)' : data.license.source === 'saas_plan' ? 'SaaS Plan' : 'Default'"
+                color="neutral"
+                variant="outline"
+                size="xs"
+                class="font-mono"
+              />
+            </div>
+          </template>
+
+          <div class="space-y-4">
+            <UAlert
+              v-if="data.license?.inGracePeriod"
+              color="warning"
+              variant="subtle"
+              icon="i-lucide-clock"
+              title="License in grace period"
+              description="Your commercial license has expired and is in the 14-day grace period. Please renew to retain Pro/Enterprise entitlements."
+            />
+
+            <UAlert
+              v-else-if="data.license?.expired"
+              color="error"
+              variant="subtle"
+              icon="i-lucide-alert-triangle"
+              title="Commercial license expired"
+              description="Entitlements have degraded to Starter limits. Your existing data remains readable and exportable."
+            />
+
+            <div v-if="data.license" class="grid gap-4 sm:grid-cols-3 text-sm">
+              <div>
+                <p class="text-xs text-muted">Holder</p>
+                <p class="font-medium">{{ data.license.holder }}</p>
+              </div>
+              <div>
+                <p class="text-xs text-muted">License ID</p>
+                <p class="font-mono text-xs">{{ data.license.licenseId || '—' }}</p>
+              </div>
+              <div>
+                <p class="text-xs text-muted">Expires</p>
+                <p class="font-medium">{{ data.license.expiresAt ? formatDate(data.license.expiresAt) : 'No expiration' }}</p>
+              </div>
+            </div>
+
+            <div v-if="data.license" class="space-y-1.5">
+              <p class="text-xs text-muted">Enabled Commercial Features</p>
+              <div v-if="data.license.features.length > 0" class="flex flex-wrap gap-1.5">
+                <UBadge
+                  v-for="feat in data.license.features"
+                  :key="feat"
+                  :label="feat"
+                  color="primary"
+                  variant="subtle"
+                  size="xs"
+                  class="font-mono"
+                />
+              </div>
+              <p v-else class="text-xs text-muted">
+                Starter edition (Core Apache-2.0 features only).
+              </p>
+            </div>
+
+            <div class="border-t border-default pt-4 space-y-3">
+              <p class="text-sm font-medium">Activate Self-Hosted License Key</p>
+              <UAlert
+                v-if="activateError"
+                color="error"
+                variant="subtle"
+                icon="i-lucide-alert-circle"
+                :title="activateError"
+              />
+              <form class="flex flex-col sm:flex-row gap-2" @submit.prevent="onActivateLicense">
+                <UInput
+                  v-model="licenseKeyInput"
+                  placeholder="NX1.eyJ..."
+                  class="flex-1 font-mono"
+                  :disabled="activating"
+                />
+                <UButton
+                  type="submit"
+                  label="Activate Key"
+                  icon="i-lucide-key-round"
+                  color="primary"
+                  :loading="activating"
+                  :disabled="!licenseKeyInput.trim()"
+                />
+              </form>
+            </div>
+          </div>
         </UCard>
       </div>
 </template>

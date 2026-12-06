@@ -19,7 +19,7 @@ export interface PlanLimits {
 }
 
 export const PLAN_LIMITS: Record<TenantPlan, PlanLimits> = {
-  starter: { users: 5, companies: 1 },
+  starter: { users: 3, companies: 1 },
   pro: { users: 25, companies: 5 },
   enterprise: { users: 1000, companies: 100 },
 };

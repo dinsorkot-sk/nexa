@@ -1,13 +1,32 @@
-# Nexa
+# Nexa ERP
 
-แพลตฟอร์ม ERP แบบ No-Code/Low-Code บน metadata-driven engine (`packages/engine`) ที่ออกแบบโดยศึกษาแนวคิดจาก Odoo
-(ดู `docs/adr/0001-engine-core.md`) ใช้ Angular และ Spartan UI สำหรับเว็บ และ NestJS กับ PGlite (Postgres แบบ embedded หนึ่งฐานต่อ tenant) สำหรับระบบหลังบ้าน จัดการด้วย pnpm workspaces และ Nx
+**Metadata-driven No-Code/Low-Code ERP & Thai SME Accounting Platform**
 
-## เริ่มโปรเจกต์
+[English](#english) · [ภาษาไทย](#ภาษาไทย) · [User Manual (`/docs`)](apps/web/app/pages/docs/index.vue) · [Commercial License](LICENSE-COMMERCIAL.md)
 
-สร้าง repo ใหม่จาก template โดยคัดลอกไฟล์ซ่อนด้วย เช่น `.github`, `.codex` และ `.node-version` ใช้ Node ตาม `.node-version` และ pnpm ตามฟิลด์ `packageManager` ใน `package.json`
+[![Core License](https://img.shields.io/badge/core%20license-Apache--2.0-blue.svg)](LICENSE)
+[![Commercial Modules](https://img.shields.io/badge/commercial-Thai%20Packs%20%26%20AI-cobalt.svg)](LICENSE-COMMERCIAL.md)
+[![Stack](https://img.shields.io/badge/stack-Nuxt%204%20%7C%20NestJS%20%7C%20PostgreSQL%2FPGlite-0f172a.svg)](#architecture)
 
-เมื่อตั้งต้น repo ที่ยังไม่มี `pnpm-lock.yaml` ให้ผู้ดูแลรัน `pnpm install --no-frozen-lockfile` ในเครื่องที่เข้าถึง npm registry ได้ แล้วบันทึก lockfile ไว้ใน repo ก่อนใช้ CI หรือสร้างโปรเจกต์จาก template
+---
+
+<a id="english"></a>
+
+## English
+
+Nexa ERP is a multi-tenant, metadata-driven ERP platform built for growing businesses and Thai SMEs. Instead of hardcoding business models, its engine dynamically generates schemas, access controls, workflows, and multi-view UIs from metadata—paired with official Thai accounting/operations starter packs and an AI Studio Copilot.
+
+### Key Capabilities
+
+- **No-Code Studio & AI Copilot:** Create custom models (`x_*`), typed fields, computed expressions (`NX-Expr`), workflow buttons, menus, and views via `/studio/models`, `/studio/views`, or natural language in `/studio/copilot`.
+- **Multi-View Dynamic Workspace:** Explore any model in **List**, **Kanban**, **Pivot**, **Graph**, or **Form** views, with `Ctrl+K` / `Cmd+K` Command Palette, Chatter Activities, and Attachment previews.
+- **Thai SME Starter Packs:** Idempotent data-only packs (`th_accounting`, `th_sales`, `th_crm`, `th_purchasing`, `th_inventory`) supporting 7% VAT, full tax invoices (13-digit Tax ID & branch), credit/debit notes, withholding tax (WHT), and payment reconciliation.
+- **Multi-Tenant SaaS & Self-Hosting:** Runs on embedded **PGlite** (zero-config per tenant) or **PostgreSQL 17**, with a Platform Tenant Control Plane (`/platform/tenants`) and offline-verifiable **Ed25519 (`NX1.*`)** commercial licensing.
+- **Security & Bilingual UI:** Role/record ACLs, TOTP 2FA/MFA, scoped API keys, token-scoped external Portal (`/portal`), and built-in **English / Thai (`EN`/`TH`)** i18n.
+
+### Quick Start
+
+Prerequisites: Node.js per `.node-version` and `pnpm` per `packageManager` in `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -15,156 +34,87 @@ cp apps/api/.env.example apps/api/.env
 pnpm dev
 ```
 
-API เปิดที่ <http://localhost:3001> ตรวจว่า API รับคำขอได้ด้วย `curl -fsS http://localhost:3001/health` ซึ่งควรตอบ `{"status":"ok"}`
+- **Web App:** <http://localhost:3000> (includes `/docs` User Manual and `/updates` Changelog)
+- **API Server:** <http://localhost:3001> (`curl -fsS http://localhost:3001/health` → `{"status":"ok"}`)
 
-ส่วนหน้าบ้าน (`apps/web`) ถูกนำออกชั่วคราว และจะกลับมาพัฒนาด้วย Nuxt + Nuxt UI หลังจากอนุมัติ wireframe แล้ว
+### Architecture
 
-ฐานข้อมูลไม่ต้อง migrate เอง: engine สร้างและปรับ schema ของแต่ละ tenant จาก model ของ module ที่ติดตั้ง
-ข้อมูลอยู่ใน `NEXA_DATA_DIR` (ค่าเริ่มต้น `apps/api/data/<tenant>`) และเปิดได้เฉพาะ tenant ใน `NEXA_TENANTS`
-ดูตัวแปรทั้งหมดใน `apps/api/.env.example`
+| Package / App | Stack | Responsibility |
+|---|---|---|
+| `apps/web` | Nuxt 4, Nuxt UI v4, Tailwind CSS v4 | SaaS onboarding, dynamic workspace, Studio builder, Admin & Docs (`EN`/`TH`) |
+| `apps/api` | NestJS, Zod, Playwright PDF, Nodemailer | HTTP adapter, auth/MFA, packs, AI Copilot, licensing, tenant backup |
+| `packages/engine` | TypeScript, PGlite / `pg`, QuickJS (`NX-Expr`) | Metadata ORM, domain compiler, ACL/record rules, workflow, UI metadata |
+| `packages/core` | TypeScript | Domain business rules and use-case interfaces |
+| `packages/shared` | TypeScript, Zod | Shared types, validation schemas, and API contracts |
 
-### Engine API
-
-ตั้งรหัสผ่านครั้งแรกให้ผู้ดูแล `admin` ของแต่ละ tenant ด้วยคำสั่งด้านล่างหลัง build โดยใช้ config เดียวกับ API และหยุด API ก่อนเปิดฐาน PGlite จาก CLI คำสั่งจะแจ้งให้กรอกรหัสผ่าน การตั้งรหัสผ่านใหม่จะเพิกถอน session และ API key เดิมของผู้ใช้นั้น
+### Common Operations & Checks
 
 ```sh
+# Provision initial admin password for a tenant (after build)
 pnpm build
 pnpm --filter @nexa/api auth:provision dev admin
-```
 
-เข้าสู่ระบบด้วย `POST /api/auth/login` ส่ง `{tenant, login, password}` และใช้ `accessToken` ที่ได้รับใน header `Authorization: Bearer <token>` ระบบระบุผู้ใช้และ tenant จาก credential ที่ตรวจแล้ว ให้ใช้ HTTPS เมื่อเรียก API ผ่านเครือข่าย
-
-```sh
-curl -s -X POST localhost:3001/api/model/res.users/search_read \
-  -H 'content-type: application/json' -H "Authorization: Bearer ${NEXA_TOKEN}" \
-  -d '{"fields":["login"],"limit":10}'
-```
-
-ออกจากระบบด้วย `POST /api/auth/logout` ใช้ session พร้อมรหัสผ่านกับ `POST /api/auth/api-keys` เพื่อสร้าง API key สำหรับงานอัตโนมัติ เก็บค่า `token` จากผลตอบกลับไว้เมื่อสร้าง และเพิกถอนด้วย `POST /api/auth/api-keys/:id/revoke`
-
-สำหรับการทดสอบในเครื่อง สามารถตั้ง `NEXA_DEV_AUTH=1` เพื่อใช้ `X-Nexa-Tenant` กับ `X-Nexa-Uid` ได้เมื่อคำขอไม่มี bearer credential โหมด production ใช้ bearer เท่านั้น และ uid 1 สงวนไว้ให้ engine ภายใน
-
-เมื่อ tenant มีผู้ดูแลที่ active และมีสิทธิ์ทั้ง Settings และ ERP Manager ระบบจะปฏิเสธการเปลี่ยนแปลงที่ทำให้ผู้ดูแลกลุ่มนี้เหลือศูนย์ การ archive บัญชีจะเพิกถอน session และ API key ของบัญชีนั้น การเปิดบัญชีใหม่ต้องเข้าสู่ระบบอีกครั้ง
-
-#### สำรองและซ้อมกู้คืนฐานของ tenant
-
-หลัง build ให้ใช้ชื่อ tenant ที่อยู่ใน `NEXA_TENANTS` และเก็บชุดสำรองไว้ในพื้นที่ที่เปิดได้เฉพาะผู้ดูแล ชุดสำรองมีข้อมูลและข้อมูลยืนยันตัวตนของ tenant
-
-```sh
+# Backup / recover a tenant (PGlite or PostgreSQL)
 pnpm --filter @nexa/api tenant:backup backup-offline dev /secure/nexa-backup
-pnpm --filter @nexa/api tenant:backup recover-staged dev /secure/nexa-backup /secure/nexa-recovery
-```
 
-สำหรับ PGlite ให้หยุดทุกโปรเซสที่ใช้ฐานต้นทางก่อนสำรอง ไดเรกทอรีที่จะสร้างต้องอยู่ภายนอก `NEXA_DATA_DIR` และต้องไม่มีอยู่ก่อน
+# Issue an offline Ed25519 commercial license key
+pnpm --filter @nexa/api license:issue --edition pro --holder "Acme Co." --private-key-file /secure/ed25519.pem
 
-```sh
-pnpm --filter @nexa/api tenant:backup backup-postgres dev /secure/nexa-pg-backup
-pnpm --filter @nexa/api tenant:backup recover-postgres dev /secure/nexa-pg-backup
-```
-
-สำหรับ PostgreSQL ให้ตั้ง `NEXA_DB=postgres` ใช้ `NEXA_PG_URL` สำหรับต้นทาง และตั้ง `NEXA_RECOVERY_PG_URL` ไปยังคลัสเตอร์ซ้อมที่แยกจากระบบใช้งานจริง ติดตั้ง `pg_dump` กับ `pg_restore` รุ่นที่รองรับเซิร์ฟเวอร์และให้โปรแกรมเรียกผ่าน `PATH` ได้ บัญชีดูแลต้องอ่านรหัสคลัสเตอร์ได้ และบัญชีปลายทางต้องสร้างฐานข้อมูลใหม่ได้
-
-ใช้ชุดสำรองที่ผู้ดูแลสร้างและเก็บรักษาเอง คำสั่งตรวจชื่อ tenant และค่า SHA-256 เพื่อตรวจไฟล์เสีย การกู้จะสร้างฐานแยกสำหรับตรวจข้อมูลและไฟล์แนบ การเปิดใช้ฐานกู้คืนเป็นขั้นตอนแยกที่ต้องกำหนดการเพิกถอนเซสชันและจัดการรหัสผ่านก่อน
-
-#### ลิงก์ Portal แบบอ่านอย่างเดียว
-
-ตั้ง `NEXA_PORTAL_MODELS` เป็นรายชื่อโมเดลเอกสารที่อนุญาตให้แชร์ เช่น `sale.order` ค่าเริ่มต้นคือปิดการแชร์ทุกโมเดล ผู้ดูแล Settings ใช้ login session เรียก `POST /api/portal/links` พร้อม `model`, `recordId`, `fields` และเลือกส่ง `includeChatter` หรือ `expiresInDays` ได้ อายุเริ่มต้น 7 วันและสูงสุด 30 วัน เก็บ `id` ไว้สำหรับเพิกถอน เพราะ API คืนค่า `token` เฉพาะตอนสร้าง
-
-ผู้รับใช้ `POST /api/portal/read` กับ `Authorization: Bearer <token>` ผ่าน HTTPS โดยไม่ต้องล็อกอิน ส่ง token ใน header และเก็บออกจาก URL กับ log ผลตอบกลับมีข้อมูลปัจจุบันของเอกสารเพียงรายการเดียวเฉพาะฟิลด์ที่เลือก หากเปิด chatter จะเห็นเฉพาะข้อความที่เปิดเผยได้และตัดรูปออก ผู้สร้างเพิกถอนลิงก์ได้ด้วย `POST /api/portal/links/revoke` และ body `{"id": ...}` ระบบตรวจสิทธิ์ปัจจุบันของผู้สร้างทุกครั้งที่ผู้รับอ่าน
-
-#### รายงาน HTML และ PDF
-
-เพิ่ม `report` ใน `NEXA_MODULES` เพื่อเปิดใช้โมดูลรายงาน ผู้ดูแล Settings สร้าง `ir.actions.report` ผ่าน `POST /api/model/ir.actions.report/create` โดยกำหนด `name`, `model_name` และ `body_html` ที่ใช้ไวยากรณ์เดียวกับ mail template เช่น `<h1>{{ record.name }}</h1>`
-
-เรียก `POST /api/model/ir.actions.report/call/render_html` ด้วย `{"ids":[reportId],"args":[[documentId]]}` และ credential ปกติของ Engine API ผลลัพธ์อยู่ใน `result` โดยแต่ละรายการมี `res_id`, `format`, `contentType` และ `content` ระบบตรวจสิทธิ์รายงาน เอกสาร และฟิลด์ด้วยสิทธิ์ของผู้เรียก
-
-สำหรับ PDF ให้ติดตั้ง Chromium บนเครื่องที่รัน API ด้วย `pnpm --filter @nexa/api exec playwright install chromium` บน Linux อาจต้องใช้ `install --with-deps chromium` เพิ่ม ให้รัน API ด้วยผู้ใช้ที่เปิด Chromium sandbox ได้ จากนั้นเรียก `POST /api/reports/:id/pdf` ด้วย `{"recordId": documentId}` เพื่อดาวน์โหลดไฟล์ PDF ครั้งละหนึ่งเอกสาร หาก Chromium ยังไม่พร้อมหรือกำลังสร้างไฟล์ให้คำขออื่น API จะตอบ `503`
-
-กำหนด `paper_format` ในรายงานด้วย `size`, `landscape` และ `marginsMm` เช่น `{"size":"A5","marginsMm":{"top":8}}` ค่าเริ่มต้นคือ A4 แนวตั้ง ขอบ 16 มม. ถ้าประกาศแอ็กชันชนิด `report` ในโมดูล ให้ตั้ง `context.report_xml_id` เป็นรหัสภายนอกของรายงาน และใช้โมเดลเดียวกันทั้งสองรายการ จากนั้นเรียก `POST /api/ui/action/:xmlId/pdf` ด้วย body เดิม
-
-#### การอนุมัติและ webhook
-
-- ขั้นอนุมัติใช้ `ir.transition` โดยเพิ่ม `approval` เช่น `{"flow":"purchase","step":1}` และกำหนด `groups` สำหรับแต่ละขั้น ใช้ขั้นต่อเนื่องจาก 1 ถึงขั้นสุดท้ายและผูกแอ็กชันกับการเปลี่ยนสถานะที่ต้องการ ผู้ดูแลตรวจประวัติจาก `ir.approval.event`
-- ขารับสร้าง `ir.webhook.endpoint` พร้อม `code`, `model`, `action` และ `user_id` ของบัญชีเชื่อมระบบ ตั้ง `active` เมื่อพร้อม แล้วเรียก `POST /api/webhooks/:code` ด้วย bearer credential ของบัญชีนั้นและ body `{"eventId":"<uuid>","ids":[123]}` ใช้ UUID เดิมเมื่อส่งเหตุการณ์เดิมซ้ำ
-- ขาส่งตั้ง `ir.actions.server` ชนิด `webhook` และ `webhook_destination` แล้วผูกกับกฎอัตโนมัติ เปิด `NEXA_SCHEDULER=1` และกำหนด `NEXA_WEBHOOK_DESTINATIONS` ให้จับคู่ tenant และรหัสปลายทางกับ HTTPS URL และ signing secret ที่ผู้ดูแลเก็บไว้ในระบบจัดการความลับ ตัวรับตรวจ HMAC-SHA256 ของ timestamp ตามด้วยจุดและ body จาก `X-Nexa-Timestamp` และ `X-Nexa-Signature` ใช้ `Idempotency-Key` ตัดการส่งซ้ำเมื่อปลายทางได้รับข้อความมากกว่าหนึ่งครั้ง
-
-#### คิวอีเมลและ inbound alias
-
-เปิดโมดูล `mail` และใช้ credential ของผู้ดูแล Settings สำหรับเส้นทางด้านล่าง
-
-- `POST /api/mail/templates/:id/queue` รับ `recordId` และ `requestId` แบบ UUID คำขอที่ลองซ้ำด้วย UUID เดิมจะได้ `messageId` เดิม เทมเพลตระบุผู้รับด้วยอีเมลพื้นฐานคั่นด้วยจุลภาคหรืออีเมลของ partner
-- ตั้ง `NEXA_SMTP_TENANT`, `NEXA_SMTP_HOST`, `NEXA_SMTP_FROM` และถ้าจำเป็นให้ตั้ง `NEXA_SMTP_USER` กับ `NEXA_SMTP_PASSWORD` เรียก `POST /api/mail/queue/process` ด้วย `{"limit":1}` เพื่อประมวลผลคิวของ tenant ที่ตั้งไว้เท่านั้น พอร์ต 465 ใช้ TLS ตั้งแต่เปิดการเชื่อมต่อ พอร์ตอื่นต้องรองรับ STARTTLS ตัวประมวลผลใช้ Message-ID เดิมเมื่อส่งซ้ำหลังความล้มเหลว SMTP อาจส่งซ้ำได้หากรับข้อความแล้วแต่การยืนยันสูญหาย
-- `POST /api/mail/aliases` ผูกอีเมล alias กับ `model` และ `recordId` ของเอกสารที่รองรับ chatter ลบการผูกด้วย `POST /api/mail/aliases/remove` และ body `{"alias":"..."}`
-- ตัวรับอีเมลที่เชื่อถือได้ส่ง envelope alias และข้อความที่แยกแล้วไปที่ `POST /api/mail/inbound` ด้วย `alias`, `messageId`, `from`, `text` และ `subject` ถ้ามี ระบบเพิ่มโน้ตภายในเอกสารเดิมและใช้ Message-ID กันการส่งซ้ำ
-
-#### โมดูลธุรกิจ (หน่วยวัด สินค้า ภาษี)
-
-engine ไม่มีโมดูลธุรกิจแล้ว โมดูล `uom`, `product`, `account_core` และโมดูลสาธิต `contacts`, `sales_lite` ถูกนำออกจาก `@nexa/engine` เพื่อให้ core เป็นแพลตฟอร์มทั่วไป (models, fields, access, expressions, workflow) ผู้ใช้สร้างข้อมูลแบบนี้เองด้วย Studio, `ir.*` records และ NX-Expr หรือรอแพ็กเกจเสริมแบบเลือกติดตั้งในรอบถัดไป ฟังก์ชัน NX-Expr `uom(value, rounding)` สำหรับปัดค่ายังมีอยู่เป็น built-in ของ engine tenant เดิมที่ติดตั้งโมดูลเหล่านี้ไว้จะเห็นโมดูลเป็น orphan และโหลดโมเดลของโมดูลนั้นไม่ได้
-
-| Endpoint | หน้าที่ |
-|---|---|
-| `POST /api/model/:model/search_read` | `{domain, fields, offset, limit, order}` → `{records, length}` |
-| `POST /api/model/:model/search_count` · `read` · `create` · `write` · `unlink` · `onchange` | CRUD ตาม contract ใน `@nexa/shared` |
-| `POST /api/model/:model/name_search` | `{name, domain, limit, context}` → `{records: [{id, display_name}]}` |
-| `POST /api/model/:model/read_group` | `{domain, groupBy, aggregates, offset, limit, context}` → `{groups}` แต่ละกลุ่มมี `__count` และผล aggregate ชื่อ `<field>_<op>` |
-| `POST /api/model/:model/fields_get` · `default_get` | รับ `fields` และคืน metadata ที่ผู้ใช้เห็นได้หรือค่าเริ่มต้นของฟิลด์ที่ขอ |
-| `POST /api/model/:model/copy` | `{id, defaults, context}` → `{ids}` โดยสร้าง record ใหม่ผ่าน ORM |
-| `POST /api/model/:model/call/:method` | เรียก method ที่ประกาศใน model เท่านั้น |
-| `GET /api/ui/view/:model/:type` · `/api/ui/action/:xmlId` · `/api/ui/menus` | metadata สำหรับ UI ตามสิทธิ์ผู้ใช้ |
-
-ข้อผิดพลาดตอบเป็น `{error: {type, message}}`: 400 คำขอผิดรูป, 401 ไม่ได้ยืนยันตัวตน, 403 ไม่มีสิทธิ์, 404 ไม่พบ record, 422 ข้อมูลไม่ผ่านการตรวจ
-
-ส่ง `context: {activeTest: false}` ในคำขอค้นหาเพื่อนับและอ่าน record ที่ archive แล้ว ส่ง `context: {defaults: {field: value}}` ใน `default_get` หรือ `create` เพื่อกำหนดค่าเริ่มต้น โดยค่าที่ส่งใน `create.values` มีลำดับสูงกว่า
-
-`read_group` รองรับช่วงเวลา `day`, `week`, `month`, `quarter` และ `year` เช่น `groupBy: ["create_date:month"]` สำหรับการจัดกลุ่มตามเดือน การจัดกลุ่ม datetime ใช้ UTC
-
-### NX-Expr ใน Studio
-
-ผู้ดูแล Settings ตั้ง `defaultExpr` หรือ `computeExpr` ผ่าน `POST /api/studio/field` เช่น `"computeExpr": "record.x_qty * 2"` ใช้ `"store": true` เมื่อต้องการเก็บค่าคำนวณจากฟิลด์ scalar ที่ผู้อ่าน record ทุกคนเห็นได้ ระบบเติมค่าให้ record เดิมเมื่อเพิ่มฟิลด์
-
-`POST /api/studio/expressions` แทนที่ onchange และ constraints ของ custom model ที่ระบุ ส่ง `onchange` เป็น map จากฟิลด์ที่เปลี่ยนไปยัง expression ที่คืนคู่ `[field, value]` และส่ง `constraints` เป็นรายการที่มี `name`, `expression` และ `message` ตามต้องการ Constraint ต้องคืน `true` จึงผ่าน หากส่ง map หรือรายการว่าง ระบบจะล้าง hooks ชนิดนั้น
-
-Expression constraint ใช้ได้กับฟิลด์ scalar ที่เก็บใน record เดียวกัน การตรวจจะทำในธุรกรรมที่สร้างหรือแก้ record นั้น
-
-โมดูลเขียน record-rule domain เป็น NX-Expr ได้ เช่น `'[["company_id", "in", companyIds]]'` ผลลัพธ์ต้องเป็น domain ที่ engine ตรวจสอบได้
-
-### โมดูลที่ติดตั้งได้
-
-`NEXA_MODULES` ใน `apps/api/.env` รับโมดูลแพลตฟอร์ม `base`, `mail` และ `report` เช่น `NEXA_MODULES=base,mail,report` แล้วรีสตาร์ต API เมื่อเปิด tenant ครั้งถัดไป engine จะติดตั้งโมดูลที่ยังขาด แอปธุรกิจ เช่น Contacts หรือ Sales สร้างด้วย Studio หรือ starter pack (ดู `apps/api/packs/README.md`)
-
-## ขอบเขตแพ็กเกจ
-
-| ส่วน | หน้าที่ |
-|---|---|
-| `apps/api` | NestJS: HTTP adapter บาง ๆ ของ engine (auth, validation, error mapping) |
-| `packages/engine` | ORM, domain, security, module system และ UI metadata ของ ERP (ทำงานบน PGlite) |
-| `packages/core` | กติกาธุรกิจและ use cases พร้อม interface ของ dependency ที่ use case ต้องใช้ |
-| `packages/shared` | Types, validation schemas และ API contracts ที่ใช้ข้ามแอป |
-
-เริ่มเพิ่มกติกาธุรกิจใน `core` แล้วให้ Nest ประกอบ implementation ที่ต้องติดต่อฐานข้อมูล ธีมพื้นฐานของหน้าบ้านอยู่ที่ `apps/web/src/styles.css`
-
-## ตรวจงาน
-
-```sh
+# Verify repository health
 pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
 ```
 
-GitHub Actions ใช้คำสั่งชุดเดียวกันเมื่อเปิดหรืออัปเดต pull request
+### Licensing
 
-## AI agent team workflow
+Nexa ERP uses an **Open Core** model:
+- **Core Platform** (`packages/core`, `packages/engine`, `packages/shared`, base runtime): [Apache-2.0](LICENSE)
+- **Commercial Modules** (Official Thai Starter Packs `apps/api/packs/th_*.json`, AI Studio Copilot, Tenant Control Plane, Pack Export): [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)
 
-มี workflow กลางใน `team/` (รวม checklist UX) พร้อมคำสั่งและ agent roles สำหรับ Claude
-Code, Codex, GitHub Copilot และ OpenCode โดยแยกจากโปรไฟล์เดิม:
+---
 
-| เครื่องมือ | เริ่มงานทีม | ต่อ / ดูสถานะ |
-|---|---|---|
-| Claude Code | `/team` | `/team-resume`, `/team-status` |
-| Codex | `$team-workflow` | ใช้ skill เดิมพร้อมขอ resume หรือ status |
-| GitHub Copilot | เลือก prompt `team` | `team-resume`, `team-status` |
-| OpenCode | `/team` | `/team-resume`, `/team-status` |
+<a id="ภาษาไทย"></a>
 
-การทำงานหลายขั้นตอนบันทึกสถานะไว้ที่ `team/STATE.md` ซึ่งถูก ignore โดยค่าเริ่มต้น
-เพื่อไม่ให้ข้อมูลสถานะงานเฉพาะรอบปะปนกับ source ของ template.
+## ภาษาไทย
+
+**Nexa ERP** คือแพลตฟอร์ม ERP และระบบบัญชีสำหรับ SME ไทยแบบ **No-Code/Low-Code** ที่ขับเคลื่อนด้วย Metadata Engine สามารถสร้าง Model, ฟิลด์, สิทธิ์การใช้งาน, เวิร์กโฟลว์ และหน้าจออัตโนมัติโดยไม่ต้องเขียนโค้ดซ้ำซ้อน พร้อมแพ็กเกจมาตรฐานไทยและ AI Studio Copilot
+
+### จุดเด่นของระบบ
+
+- **No-Code Studio & AI Copilot:** สร้าง Custom Model (`x_*`), ฟิลด์, สูตรคำนวณ (`NX-Expr`), ปุ่มอนุมัติ และเมนูผ่าน `/studio/models`, `/studio/views` หรือพิมพ์สั่งภาษาธรรมชาติใน `/studio/copilot`
+- **Workspace 5 มุมมอง:** ใช้งานข้อมูลได้ทั้งแบบ **List**, **Kanban**, **Pivot**, **Graph** และ **Form** พร้อมปุ่มค้นหาด่วน `Ctrl+K` / `Cmd+K`, Chatter Activities และพรีวิวไฟล์แนบ
+- **Thai Starter Packs:** แพ็กเกจมาตรฐาน (`th_accounting`, `th_sales`, `th_crm`, `th_purchasing`, `th_inventory`) รองรับ VAT 7%, ใบกำกับภาษีเต็มรูป, ใบลดหนี้/เพิ่มหนี้, หัก ณ ที่จ่าย (WHT) และหน้ากระทบยอดรับชำระ (`/app/reconciliation`)
+- **พร้อมใช้ทั้ง SaaS และ Self-Host:** รองรับ **PGlite** (แยกฐานข้อมูลต่อ tenant อัตโนมัติ) และ **PostgreSQL 17** พร้อมระบบ **Ed25519 License Key (`NX1.*`)** ที่ตรวจสิทธิ์แบบ Offline ได้ 100%
+- **ความปลอดภัยและหลายภาษา (i18n):** ควบคุมสิทธิ์ระดับ Model/Record, เปิด 2FA (TOTP MFA), ออก API Key, แชร์ลิงก์ Customer Portal (`/portal`) และสลับภาษา **ไทย / อังกฤษ (`TH`/`EN`)** ได้ทันที
+
+### เริ่มต้นใช้งานด่วน
+
+```sh
+pnpm install --frozen-lockfile
+cp apps/api/.env.example apps/api/.env
+pnpm dev
+```
+
+- **หน้าเว็บ:** <http://localhost:3000> (มีคู่มือการใช้งานที่ `/docs` และบันทึกอัปเดตที่ `/updates`)
+- **API:** <http://localhost:3001> (ตรวจสอบด้วย `curl -fsS http://localhost:3001/health`)
+
+### คำสั่งดูแลระบบและตรวจโค้ด
+
+```sh
+# ตั้งรหัสผ่าน admin ครั้งแรกของ tenant
+pnpm build
+pnpm --filter @nexa/api auth:provision dev admin
+
+# สำรองข้อมูล tenant
+pnpm --filter @nexa/api tenant:backup backup-offline dev /secure/nexa-backup
+
+# ตรวจสอบคุณภาพโค้ดทั้งหมด
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+### สิทธิ์การใช้งาน (Licensing)
+
+- **Core Platform:** เผยแพร่ภายใต้สัญญาอนุญาต [Apache-2.0](LICENSE)
+- **Commercial Modules (Thai Starter Packs / AI Copilot / Control Plane):** อยู่ภายใต้ [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md) (รองรับทั้ง SaaS และ Offline License Key `NX1.*` ที่หน้า `/admin/billing`)

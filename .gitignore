@@ -1,32 +1,52 @@
+# Dependencies & Build Caches
 node_modules/
 .nx/
 .turbo/
 **/.turbo/
 dist/
 coverage/
+*.tsbuildinfo
+
+# Environment & Secrets
 .env
 .env.*
 !.env.example
+
+# License Keys & Runtime Data (never commit private keys)
+*.pem
+*.key
+license.json
+apps/api/data/
+apps/api/license*.json
+
+# Databases
 *.db
 *.db-*
 *.sqlite
 *.sqlite-*
+
+# Nuxt / Nitro
+.nuxt/
+.output/
+.nitro/
+.cache/
+.data/
+
+# Playwright & Test Artifacts
+playwright-report/
+test-results/
+
+# Logs & OS
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Local Team & Editor State
 team/STATE.md
 team/BRIEF.md
 team/PROPOSAL.md
 team/review/
-
 ref/*
-apps/api/data/
-
-# Claude Code personal settings
 .claude/settings.local.json
-
-# Nuxt
-.nuxt/
-.output/
-.data/
-
-# Playwright
-playwright-report/
-test-results/
