@@ -414,9 +414,9 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
 export async function checkButtonRecords(records: Recordset): Promise<void> {
   const env = records.env;
   const rows = await tenantDriver(env).query<{
-    model_name: string; action: string | null; method: string | null; guard: string | null; dup: boolean;
+    model_name: string; action: string | null; method: string | null; guard: string | null; lock_records: boolean | null; dup: boolean;
   }>({
-    text: `SELECT b.model_name, b.action, b.method, b.guard,
+    text: `SELECT b.model_name, b.action, b.method, b.guard, b.lock_records,
         EXISTS (SELECT 1 FROM ir_button o WHERE o.id <> b.id AND o.model_name = b.model_name
           AND o.action IS NOT DISTINCT FROM b.action AND o.method IS NOT DISTINCT FROM b.method) AS dup
       FROM ir_button b WHERE b.id = ANY($1) ORDER BY b.id`,
@@ -429,6 +429,7 @@ export async function checkButtonRecords(records: Recordset): Promise<void> {
       ...(row.action ? { action: row.action } : {}),
       ...(row.method ? { method: row.method } : {}),
       ...(row.guard !== null && row.guard.trim() !== '' ? { guard: row.guard } : {}),
+      ...(row.lock_records ? { lockRecords: true } : {}),
     });
   }
 }
@@ -540,13 +541,13 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
     }
   }
   if (registered(env, 'ir.button')) {
-    const buttons = await db.query<{ model: string; kind: 'action' | 'object'; ref: string; guard: string | null }>({
-      text: `SELECT model, kind, ref, guard FROM nx_button b WHERE NOT EXISTS (SELECT 1 FROM ir_button r WHERE r.model_name = b.model
+    const buttons = await db.query<{ model: string; kind: 'action' | 'object'; ref: string; guard: string | null; lock_records: boolean }>({
+      text: `SELECT model, kind, ref, guard, lock_records FROM nx_button b WHERE NOT EXISTS (SELECT 1 FROM ir_button r WHERE r.model_name = b.model
         AND (CASE WHEN b.kind = 'action' THEN r.action ELSE r.method END) = b.ref) ORDER BY id`, params: [],
     });
     for (const button of buttons) {
       await env.model('ir.button').create({
-        name: button.ref, model_name: button.model, guard: button.guard,
+        name: button.ref, model_name: button.model, guard: button.guard, lock_records: button.lock_records,
         ...(button.kind === 'action' ? { action: button.ref } : { method: button.ref }),
       });
       created += 1;
