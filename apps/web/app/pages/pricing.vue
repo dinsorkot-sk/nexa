@@ -119,19 +119,25 @@ const faqItems: AccordionItem[] = [
 
 <template>
   <div>
-    <UPageHero
-      title="Simple, Transparent Plans"
-      description="Start free with your first company or launch a 14-day Pro trial with full Thai accounting."
-    >
-      <template #links>
-        <UTabs
-          v-model="billingCycle"
-          :items="billingTabs"
-          :content="false"
-          aria-label="Billing cycle"
-        />
-      </template>
-    </UPageHero>
+    <div class="relative overflow-hidden border-b border-muted">
+      <AsciiMatrixBg density="subtle" align="full" />
+
+      <UPageHero
+        headline="// TRANSPARENT_PLANS"
+        title="Simple, Transparent Plans"
+        description="Start free with your first company or launch a 14-day Pro trial with full Thai accounting."
+        class="relative z-10"
+      >
+        <template #links>
+          <UTabs
+            v-model="billingCycle"
+            :items="billingTabs"
+            :content="false"
+            aria-label="Billing cycle"
+          />
+        </template>
+      </UPageHero>
+    </div>
 
     <UPageSection>
       <UPricingPlans scale>

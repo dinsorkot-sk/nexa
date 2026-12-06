@@ -210,7 +210,7 @@ async function copyToken(token: string) {
 </script>
 
 <template>
-  <div class="max-w-4xl mx-auto flex flex-col gap-6 p-4 sm:p-6">
+  <div class="flex flex-col gap-6">
     <div>
       <h1 class="text-2xl font-semibold">Security Settings</h1>
       <p class="text-sm text-muted mt-1">
