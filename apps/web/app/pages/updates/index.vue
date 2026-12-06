@@ -25,14 +25,15 @@ interface ChangelogEntry {
 }
 
 const selectedCategory = ref<'all' | ChangelogEntry['category']>('all');
+const { t } = useI18n();
 
-const categoryFilters: { key: 'all' | ChangelogEntry['category']; label: string }[] = [
-  { key: 'all', label: 'ทั้งหมด' },
-  { key: 'platform', label: 'Platform & AI' },
-  { key: 'packs', label: 'Thai Starter Packs' },
-  { key: 'web', label: 'Web UI & Docs' },
-  { key: 'engine', label: 'Engine & API' },
-];
+const categoryFilters = computed<{ key: 'all' | ChangelogEntry['category']; label: string }[]>(() => [
+  { key: 'all', label: t('updates.catAll') },
+  { key: 'platform', label: t('updates.catPlatform') },
+  { key: 'packs', label: t('updates.catPacks') },
+  { key: 'web', label: t('updates.catWeb') },
+  { key: 'engine', label: t('updates.catEngine') },
+]);
 
 const entries: ChangelogEntry[] = [
   {
@@ -169,15 +170,15 @@ const filteredEntries = computed(() => {
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div class="space-y-2">
             <h1 class="text-3xl sm:text-4xl font-bold tracking-tight">
-              Updates &amp; Changelog
+              {{ t('updates.title') }}
             </h1>
             <p class="text-base text-muted">
-              ติดตามการอัปเดตฟีเจอร์ใหม่ แพ็กเกจบัญชี/ERP ไทย และการปรับปรุงประสิทธิภาพของ Nexa ERP
+              {{ t('updates.subtitle') }}
             </p>
           </div>
 
           <UButton
-            label="อ่านคู่มือ"
+            :label="t('updates.readManual')"
             to="/docs"
             icon="i-lucide-book-open"
             color="neutral"

@@ -1,39 +1,42 @@
 <script setup lang="ts">
 import type { FooterColumn, NavigationMenuItem } from '@nuxt/ui';
+import LocaleSwitcher from '~/components/shell/LocaleSwitcher.vue';
 
-const navItems: NavigationMenuItem[] = [
-  { label: 'Features', to: '/#features' },
-  { label: 'Pricing', to: '/pricing' },
-  { label: 'Docs', to: '/docs' },
-  { label: 'Updates', to: '/updates' },
-];
+const { t } = useI18n();
 
-const footerColumns: FooterColumn[] = [
+const navItems = computed<NavigationMenuItem[]>(() => [
+  { label: t('nav.features'), to: '/#features' },
+  { label: t('nav.pricing'), to: '/pricing' },
+  { label: t('nav.docs'), to: '/docs' },
+  { label: t('nav.updates'), to: '/updates' },
+]);
+
+const footerColumns = computed<FooterColumn[]>(() => [
   {
-    label: 'Product',
+    label: t('nav.product'),
     children: [
-      { label: 'Features', to: '/#features' },
-      { label: 'Pricing', to: '/pricing' },
-      { label: 'Workspace', to: '/app' },
+      { label: t('nav.features'), to: '/#features' },
+      { label: t('nav.pricing'), to: '/pricing' },
+      { label: t('nav.workspace'), to: '/app' },
     ],
   },
   {
-    label: 'Resources',
+    label: t('nav.resources'),
     children: [
-      { label: 'Documentation', to: '/docs' },
-      { label: 'Updates & Changelog', to: '/updates' },
-      { label: 'Sign in', to: '/login' },
-      { label: 'Sign up', to: '/signup' },
+      { label: t('nav.documentation'), to: '/docs' },
+      { label: t('nav.updatesChangelog'), to: '/updates' },
+      { label: t('common.signIn'), to: '/login' },
+      { label: t('common.signUp'), to: '/signup' },
     ],
   },
   {
-    label: 'Legal',
+    label: t('nav.legal'),
     children: [
-      { label: 'Privacy Policy', to: '/docs' },
-      { label: 'Terms of Service', to: '/docs' },
+      { label: t('nav.privacyPolicy'), to: '/docs' },
+      { label: t('nav.termsOfService'), to: '/docs' },
     ],
   },
-];
+]);
 </script>
 
 <template>
@@ -46,9 +49,10 @@ const footerColumns: FooterColumn[] = [
       <UNavigationMenu :items="navItems" />
 
       <template #right>
+        <LocaleSwitcher />
         <UColorModeButton />
-        <UButton label="Sign in" to="/login" color="neutral" variant="ghost" />
-        <UButton label="Sign up" to="/signup" color="primary" />
+        <UButton :label="t('common.signIn')" to="/login" color="neutral" variant="ghost" />
+        <UButton :label="t('common.signUp')" to="/signup" color="primary" />
       </template>
 
       <template #body>

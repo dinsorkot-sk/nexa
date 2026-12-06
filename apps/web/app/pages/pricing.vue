@@ -10,12 +10,13 @@ useSeoMeta({
   description: 'Simple, transparent plans for growing teams. Start free or try Pro for 14 days.',
 });
 
+const { t } = useI18n();
 const billingCycle = ref<'monthly' | 'yearly'>('monthly');
 
-const billingTabs: TabsItem[] = [
-  { label: 'Monthly', value: 'monthly' },
-  { label: 'Yearly (Save 20%)', value: 'yearly' },
-];
+const billingTabs = computed<TabsItem[]>(() => [
+  { label: t('pricing.monthly'), value: 'monthly' },
+  { label: t('pricing.yearly'), value: 'yearly' },
+]);
 
 const plans = computed<PricingPlanProps[]>(() => {
   const isYearly = billingCycle.value === 'yearly';
@@ -23,19 +24,19 @@ const plans = computed<PricingPlanProps[]>(() => {
   return [
     {
       title: 'Starter',
-      description: 'For small teams getting started with no-code ERP and basic accounting.',
+      description: t('pricing.starterDesc'),
       price: '0 THB',
-      billingCycle: '/month',
-      billingPeriod: 'Free forever',
+      billingCycle: t('pricing.perMonth'),
+      billingPeriod: t('pricing.freeForever'),
       features: [
-        '1 Company',
-        'Up to 3 Users',
-        'Core Studio Builder',
-        'Basic Accounting & Invoices',
-        'Community Documentation',
+        t('pricing.starterF1'),
+        t('pricing.starterF2'),
+        t('pricing.starterF3'),
+        t('pricing.starterF4'),
+        t('pricing.starterF5'),
       ],
       button: {
-        label: 'Start Free',
+        label: t('pricing.startFree'),
         to: '/signup?plan=starter',
         color: 'neutral',
         variant: 'outline',
@@ -45,24 +46,24 @@ const plans = computed<PricingPlanProps[]>(() => {
     },
     {
       title: 'Pro',
-      description: 'For growing businesses needing multi-company Thai VAT/WHT and reconciliation.',
-      badge: 'Recommended',
+      description: t('pricing.proDesc'),
+      badge: t('pricing.recommended'),
       highlight: true,
       scale: true,
       price: isYearly ? '1,990 THB' : '1,990 THB',
       discount: isYearly ? '1,590 THB' : undefined,
-      billingCycle: '/month',
-      billingPeriod: isYearly ? 'Billed 19,080 THB annually' : 'Billed monthly',
-      terms: '14-day free trial included',
+      billingCycle: t('pricing.perMonth'),
+      billingPeriod: isYearly ? t('pricing.billedAnnually') : t('pricing.billedMonthly'),
+      terms: t('pricing.trialIncluded'),
       features: [
-        'Up to 5 Companies',
-        'Up to 25 Users',
-        'Full Thai VAT 7% & WHT Packs',
-        'Bank Reconciliation & Lock Dates',
-        'Two-Factor Auth & API Keys',
+        t('pricing.proF1'),
+        t('pricing.proF2'),
+        t('pricing.proF3'),
+        t('pricing.proF4'),
+        t('pricing.proF5'),
       ],
       button: {
-        label: 'Start 14-Day Trial',
+        label: t('pricing.startTrial'),
         to: '/signup?plan=pro',
         color: 'primary',
         size: 'lg',
@@ -71,18 +72,18 @@ const plans = computed<PricingPlanProps[]>(() => {
     },
     {
       title: 'Enterprise',
-      description: 'For organizations requiring dedicated isolation, custom limits, and SLAs.',
-      price: 'Custom',
-      billingPeriod: 'Tailored annual contract',
+      description: t('pricing.enterpriseDesc'),
+      price: t('pricing.enterprisePrice'),
+      billingPeriod: t('pricing.enterprisePeriod'),
       features: [
-        'Unlimited Companies',
-        'Unlimited Users',
-        'Dedicated Tenant Database',
-        'Custom SLA & Onboarding',
-        'Priority Engineering Support',
+        t('pricing.entF1'),
+        t('pricing.entF2'),
+        t('pricing.entF3'),
+        t('pricing.entF4'),
+        t('pricing.entF5'),
       ],
       button: {
-        label: 'Contact Sales',
+        label: t('pricing.contactSales'),
         to: '/signup?plan=enterprise',
         color: 'neutral',
         variant: 'subtle',
@@ -93,28 +94,28 @@ const plans = computed<PricingPlanProps[]>(() => {
   ];
 });
 
-const faqItems: AccordionItem[] = [
+const faqItems = computed<AccordionItem[]>(() => [
   {
-    label: 'How does the 14-day Pro trial work?',
+    label: t('pricing.faq1Q'),
     value: 'trial',
-    content: 'When you sign up for Pro, your workspace is provisioned immediately with full multi-company and Thai accounting features. No credit card is required to start your trial.',
+    content: t('pricing.faq1A'),
   },
   {
-    label: 'Can I switch plans as my team grows?',
+    label: t('pricing.faq2Q'),
     value: 'switch',
-    content: 'Yes. Workspace administrators can review current usage and change plans anytime from the Plan & Billing page in the Admin Console.',
+    content: t('pricing.faq2A'),
   },
   {
-    label: 'Does Nexa support Thai VAT 7% and withholding tax?',
+    label: t('pricing.faq3Q'),
     value: 'thai-tax',
-    content: 'Yes. Pro and Enterprise workspaces include Thai accounting starter packs with 7% VAT, WHT rates, tax invoice/credit note numbering, and period lock dates.',
+    content: t('pricing.faq3A'),
   },
   {
-    label: 'How is tenant data isolated?',
+    label: t('pricing.faq4Q'),
     value: 'isolation',
-    content: 'Every tenant workspace operates in its own isolated database and subdomain context with role-based access control and company-scoped record rules.',
+    content: t('pricing.faq4A'),
   },
-];
+]);
 </script>
 
 <template>
@@ -124,8 +125,8 @@ const faqItems: AccordionItem[] = [
 
       <UPageHero
         headline="// TRANSPARENT_PLANS"
-        title="Simple, Transparent Plans"
-        description="Start free with your first company or launch a 14-day Pro trial with full Thai accounting."
+        :title="t('pricing.title')"
+        :description="t('pricing.description')"
         class="relative z-10"
       >
         <template #links>
@@ -150,8 +151,8 @@ const faqItems: AccordionItem[] = [
     </UPageSection>
 
     <UPageSection
-      title="Frequently Asked Questions"
-      description="Common questions about plans, trials, and tenant isolation."
+      :title="t('pricing.faqTitle')"
+      :description="t('pricing.faqDesc')"
     >
       <div class="max-w-3xl mx-auto w-full">
         <UAccordion :items="faqItems" />

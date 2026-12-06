@@ -31,6 +31,7 @@ interface ManualSection {
 const searchQuery = ref('');
 const activeCategory = ref<string>('all');
 const copiedCode = ref<string | null>(null);
+const { t } = useI18n();
 
 const categories = [
   { key: 'all', label: 'ทั้งหมด' },
@@ -282,23 +283,22 @@ async function copyCommand(code: string) {
         <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div class="max-w-2xl space-y-2">
             <h1 class="text-3xl sm:text-4xl font-bold tracking-tight">
-              คู่มือการใช้งาน Nexa ERP
+              {{ t('docs.title') }}
             </h1>
             <p class="text-base text-muted">
-              แนวทางเริ่มต้นใช้งานแบบเป็นขั้นตอน ตั้งแต่การตั้งค่าบริษัทและติดตั้ง Thai Starter Pack,
-              การใช้งานประจำวัน, ไปจนถึง No-Code Studio และคำสั่งดูแลระบบ
+              {{ t('docs.subtitle') }}
             </p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
             <UButton
-              label="เปิด Workspace"
+              :label="t('docs.openWorkspace')"
               to="/app"
               icon="i-lucide-layout-dashboard"
               color="primary"
             />
             <UButton
-              label="สร้าง Workspace ใหม่"
+              :label="t('docs.createWorkspace')"
               to="/signup"
               icon="i-lucide-plus"
               color="neutral"
@@ -312,7 +312,7 @@ async function copyCommand(code: string) {
           <UInput
             v-model="searchQuery"
             icon="i-lucide-search"
-            placeholder="ค้นหาคู่มือ เช่น VAT, Reconciliation, Copilot, Backup..."
+            :placeholder="t('docs.searchPlaceholder')"
             class="w-full md:max-w-md"
           >
             <template v-if="searchQuery" #trailing>
@@ -349,7 +349,7 @@ async function copyCommand(code: string) {
             <template #header>
               <div class="flex items-center gap-2">
                 <UIcon name="i-lucide-book-open" class="size-4 text-primary" />
-                <span class="text-sm font-semibold">สารบัญคู่มือ</span>
+                <span class="text-sm font-semibold">{{ t('docs.tocTitle') }}</span>
               </div>
             </template>
 
@@ -367,7 +367,7 @@ async function copyCommand(code: string) {
 
             <template #footer>
               <div class="flex items-center justify-between text-xs text-muted">
-                <span>Quick Search ในระบบ</span>
+                <span>{{ t('docs.quickSearchInApp') }}</span>
                 <div class="flex items-center gap-1">
                   <UKbd value="Ctrl" />
                   <UKbd value="K" />
@@ -382,12 +382,12 @@ async function copyCommand(code: string) {
           <UEmpty
             v-if="filteredSections.length === 0"
             icon="i-lucide-search-x"
-            title="ไม่พบหัวข้อที่ค้นหา"
-            description="ลองใช้คำค้นอื่น หรือกดล้างตัวกรองเพื่อดูคู่มือทั้งหมด"
+            :title="t('docs.emptyTitle')"
+            :description="t('docs.emptyDesc')"
           >
             <template #actions>
               <UButton
-                label="แสดงทั้งหมด"
+                :label="t('docs.showAll')"
                 color="primary"
                 variant="outline"
                 @click="searchQuery = ''; activeCategory = 'all'"
@@ -459,14 +459,14 @@ async function copyCommand(code: string) {
                 color="info"
                 variant="subtle"
                 icon="i-lucide-lightbulb"
-                title="เคล็ดลับการใช้งาน"
+                :title="t('docs.tipTitle')"
                 :description="tip"
               />
 
               <!-- CLI Commands -->
               <div v-if="section.commands?.length" class="space-y-3 pt-2">
                 <h3 class="text-xs font-semibold uppercase tracking-wider text-muted">
-                  คำสั่งที่พบบ่อย (CLI)
+                  {{ t('docs.cliTitle') }}
                 </h3>
                 <div class="grid grid-cols-1 gap-2.5">
                   <div
@@ -479,7 +479,7 @@ async function copyCommand(code: string) {
                       <code class="block text-xs font-mono text-default break-all">{{ cmd.code }}</code>
                     </div>
                     <UButton
-                      :label="copiedCode === cmd.code ? 'Copied' : 'Copy'"
+                      :label="copiedCode === cmd.code ? t('docs.copied') : t('docs.copy')"
                       :icon="copiedCode === cmd.code ? 'i-lucide-check' : 'i-lucide-copy'"
                       color="neutral"
                       variant="ghost"
