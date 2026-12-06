@@ -1,0 +1,492 @@
+{
+  "name": "th_crm",
+  "version": "1.0.0",
+  "freshFrom": "1.0.0",
+  "title": "Thailand CRM",
+  "description": "CRM pipeline stages, leads and opportunities, expected revenue, and win/loss actions.",
+  "modules": ["base", "mail"],
+  "params": {
+    "company": {
+      "model": "res.company",
+      "label": "Company"
+    }
+  },
+  "steps": [
+    {
+      "record": {
+        "id": "group_crm_user",
+        "model": "res.groups",
+        "values": {
+          "name": "CRM / User",
+          "code": "th_crm.user",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_crm_stage",
+        "description": "CRM Stage"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_stage",
+        "name": "x_name",
+        "type": "char",
+        "label": "Stage Name",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_stage",
+        "name": "x_sequence",
+        "type": "integer",
+        "label": "Sequence",
+        "default": 10
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_stage",
+        "name": "x_is_won",
+        "type": "boolean",
+        "label": "Is Won Stage",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_stage",
+        "name": "x_fold",
+        "type": "boolean",
+        "label": "Folded in Pipeline",
+        "default": false
+      }
+    },
+    {
+      "recName": {
+        "model": "x_crm_stage",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_crm_lead",
+        "description": "Lead / Opportunity"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_name",
+        "type": "char",
+        "label": "Opportunity",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "comodel": "res.partner",
+        "label": "Customer"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_expected_revenue",
+        "type": "float",
+        "label": "Expected Revenue",
+        "aggregator": "sum",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_probability",
+        "type": "float",
+        "label": "Probability (%)",
+        "default": 10
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_stage_id",
+        "type": "many2one",
+        "comodel": "x_crm_stage",
+        "label": "Stage",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_priority",
+        "type": "selection",
+        "label": "Priority",
+        "default": "1",
+        "selection": [
+          ["0", "Low"],
+          ["1", "Medium"],
+          ["2", "High"],
+          ["3", "Very High"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_user_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Salesperson",
+        "defaultExpr": "user.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_date_deadline",
+        "type": "date",
+        "label": "Expected Closing"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_description",
+        "type": "text",
+        "label": "Notes"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_crm_lead",
+        "field": "x_name"
+      }
+    },
+    {
+      "record": {
+        "id": "stage_new",
+        "model": "x_crm_stage",
+        "values": {
+          "x_name": "New",
+          "x_sequence": 1,
+          "x_is_won": false,
+          "x_fold": false
+        },
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "stage_qualified",
+        "model": "x_crm_stage",
+        "values": {
+          "x_name": "Qualified",
+          "x_sequence": 2,
+          "x_is_won": false,
+          "x_fold": false
+        },
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "stage_proposition",
+        "model": "x_crm_stage",
+        "values": {
+          "x_name": "Proposition",
+          "x_sequence": 3,
+          "x_is_won": false,
+          "x_fold": false
+        },
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "stage_won",
+        "model": "x_crm_stage",
+        "values": {
+          "x_name": "Won",
+          "x_sequence": 4,
+          "x_is_won": true,
+          "x_fold": false
+        },
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "stage_lost",
+        "model": "x_crm_stage",
+        "values": {
+          "x_name": "Lost",
+          "x_sequence": 5,
+          "x_is_won": false,
+          "x_fold": true
+        },
+        "noupdate": true
+      }
+    },
+    {
+      "record": {
+        "id": "access_stage_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_stage crm user",
+          "model_name": "x_crm_stage",
+          "group_id": { "$ref": "group_crm_user" },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_stage_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_stage system",
+          "model_name": "x_crm_stage",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_lead_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_lead crm user",
+          "model_name": "x_crm_lead",
+          "group_id": { "$ref": "group_crm_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_lead_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_lead system",
+          "model_name": "x_crm_lead",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_lead_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "CRM lead company",
+          "model_name": "x_crm_lead",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_lead_mark_won",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.mark_won",
+          "name": "Mark Won",
+          "model_name": "x_crm_lead",
+          "type": "script",
+          "code": "const [won] = env.model('x_crm_stage').search([['x_is_won', '=', true]], { limit: 1 }); if (won) env.model('x_crm_lead').write(records.ids, { x_stage_id: won.id, x_probability: 100 });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_lead_mark_lost",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.mark_lost",
+          "name": "Mark Lost",
+          "model_name": "x_crm_lead",
+          "type": "script",
+          "code": "const [lost] = env.model('x_crm_stage').search([['x_name', '=', 'Lost']], { limit: 1 }); if (lost) env.model('x_crm_lead').write(records.ids, { x_stage_id: lost.id, x_probability: 0 });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_lead_mark_won",
+        "model": "ir.button",
+        "values": {
+          "name": "Mark Won",
+          "model_name": "x_crm_lead",
+          "action": "th_crm.mark_won",
+          "guard": "x_stage_id.x_name != 'Won'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_lead_mark_lost",
+        "model": "ir.button",
+        "values": {
+          "name": "Mark Lost",
+          "model_name": "x_crm_lead",
+          "action": "th_crm.mark_lost",
+          "guard": "x_stage_id.x_name != 'Lost'"
+        }
+      }
+    },
+    {
+      "menu": {
+        "id": "crm",
+        "name": "CRM",
+        "sequence": 15,
+        "groups": ["th_crm.user"]
+      }
+    },
+    {
+      "menu": {
+        "id": "pipeline",
+        "name": "Pipeline",
+        "parent": "crm",
+        "model": "x_crm_lead",
+        "sequence": 10,
+        "groups": ["th_crm.user"],
+        "viewTypes": ["kanban", "list", "form", "graph"]
+      }
+    },
+    {
+      "view": {
+        "id": "lead_kanban",
+        "model": "x_crm_lead",
+        "type": "kanban",
+        "arch": {
+          "tag": "kanban",
+          "attrs": { "default_group_by": "x_stage_id" },
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
+            { "tag": "field", "attrs": { "name": "x_priority" } },
+            { "tag": "field", "attrs": { "name": "x_stage_id" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "lead_list",
+        "model": "x_crm_lead",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
+            { "tag": "field", "attrs": { "name": "x_probability" } },
+            { "tag": "field", "attrs": { "name": "x_stage_id" } },
+            { "tag": "field", "attrs": { "name": "x_priority" } },
+            { "tag": "field", "attrs": { "name": "x_user_id" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "lead_form",
+        "model": "x_crm_lead",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "field", "attrs": { "name": "x_stage_id", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
+                    { "tag": "field", "attrs": { "name": "x_probability" } },
+                    { "tag": "field", "attrs": { "name": "x_priority" } },
+                    { "tag": "field", "attrs": { "name": "x_user_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date_deadline" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Notes" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_description" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "lead_graph",
+        "model": "x_crm_lead",
+        "type": "graph",
+        "arch": {
+          "tag": "graph",
+          "attrs": { "type": "bar" },
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_stage_id", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_expected_revenue", "type": "measure" } }
+          ]
+        }
+      }
+    }
+  ]
+}

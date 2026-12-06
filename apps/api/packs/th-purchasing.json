@@ -1,0 +1,622 @@
+{
+  "name": "th_purchasing",
+  "version": "1.0.0",
+  "freshFrom": "1.0.0",
+  "title": "Thailand Purchasing",
+  "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, and role-based access.",
+  "modules": ["base", "mail"],
+  "params": {
+    "company": {
+      "model": "res.company",
+      "label": "Company"
+    }
+  },
+  "steps": [
+    {
+      "record": {
+        "id": "group_purchasing_user",
+        "model": "res.groups",
+        "values": {
+          "name": "Purchasing / User",
+          "code": "th_purchasing.user",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$search": {
+                    "model": "res.groups",
+                    "domain": [["code", "=", "base.group_user"]]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "group_purchasing_manager",
+        "model": "res.groups",
+        "values": {
+          "name": "Purchasing / Manager",
+          "code": "th_purchasing.manager",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [{ "$ref": "group_purchasing_user" }]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_order",
+        "description": "Purchase Orders"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_name",
+        "type": "char",
+        "label": "Order Reference",
+        "defaultExpr": "sequence_next('th_purchasing.po')"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "comodel": "res.partner",
+        "label": "Vendor",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_date_order",
+        "type": "date",
+        "label": "Order Date",
+        "defaultExpr": "today"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_date_planned",
+        "type": "date",
+        "label": "Expected Arrival"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "required": true,
+        "default": "draft",
+        "selection": [
+          ["draft", "RFQ"],
+          ["sent", "RFQ Sent"],
+          ["purchase", "Purchase Order"],
+          ["done", "Locked"],
+          ["cancel", "Cancelled"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_currency_id",
+        "type": "many2one",
+        "comodel": "res.currency",
+        "label": "Currency"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_user_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Buyer",
+        "defaultExpr": "user.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_origin",
+        "type": "char",
+        "label": "Source Document"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_note",
+        "type": "text",
+        "label": "Terms and Conditions"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_order",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_order_line",
+        "description": "Purchase Order Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_order_id",
+        "type": "many2one",
+        "comodel": "x_purchase_order",
+        "label": "Purchase Order",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_product_sku",
+        "type": "char",
+        "label": "Product / SKU"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_qty",
+        "type": "float",
+        "label": "Quantity",
+        "required": true,
+        "default": 1
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_price_unit",
+        "type": "float",
+        "label": "Unit Price",
+        "required": true,
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_tax_rate",
+        "type": "float",
+        "label": "VAT Rate (%)",
+        "default": 7
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_price_subtotal",
+        "type": "float",
+        "label": "Subtotal",
+        "store": true,
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_price_tax",
+        "type": "float",
+        "label": "Tax",
+        "store": true,
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0) * (x_tax_rate or 0) / 100, 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_price_total",
+        "type": "float",
+        "label": "Total",
+        "store": true,
+        "computeExpr": "round((x_price_subtotal or 0) + (x_price_tax or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_order_line",
+        "field": "x_name"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "comodel": "x_purchase_order_line",
+        "inverseName": "x_order_id",
+        "label": "Order Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_amount_untaxed",
+        "type": "float",
+        "label": "Untaxed Amount",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_price_subtotal'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_amount_tax",
+        "type": "float",
+        "label": "VAT (7%)",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_price_tax'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_amount_total",
+        "type": "float",
+        "label": "Total",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round((x_amount_untaxed or 0) + (x_amount_tax or 0), 2)"
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order purchasing user",
+          "model_name": "x_purchase_order",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order purchasing manager",
+          "model_name": "x_purchase_order",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order system",
+          "model_name": "x_purchase_order",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order_line purchasing user",
+          "model_name": "x_purchase_order_line",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_line_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order_line purchasing manager",
+          "model_name": "x_purchase_order_line",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_po_line_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_order_line system",
+          "model_name": "x_purchase_order_line",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_po_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Purchase Order company isolation",
+          "model_name": "x_purchase_order",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_po_line_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Purchase Order Line company isolation",
+          "model_name": "x_purchase_order_line",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_po",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Purchase Orders",
+          "code": "th_purchasing.po",
+          "prefix": "PO/%(year)s/",
+          "padding": 4,
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_po_confirm",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.po_confirm",
+          "name": "Confirm Order",
+          "model_name": "x_purchase_order",
+          "type": "update_record",
+          "values_json": {
+            "$jsonText": {
+              "x_state": "'purchase'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_po_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.po_cancel",
+          "name": "Cancel Order",
+          "model_name": "x_purchase_order",
+          "type": "update_record",
+          "values_json": {
+            "$jsonText": {
+              "x_state": "'cancel'"
+            }
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_po_confirm",
+        "model": "ir.button",
+        "values": {
+          "name": "Confirm Order",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.po_confirm",
+          "guard": "x_state in ['draft', 'sent']"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_po_cancel",
+        "model": "ir.button",
+        "values": {
+          "name": "Cancel",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.po_cancel",
+          "guard": "x_state in ['draft', 'sent', 'purchase']"
+        }
+      }
+    },
+    {
+      "menu": {
+        "id": "purchasing",
+        "name": "Purchasing",
+        "sequence": 25,
+        "groups": ["th_purchasing.user", "th_purchasing.manager"]
+      }
+    },
+    {
+      "menu": {
+        "id": "purchase_orders",
+        "name": "Purchase Orders",
+        "parent": "purchasing",
+        "model": "x_purchase_order",
+        "sequence": 10,
+        "groups": ["th_purchasing.user", "th_purchasing.manager"],
+        "viewTypes": ["list", "form", "pivot"]
+      }
+    },
+    {
+      "view": {
+        "id": "po_list",
+        "model": "x_purchase_order",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date_order" } },
+            { "tag": "field", "attrs": { "name": "x_date_planned" } },
+            { "tag": "field", "attrs": { "name": "x_user_id" } },
+            { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+            { "tag": "field", "attrs": { "name": "x_amount_tax" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "po_form",
+        "model": "x_purchase_order",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date_order" } },
+                    { "tag": "field", "attrs": { "name": "x_date_planned" } },
+                    { "tag": "field", "attrs": { "name": "x_user_id" } },
+                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_origin" } },
+                    { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Order Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Totals" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_tax" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Terms and Conditions" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_note" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "po_pivot",
+        "model": "x_purchase_order",
+        "type": "pivot",
+        "arch": {
+          "tag": "pivot",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_partner_id", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_state", "type": "col" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+          ]
+        }
+      }
+    }
+  ]
+}

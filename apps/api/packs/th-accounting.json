@@ -1,0 +1,900 @@
+{
+  "name": "th_accounting",
+  "version": "1.0.0",
+  "freshFrom": "1.0.0",
+  "title": "Thai Accounting",
+  "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
+  "modules": ["base", "mail"],
+  "params": {
+    "company": { "model": "res.company", "label": "Company" }
+  },
+  "steps": [
+    {
+      "record": {
+        "id": "group_user",
+        "model": "res.groups",
+        "values": {
+          "name": "Accounting / User",
+          "code": "th_accounting.user",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "group_manager",
+        "model": "res.groups",
+        "values": {
+          "name": "Accounting / Manager",
+          "code": "th_accounting.manager",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [{ "$ref": "group_user" }]
+            }
+          ]
+        }
+      }
+    },
+
+    { "model": { "name": "x_account", "description": "Chart of Accounts" } },
+    { "field": { "model": "x_account", "name": "x_code", "type": "char", "label": "Code", "required": true } },
+    { "field": { "model": "x_account", "name": "x_name", "type": "char", "label": "Account Name", "required": true } },
+    {
+      "field": {
+        "model": "x_account",
+        "name": "x_type",
+        "type": "selection",
+        "label": "Type",
+        "selection": [
+          ["asset", "Asset"],
+          ["liability", "Liability"],
+          ["equity", "Equity"],
+          ["income", "Revenue"],
+          ["expense", "Expense"]
+        ],
+        "default": "asset",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_account", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_account", "name": "x_key", "type": "char", "label": "Company Code Key", "unique": true, "store": true, "computeExpr": "x_code + ':' + x_company_id" } },
+    { "field": { "model": "x_account", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
+    { "field": { "model": "x_account", "name": "x_deprecated", "type": "boolean", "label": "Deprecated", "default": false } },
+    { "field": { "model": "x_account", "name": "x_reconcile", "type": "boolean", "label": "Allow Reconciliation", "default": false } },
+    { "field": { "model": "x_account", "name": "x_partner_required", "type": "boolean", "label": "Partner Required", "default": false } },
+    { "recName": { "model": "x_account", "field": "x_name" } },
+
+    { "model": { "name": "x_move_full", "description": "Full Reconciliation" } },
+    {
+      "field": {
+        "model": "x_move_full",
+        "name": "x_state",
+        "type": "selection",
+        "label": "State",
+        "selection": [["locked", "Locked"]],
+        "default": "locked",
+        "required": true
+      }
+    },
+
+    { "model": { "name": "x_move", "description": "Journal Entries & Invoices" } },
+    { "field": { "model": "x_move", "name": "x_name", "type": "char", "label": "Number", "unique": true } },
+    {
+      "field": {
+        "model": "x_move",
+        "name": "x_move_type",
+        "type": "selection",
+        "label": "Type",
+        "selection": [
+          ["entry", "Journal Entry"],
+          ["out_invoice", "Customer Invoice"],
+          ["out_refund", "Credit Note"],
+          ["out_debit", "Debit Note"]
+        ],
+        "default": "out_invoice",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_move",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "selection": [
+          ["draft", "Draft"],
+          ["posted", "Posted"],
+          ["cancel", "Cancelled"]
+        ],
+        "default": "draft",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_move", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_move", "name": "x_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Currency", "required": true } },
+    { "field": { "model": "x_move", "name": "x_company_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Company Currency", "required": true } },
+    { "field": { "model": "x_move", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict" } },
+    { "field": { "model": "x_move", "name": "x_date", "type": "date", "label": "Date", "required": true } },
+    { "field": { "model": "x_move", "name": "x_ref", "type": "char", "label": "Reference" } },
+    { "field": { "model": "x_move", "name": "x_vat_rate", "type": "float", "label": "VAT %", "default": 7 } },
+    { "field": { "model": "x_move", "name": "x_wht_rate", "type": "float", "label": "WHT %", "default": 0 } },
+    { "recName": { "model": "x_move", "field": "x_name" } },
+
+    { "model": { "name": "x_move_line", "description": "Journal Items" } },
+    { "field": { "model": "x_move_line", "name": "x_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "required": true, "ondelete": "cascade" } },
+    { "field": { "model": "x_move_line", "name": "x_name", "type": "char", "label": "Label" } },
+    {
+      "field": {
+        "model": "x_move_line",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "selection": [
+          ["draft", "Draft"],
+          ["posted", "Posted"],
+          ["cancel", "Cancelled"]
+        ],
+        "default": "draft",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_move_line", "name": "x_account_id", "type": "many2one", "comodel": "x_account", "label": "Account", "required": true, "ondelete": "restrict", "checkCompany": true } },
+    { "field": { "model": "x_move_line", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict" } },
+    { "field": { "model": "x_move_line", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_move_line", "name": "x_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Currency", "required": true } },
+    { "field": { "model": "x_move_line", "name": "x_company_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Company Currency", "required": true } },
+    {
+      "field": {
+        "model": "x_move_line",
+        "name": "x_role",
+        "type": "selection",
+        "label": "Role",
+        "selection": [
+          ["base", "Base"],
+          ["vat", "VAT"],
+          ["wht", "WHT"],
+          ["receivable", "Receivable"],
+          ["bank", "Bank"]
+        ],
+        "default": "base"
+      }
+    },
+    { "field": { "model": "x_move_line", "name": "x_is_base", "type": "boolean", "label": "Is Base", "store": true, "computeExpr": "x_role == 'base'" } },
+    { "field": { "model": "x_move_line", "name": "x_debit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Debit", "default": 0 } },
+    { "field": { "model": "x_move_line", "name": "x_credit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Credit", "default": 0 } },
+    { "field": { "model": "x_move_line", "name": "x_amount_currency", "type": "monetary", "currencyField": "x_currency_id", "label": "Amount in Currency", "default": 0 } },
+    { "field": { "model": "x_move_line", "name": "x_balance", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Balance", "store": true, "computeExpr": "float_round(x_debit - x_credit, 0.01)" } },
+    { "field": { "model": "x_move_line", "name": "x_match_amount", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Match Amount" } },
+    { "field": { "model": "x_move_line", "name": "x_residual", "type": "float", "label": "Residual" } },
+    { "field": { "model": "x_move_line", "name": "x_residual_currency", "type": "float", "label": "Residual in Currency" } },
+    { "field": { "model": "x_move_line", "name": "x_reconcilable", "type": "boolean", "label": "Reconcilable", "store": true, "computeExpr": "x_account_id.x_reconcile" } },
+    { "field": { "model": "x_move_line", "name": "x_full_id", "type": "many2one", "comodel": "x_move_full", "label": "Full Reconciliation", "ondelete": "restrict" } },
+    { "field": { "model": "x_move_line", "name": "x_account_ok", "type": "boolean", "label": "Account OK", "computeExpr": "x_account_id.x_active && !x_account_id.x_deprecated && (!x_account_id.x_partner_required || x_partner_id != null)" } },
+    { "field": { "model": "x_move_line", "name": "x_company_ok", "type": "boolean", "label": "Company OK", "computeExpr": "x_account_id.x_company_id == x_company_id && x_move_id.x_company_id == x_company_id" } },
+    { "field": { "model": "x_move_line", "name": "x_currency_ok", "type": "boolean", "label": "Currency OK", "computeExpr": "x_currency_id == x_move_id.x_currency_id && float_compare(x_balance, currency_convert(x_amount_currency, x_currency_id, x_company_currency_id, x_move_id.x_date, x_company_id), 0.01) == 0 && x_debit >= 0 && x_credit >= 0 && (x_debit == 0 || x_credit == 0)" } },
+    { "recName": { "model": "x_move_line", "field": "x_name" } },
+
+    { "field": { "model": "x_move_full", "name": "x_line_ids", "type": "one2many", "comodel": "x_move_line", "inverseName": "x_full_id", "label": "Reconciled Lines" } },
+    { "field": { "model": "x_move", "name": "x_line_ids", "type": "one2many", "comodel": "x_move_line", "inverseName": "x_move_id", "label": "Journal Items" } },
+    { "field": { "model": "x_move", "name": "x_amount_untaxed", "type": "monetary", "currencyField": "x_currency_id", "label": "Untaxed Amount", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_base').sum('x_credit') - x_line_ids.filtered('x_is_base').sum('x_debit'), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_amount_vat", "type": "monetary", "currencyField": "x_currency_id", "label": "VAT (7%)", "store": true, "computeExpr": "float_round(x_amount_untaxed * (x_vat_rate / 100), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_amount_wht", "type": "monetary", "currencyField": "x_currency_id", "label": "Withholding Tax", "store": true, "computeExpr": "float_round(x_amount_untaxed * (x_wht_rate / 100), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_amount_total", "type": "monetary", "currencyField": "x_currency_id", "label": "Total", "store": true, "computeExpr": "float_round(x_amount_untaxed + x_amount_vat - x_amount_wht, 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_total", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Total Debit", "store": true, "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_residual", "type": "float", "label": "Amount Due", "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')" } },
+    { "field": { "model": "x_move", "name": "x_payment_state", "type": "char", "label": "Payment Status", "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))" } },
+
+    { "model": { "name": "x_move_link", "description": "Reconciliation Links" } },
+    {
+      "field": {
+        "model": "x_move_link",
+        "name": "x_state",
+        "type": "selection",
+        "label": "State",
+        "selection": [["locked", "Locked"]],
+        "default": "locked",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_move_link", "name": "x_positive_id", "type": "many2one", "comodel": "x_move_line", "label": "Debit Line", "required": true, "ondelete": "restrict" } },
+    { "field": { "model": "x_move_link", "name": "x_negative_id", "type": "many2one", "comodel": "x_move_line", "label": "Credit Line", "required": true, "ondelete": "restrict" } },
+    { "field": { "model": "x_move_link", "name": "x_amount", "type": "float", "label": "Amount" } },
+    { "field": { "model": "x_move_link", "name": "x_positive_currency", "type": "float", "label": "Debit Currency Amount" } },
+    { "field": { "model": "x_move_link", "name": "x_negative_currency", "type": "float", "label": "Credit Currency Amount" } },
+
+    { "model": { "name": "x_payment", "description": "Payments" } },
+    { "field": { "model": "x_payment", "name": "x_name", "type": "char", "label": "Number", "unique": true } },
+    {
+      "field": {
+        "model": "x_payment",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "selection": [
+          ["draft", "Draft"],
+          ["posted", "Posted"],
+          ["cancel", "Cancelled"]
+        ],
+        "default": "draft",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_payment",
+        "name": "x_payment_type",
+        "type": "selection",
+        "label": "Payment Type",
+        "selection": [
+          ["inbound", "Receive"],
+          ["outbound", "Send"]
+        ],
+        "default": "inbound",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_payment", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_payment", "name": "x_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Currency", "required": true } },
+    { "field": { "model": "x_payment", "name": "x_company_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Company Currency", "required": true } },
+    { "field": { "model": "x_payment", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "required": true, "ondelete": "restrict" } },
+    { "field": { "model": "x_payment", "name": "x_date", "type": "date", "label": "Date", "required": true } },
+    { "field": { "model": "x_payment", "name": "x_amount", "type": "monetary", "currencyField": "x_currency_id", "label": "Amount", "required": true } },
+    { "field": { "model": "x_payment", "name": "x_wht_amount", "type": "monetary", "currencyField": "x_currency_id", "label": "WHT Deducted", "default": 0 } },
+    { "field": { "model": "x_payment", "name": "x_bank_account_id", "type": "many2one", "comodel": "x_account", "label": "Bank Account", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_payment", "name": "x_receivable_id", "type": "many2one", "comodel": "x_account", "label": "Receivable Account", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_payment", "name": "x_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "ondelete": "restrict" } },
+    { "recName": { "model": "x_payment", "field": "x_name" } },
+
+    { "record": { "id": "access_account_user", "model": "ir.model.access", "values": { "name": "x_account user", "model_name": "x_account", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_account_manager", "model": "ir.model.access", "values": { "name": "x_account manager", "model_name": "x_account", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_user", "model": "ir.model.access", "values": { "name": "x_move user", "model_name": "x_move", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_move manager", "model_name": "x_move", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_line_user", "model": "ir.model.access", "values": { "name": "x_move_line user", "model_name": "x_move_line", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_move_line_manager", "model": "ir.model.access", "values": { "name": "x_move_line manager", "model_name": "x_move_line", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_payment_user", "model": "ir.model.access", "values": { "name": "x_payment user", "model_name": "x_payment", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_payment_manager", "model": "ir.model.access", "values": { "name": "x_payment manager", "model_name": "x_payment", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_full_user", "model": "ir.model.access", "values": { "name": "x_move_full user", "model_name": "x_move_full", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_move_link_user", "model": "ir.model.access", "values": { "name": "x_move_link user", "model_name": "x_move_link", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+
+    { "record": { "id": "rule_account_company", "model": "ir.rule", "values": { "name": "x_account company", "model_name": "x_account", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_move_company", "model": "ir.rule", "values": { "name": "x_move company", "model_name": "x_move", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_move_line_company", "model": "ir.rule", "values": { "name": "x_move_line company", "model_name": "x_move_line", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_payment_company", "model": "ir.rule", "values": { "name": "x_payment company", "model_name": "x_payment", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_move_link_company", "model": "ir.rule", "values": { "name": "x_move_link company", "model_name": "x_move_link", "domain_force": { "$jsonText": [["x_positive_id.x_company_id", "in", { "$ctx": "company_ids" }], ["x_negative_id.x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_move_full_company", "model": "ir.rule", "values": { "name": "x_move_full company", "model_name": "x_move_full", "domain_force": { "$jsonText": ["|", ["x_line_ids", "=", false], ["x_line_ids.x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+
+    { "record": { "id": "seq_inv", "model": "ir.sequence", "perCompany": true, "values": { "name": "Customer Invoice", "code": "th_accounting.inv", "prefix": "INV/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+    { "record": { "id": "seq_cn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Credit Note", "code": "th_accounting.cn", "prefix": "CN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+    { "record": { "id": "seq_dn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Debit Note", "code": "th_accounting.dn", "prefix": "DN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+    { "record": { "id": "seq_pay", "model": "ir.sequence", "perCompany": true, "values": { "name": "Payment", "code": "th_accounting.pay", "prefix": "PAY/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+
+    { "record": { "id": "acc_bank", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1110", "x_name": "Cash and Bank", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_ar", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1120", "x_name": "Accounts Receivable", "x_type": "asset", "x_reconcile": true, "x_partner_required": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_wht_asset", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1150", "x_name": "Withholding Tax Receivable", "x_type": "asset", "x_reconcile": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_output_vat", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2150", "x_name": "Output VAT 7%", "x_type": "liability", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_revenue", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "4100", "x_name": "Sales Revenue", "x_type": "income", "x_company_id": { "$param": "company" } } } },
+
+    {
+      "record": {
+        "id": "lifecycle_move",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_move",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "engine_fields": ["x_name"],
+          "locks": [
+            { "states": ["posted"], "writable": ["x_ref"], "unlink": false, "frozen_children": ["x_line_ids"] },
+            { "states": ["cancel"], "writable": [], "unlink": false, "frozen_children": ["x_line_ids"] }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_move_line",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_move_line",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "engine_fields": ["x_match_amount", "x_residual", "x_residual_currency", "x_full_id"],
+          "locks": [
+            { "states": ["posted", "cancel"], "writable": [], "unlink": false }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_payment",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_payment",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "engine_fields": ["x_name", "x_move_id"],
+          "locks": [
+            { "states": ["posted", "cancel"], "writable": [], "unlink": false }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_move_full",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_move_full",
+          "state_field": "x_state",
+          "initial_state": "locked",
+          "locks": [{ "states": ["locked"], "writable": [], "unlink": false }]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_move_link",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_move_link",
+          "state_field": "x_state",
+          "initial_state": "locked",
+          "engine_fields": ["x_positive_id", "x_negative_id", "x_amount", "x_positive_currency", "x_negative_currency"],
+          "locks": [{ "states": ["locked"], "writable": [], "unlink": false }]
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "transition_move_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_move",
+          "key": "post",
+          "from": ["draft"],
+          "to": "posted",
+          "already": "skip",
+          "groups": ["th_accounting.user", "base.group_system"],
+          "checks": [
+            { "expr": "x_line_ids.count() >= 2 && float_is_zero(x_line_ids.sum('x_balance'), 0.01)", "message": "Unbalanced entry" },
+            { "expr": "x_line_ids.all('x_account_ok')", "message": "Invalid account or missing partner" },
+            { "expr": "x_line_ids.all('x_company_ok')", "message": "Company mismatch" },
+            { "expr": "x_company_currency_id == x_company_id.currency_id", "message": "Company currency mismatch" },
+            { "expr": "x_line_ids.all('x_currency_ok')", "message": "Currency mismatch" }
+          ],
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "x_move_type == 'out_refund' ? 'th_accounting.cn' : (x_move_type == 'out_debit' ? 'th_accounting.dn' : 'th_accounting.inv')",
+              "date": "x_date",
+              "company": "x_company_id"
+            },
+            {
+              "type": "child_set",
+              "field": "x_line_ids",
+              "values": {
+                "x_state": "'posted'",
+                "x_match_amount": "x_balance",
+                "x_residual": "x_balance",
+                "x_residual_currency": "x_amount_currency"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_move_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_move",
+          "key": "cancel",
+          "from": ["draft"],
+          "to": "cancel",
+          "groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_payment_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_payment",
+          "key": "post",
+          "from": ["draft"],
+          "to": "posted",
+          "groups": ["th_accounting.user", "base.group_system"],
+          "checks": [
+            { "expr": "x_amount > 0", "message": "Payment amount must be positive" }
+          ],
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "'th_accounting.pay'",
+              "date": "x_date",
+              "company": "x_company_id"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_payment_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_payment",
+          "key": "cancel",
+          "from": ["draft"],
+          "to": "cancel",
+          "groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "match_reconcile",
+        "model": "ir.match.rule",
+        "values": {
+          "model": "x_move_line",
+          "key": "reconcile",
+          "eligible": "x_move_id.x_state == 'posted' && x_account_id.x_reconcile",
+          "group_by": ["x_account_id", "x_company_id", "x_partner_id", "x_currency_id"],
+          "amount_field": "x_match_amount",
+          "residual_field": "x_residual",
+          "rounding": 0.01,
+          "secondary_amount_field": "x_amount_currency",
+          "secondary_residual_field": "x_residual_currency",
+          "secondary_rounding": 0.01,
+          "lock_parents": ["x_move_id"],
+          "full": { "model": "x_move_full", "field": "x_full_id" },
+          "link": {
+            "model": "x_move_link",
+            "positive_field": "x_positive_id",
+            "negative_field": "x_negative_id",
+            "amount_field": "x_amount",
+            "positive_secondary_field": "x_positive_currency",
+            "negative_secondary_field": "x_negative_currency"
+          }
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "action_move_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.move_post",
+          "model_name": "x_move",
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_move_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.move_cancel",
+          "model_name": "x_move",
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_payment_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.payment_post",
+          "model_name": "x_payment",
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_payment_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.payment_cancel",
+          "model_name": "x_payment",
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_reconcile",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.reconcile",
+          "model_name": "x_move_line",
+          "type": "match",
+          "match_rule": "reconcile"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_unreconcile",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.unreconcile",
+          "model_name": "x_move_line",
+          "type": "unmatch",
+          "match_rule": "reconcile"
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "button_move_post",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_move",
+          "action": "th_accounting.move_post",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_move_cancel",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_move",
+          "action": "th_accounting.move_cancel",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_payment_post",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_payment",
+          "action": "th_accounting.payment_post",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_payment_cancel",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_payment",
+          "action": "th_accounting.payment_cancel",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_reconcile",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_move_line",
+          "action": "th_accounting.reconcile"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_unreconcile",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_move_line",
+          "action": "th_accounting.unreconcile"
+        }
+      }
+    },
+
+    {
+      "menu": {
+        "id": "accounting",
+        "name": "Accounting",
+        "sequence": 30,
+        "groups": ["th_accounting.user"]
+      }
+    },
+    {
+      "menu": {
+        "id": "invoices",
+        "name": "Invoices",
+        "parent": "accounting",
+        "model": "x_move",
+        "sequence": 10,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_move_type", "in", ["out_invoice", "out_refund", "out_debit"]]],
+        "context": { "defaults": { "x_move_type": "out_invoice", "x_vat_rate": 7 } },
+        "viewTypes": ["list", "form", "pivot"]
+      }
+    },
+    {
+      "menu": {
+        "id": "payments",
+        "name": "Payments",
+        "parent": "accounting",
+        "model": "x_payment",
+        "sequence": 20,
+        "groups": ["th_accounting.user"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
+        "id": "reconciliation",
+        "name": "Reconciliation",
+        "parent": "accounting",
+        "model": "x_move_line",
+        "sequence": 30,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_reconcilable", "=", true], ["x_state", "=", "posted"]],
+        "context": { "nx_page": "reconciliation" },
+        "viewTypes": ["list"]
+      }
+    },
+    {
+      "menu": {
+        "id": "accounts",
+        "name": "Chart of Accounts",
+        "parent": "accounting",
+        "model": "x_account",
+        "sequence": 40,
+        "groups": ["th_accounting.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+
+    {
+      "view": {
+        "id": "account_list",
+        "model": "x_account",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_code" } },
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_type" } },
+            { "tag": "field", "attrs": { "name": "x_reconcile" } },
+            { "tag": "field", "attrs": { "name": "x_partner_required" } },
+            { "tag": "field", "attrs": { "name": "x_active" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "account_form",
+        "model": "x_account",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_code" } },
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_type" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } },
+                    { "tag": "field", "attrs": { "name": "x_reconcile" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_required" } },
+                    { "tag": "field", "attrs": { "name": "x_active" } },
+                    { "tag": "field", "attrs": { "name": "x_deprecated" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "move_list",
+        "model": "x_move",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_move_type" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+            { "tag": "field", "attrs": { "name": "x_amount_vat" } },
+            { "tag": "field", "attrs": { "name": "x_amount_wht" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_residual" } },
+            { "tag": "field", "attrs": { "name": "x_payment_state" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "move_form",
+        "model": "x_move",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "button", "attrs": { "name": "th_accounting.move_post", "string": "Post", "type": "object" } },
+                { "tag": "button", "attrs": { "name": "th_accounting.move_cancel", "string": "Cancel", "type": "object" } },
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_move_type" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_ref" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } },
+                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_company_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_vat_rate" } },
+                    { "tag": "field", "attrs": { "name": "x_wht_rate" } }
+                  ]
+                },
+                {
+                  "tag": "field",
+                  "attrs": { "name": "x_line_ids" }
+                },
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_vat" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_wht" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_total" } },
+                    { "tag": "field", "attrs": { "name": "x_residual" } },
+                    { "tag": "field", "attrs": { "name": "x_payment_state" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "move_pivot",
+        "model": "x_move",
+        "type": "pivot",
+        "arch": {
+          "tag": "pivot",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_partner_id", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_move_type", "type": "col" } },
+            { "tag": "field", "attrs": { "name": "x_amount_untaxed", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_amount_vat", "type": "measure" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "move_line_list",
+        "model": "x_move_line",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_move_id" } },
+            { "tag": "field", "attrs": { "name": "x_account_id" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_role" } },
+            { "tag": "field", "attrs": { "name": "x_debit" } },
+            { "tag": "field", "attrs": { "name": "x_credit" } },
+            { "tag": "field", "attrs": { "name": "x_amount_currency" } },
+            { "tag": "field", "attrs": { "name": "x_residual" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "payment_list",
+        "model": "x_payment",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_payment_type" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_amount" } },
+            { "tag": "field", "attrs": { "name": "x_wht_amount" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "payment_form",
+        "model": "x_payment",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "button", "attrs": { "name": "th_accounting.payment_post", "string": "Post", "type": "object" } },
+                { "tag": "button", "attrs": { "name": "th_accounting.payment_cancel", "string": "Cancel", "type": "object" } },
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_payment_type" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_amount" } },
+                    { "tag": "field", "attrs": { "name": "x_wht_amount" } },
+                    { "tag": "field", "attrs": { "name": "x_bank_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_receivable_id" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } },
+                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_company_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_move_id" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

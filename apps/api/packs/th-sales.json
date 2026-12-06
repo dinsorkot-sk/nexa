@@ -1,0 +1,602 @@
+{
+  "name": "th_sales",
+  "version": "1.0.0",
+  "freshFrom": "1.0.0",
+  "title": "Thailand Sales",
+  "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
+  "modules": ["base", "mail"],
+  "params": {
+    "company": {
+      "model": "res.company",
+      "label": "Company"
+    }
+  },
+  "steps": [
+    {
+      "record": {
+        "id": "group_sales_user",
+        "model": "res.groups",
+        "values": {
+          "name": "Sales / User",
+          "code": "th_sales.user",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "group_sales_manager",
+        "model": "res.groups",
+        "values": {
+          "name": "Sales / Manager",
+          "code": "th_sales.manager",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [{ "$ref": "group_sales_user" }]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_order",
+        "description": "Sales Order"
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_order_line",
+        "description": "Sales Order Line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_name",
+        "type": "char",
+        "label": "Order Reference",
+        "defaultExpr": "sequence_next('th_sales.order')"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "comodel": "res.partner",
+        "label": "Customer",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_date",
+        "type": "date",
+        "label": "Order Date",
+        "defaultExpr": "today"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "defaultExpr": "'draft'",
+        "selection": [
+          ["draft", "Quotation"],
+          ["sent", "Quotation Sent"],
+          ["sale", "Sales Order"],
+          ["done", "Locked"],
+          ["cancel", "Cancelled"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_currency_id",
+        "type": "many2one",
+        "comodel": "res.currency",
+        "label": "Currency"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_user_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Salesperson",
+        "defaultExpr": "user.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_note",
+        "type": "text",
+        "label": "Terms and Conditions"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_order_id",
+        "type": "many2one",
+        "comodel": "x_sale_order",
+        "label": "Order",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_qty",
+        "type": "float",
+        "label": "Quantity",
+        "default": 1
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_price_unit",
+        "type": "float",
+        "label": "Unit Price",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_discount",
+        "type": "float",
+        "label": "Discount (%)",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_price_subtotal",
+        "type": "float",
+        "label": "Subtotal",
+        "store": true,
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0) * (1 - (x_discount or 0) / 100), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "comodel": "x_sale_order_line",
+        "inverseName": "x_order_id",
+        "label": "Order Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_amount_untaxed",
+        "type": "float",
+        "digits": [16, 2],
+        "label": "Untaxed Amount",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_price_subtotal'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_amount_total",
+        "type": "float",
+        "digits": [16, 2],
+        "label": "Total",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_price_subtotal'), 2)"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_sale_order",
+        "field": "x_name"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_sale_order_line",
+        "field": "x_name"
+      }
+    },
+    {
+      "record": {
+        "id": "seq_sale_order",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Sales Orders",
+          "code": "th_sales.order",
+          "prefix": "SO/%(year)s/",
+          "padding": 4,
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_order_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order sales user",
+          "model_name": "x_sale_order",
+          "group_id": { "$ref": "group_sales_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_order_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order sales manager",
+          "model_name": "x_sale_order",
+          "group_id": { "$ref": "group_sales_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_order_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order system",
+          "model_name": "x_sale_order",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order_line sales user",
+          "model_name": "x_sale_order_line",
+          "group_id": { "$ref": "group_sales_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_line_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order_line sales manager",
+          "model_name": "x_sale_order_line",
+          "group_id": { "$ref": "group_sales_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_line_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sale_order_line system",
+          "model_name": "x_sale_order_line",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_order_own",
+        "model": "ir.rule",
+        "values": {
+          "name": "Own sales orders",
+          "model_name": "x_sale_order",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
+          "domain_force": { "$jsonText": [["x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_order_manager",
+        "model": "ir.rule",
+        "values": {
+          "name": "All sales orders",
+          "model_name": "x_sale_order",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
+          "domain_force": "[]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_order_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Sales order company",
+          "model_name": "x_sale_order",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_line_own",
+        "model": "ir.rule",
+        "values": {
+          "name": "Own sales order lines",
+          "model_name": "x_sale_order_line",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
+          "domain_force": { "$jsonText": [["x_order_id.x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_line_manager",
+        "model": "ir.rule",
+        "values": {
+          "name": "All sales order lines",
+          "model_name": "x_sale_order_line",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
+          "domain_force": "[]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_order_confirm",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.confirm",
+          "name": "Confirm",
+          "model_name": "x_sale_order",
+          "type": "update_record",
+          "values_json": { "$jsonText": { "x_state": "'sale'" } }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_order_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.cancel",
+          "name": "Cancel",
+          "model_name": "x_sale_order",
+          "type": "update_record",
+          "values_json": { "$jsonText": { "x_state": "'cancel'" } }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_order_confirm",
+        "model": "ir.button",
+        "values": {
+          "name": "Confirm",
+          "model_name": "x_sale_order",
+          "action": "th_sales.confirm",
+          "guard": "x_state in ['draft', 'sent']"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_order_cancel",
+        "model": "ir.button",
+        "values": {
+          "name": "Cancel",
+          "model_name": "x_sale_order",
+          "action": "th_sales.cancel",
+          "guard": "x_state in ['draft', 'sent', 'sale']"
+        }
+      }
+    },
+    {
+      "menu": {
+        "id": "sales",
+        "name": "Sales",
+        "sequence": 20,
+        "groups": ["th_sales.user"]
+      }
+    },
+    {
+      "menu": {
+        "id": "sales_orders",
+        "name": "Sales Orders",
+        "parent": "sales",
+        "model": "x_sale_order",
+        "sequence": 10,
+        "groups": ["th_sales.user"],
+        "viewTypes": ["list", "form", "kanban", "graph"]
+      }
+    },
+    {
+      "view": {
+        "id": "order_list",
+        "model": "x_sale_order",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_user_id" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "order_form",
+        "model": "x_sale_order",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_user_id" } },
+                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Order Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Totals" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Notes" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_note" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "order_kanban",
+        "model": "x_sale_order",
+        "type": "kanban",
+        "arch": {
+          "tag": "kanban",
+          "attrs": { "default_group_by": "x_state" },
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "order_graph",
+        "model": "x_sale_order",
+        "type": "graph",
+        "arch": {
+          "tag": "graph",
+          "attrs": { "type": "bar" },
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_state", "type": "row" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "line_list",
+        "model": "x_sale_order_line",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_qty" } },
+            { "tag": "field", "attrs": { "name": "x_price_unit" } },
+            { "tag": "field", "attrs": { "name": "x_discount" } },
+            { "tag": "field", "attrs": { "name": "x_price_subtotal" } }
+          ]
+        }
+      }
+    }
+  ]
+}
