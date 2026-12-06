@@ -58,9 +58,39 @@ const submitting = ref(false);
 const modelNotInstalled = ref(false);
 const errorBanner = ref<ErrorBanner | null>(null);
 
-const activeTab = ref<'open' | 'reconciled'>('open');
+const activeTab = ref<'open' | 'reconciled' | 'bank'>('open');
 const unreconciledLines = ref<MoveLineRecord[]>([]);
 const reconciledLines = ref<MoveLineRecord[]>([]);
+
+interface BankStatementLineRecord {
+  id: number;
+  x_statement_id?: Many2OneValue;
+  x_date: string;
+  x_name: string;
+  x_ref?: string;
+  x_amount: number;
+  x_is_reconciled?: boolean;
+  x_move_line_id?: Many2OneValue;
+}
+
+interface ParsedCsvLine {
+  date: string;
+  name: string;
+  ref: string;
+  amount: number;
+}
+
+const { activeCompany } = useAuthStore();
+const bankLines = ref<BankStatementLineRecord[]>([]);
+const bankJournals = ref<Array<{ id: number; x_name: string; x_code: string }>>([]);
+const loadingBank = ref(false);
+const importingBank = ref(false);
+const matchingLineId = ref<number | null>(null);
+const stmtRef = ref(`STMT-${new Date().toISOString().slice(0, 10)}`);
+const stmtDate = ref(new Date().toISOString().slice(0, 10));
+const stmtBalanceStart = ref(0);
+const stmtJournalId = ref<number | undefined>(undefined);
+const csvText = ref('');
 
 const reconcileActionKey = ref('reconcile');
 const unreconcileActionKey = ref('unreconcile');
@@ -415,6 +445,164 @@ async function confirmAction(): Promise<void> {
     submitting.value = false;
   }
 }
+
+function splitCsvRow(row: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < row.length; i++) {
+    const ch = row[i];
+    if (ch === '"') {
+      if (quoted && row[i + 1] === '"') { cur += '"'; i++; }
+      else quoted = !quoted;
+    } else if (ch === ',' && !quoted) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+const parsedCsvLines = computed<ParsedCsvLine[]>(() => {
+  const raw = csvText.value.trim();
+  if (!raw) return [];
+  const rows = raw.split(/\r?\n/).map(splitCsvRow).filter((r) => r.some(Boolean));
+  if (rows.length < 2) return [];
+  const header = rows[0]!.map((h) => h.toLowerCase());
+  const dateIdx = header.findIndex((h) => h.includes('date'));
+  const descIdx = header.findIndex((h) => h.includes('desc') || h.includes('label') || h.includes('name') || h.includes('detail'));
+  const refIdx = header.findIndex((h) => h.includes('ref'));
+  const amtIdx = header.findIndex((h) => h === 'amount' || h.includes('amount'));
+  const debitIdx = header.findIndex((h) => h.includes('debit') || h.includes('withdraw'));
+  const creditIdx = header.findIndex((h) => h.includes('credit') || h.includes('deposit'));
+
+  const out: ParsedCsvLine[] = [];
+  for (const r of rows.slice(1)) {
+    const date = (dateIdx >= 0 ? r[dateIdx] : r[0]) || stmtDate.value;
+    const name = (descIdx >= 0 ? r[descIdx] : r[1]) || 'Bank transaction';
+    const ref = refIdx >= 0 ? (r[refIdx] || '') : '';
+    let amount = 0;
+    if (amtIdx >= 0 && r[amtIdx]) {
+      amount = Number(r[amtIdx]!.replace(/,/g, '')) || 0;
+    } else if (debitIdx >= 0 || creditIdx >= 0) {
+      const debit = debitIdx >= 0 ? Number((r[debitIdx] || '0').replace(/,/g, '')) || 0 : 0;
+      const credit = creditIdx >= 0 ? Number((r[creditIdx] || '0').replace(/,/g, '')) || 0 : 0;
+      amount = Number((credit - debit).toFixed(2));
+    }
+    if (amount !== 0) out.push({ date, name, ref, amount });
+  }
+  return out;
+});
+
+function handleCsvFile(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => { csvText.value = typeof reader.result === 'string' ? reader.result : ''; };
+  reader.readAsText(file);
+}
+
+async function loadBankData(): Promise<void> {
+  loadingBank.value = true;
+  try {
+    const [linesRes, journalsRes] = await Promise.all([
+      api.post<{ records?: BankStatementLineRecord[] }>('/model/x_bank_statement_line/search_read', {
+        domain: [['x_is_reconciled', '=', false]],
+        limit: 200,
+      }),
+      api.post<{ records?: Array<{ id: number; x_name: string; x_code: string }> }>('/model/x_journal/search_read', {
+        domain: [['x_type', 'in', ['bank', 'cash']]],
+        fields: ['id', 'x_name', 'x_code'],
+        limit: 50,
+      }),
+    ]);
+    bankLines.value = linesRes.records ?? [];
+    bankJournals.value = journalsRes.records ?? [];
+    if (!stmtJournalId.value && bankJournals.value[0]) {
+      stmtJournalId.value = bankJournals.value[0].id;
+    }
+  } catch {
+    bankLines.value = [];
+  } finally {
+    loadingBank.value = false;
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'bank') void loadBankData();
+});
+
+async function importBankStatement(): Promise<void> {
+  if (!parsedCsvLines.value.length || !activeCompany.value) return;
+  importingBank.value = true;
+  errorBanner.value = null;
+  try {
+    const netTotal = parsedCsvLines.value.reduce((s, l) => s + l.amount, 0);
+    await api.post('/model/x_bank_statement/create', {
+      values: {
+        x_name: stmtRef.value.trim() || `STMT-${stmtDate.value}`,
+        x_date: stmtDate.value,
+        x_balance_start: stmtBalanceStart.value,
+        x_balance_end_real: Number((stmtBalanceStart.value + netTotal).toFixed(2)),
+        x_company_id: activeCompany.value,
+        ...(stmtJournalId.value ? { x_journal_id: stmtJournalId.value } : {}),
+        x_line_ids: parsedCsvLines.value.map((line) => ({
+          op: 'create',
+          values: {
+            x_date: line.date,
+            x_name: line.name,
+            x_ref: line.ref,
+            x_amount: line.amount,
+            x_company_id: activeCompany.value,
+          },
+        })),
+      },
+    });
+    toast.add({
+      title: 'Bank statement imported',
+      description: `Imported ${parsedCsvLines.value.length} statement lines.`,
+      color: 'success',
+    });
+    csvText.value = '';
+    await loadBankData();
+  } catch (err: unknown) {
+    errorBanner.value = formatApiError(err, 'Failed to import bank statement.');
+  } finally {
+    importingBank.value = false;
+  }
+}
+
+function suggestedMoveLine(stmtLine: BankStatementLineRecord): MoveLineRecord | undefined {
+  const target = Math.abs(stmtLine.x_amount);
+  return unreconciledLines.value.find((m) => Math.abs(lineResidualAbs(m) - target) < 0.01);
+}
+
+async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveLineRecord): Promise<void> {
+  matchingLineId.value = stmtLine.id;
+  try {
+    await api.post('/model/x_bank_statement_line/write', {
+      ids: [stmtLine.id],
+      values: {
+        x_is_reconciled: true,
+        ...(moveLine ? { x_move_line_id: moveLine.id } : {}),
+      },
+    });
+    toast.add({
+      title: 'Statement line reconciled',
+      description: moveLine ? `Matched with ${lineReference(moveLine)}.` : 'Marked as reconciled.',
+      color: 'success',
+    });
+    await loadBankData();
+  } catch (err: unknown) {
+    errorBanner.value = formatApiError(err, 'Failed to reconcile statement line.');
+  } finally {
+    matchingLineId.value = null;
+  }
+}
 </script>
 
 <template>
@@ -444,6 +632,13 @@ async function confirmAction(): Promise<void> {
             :color="activeTab === 'reconciled' ? 'primary' : 'neutral'"
             :variant="activeTab === 'reconciled' ? 'solid' : 'ghost'"
             @click="activeTab = 'reconciled'"
+          />
+          <UButton
+            label="Bank Statements"
+            size="xs"
+            :color="activeTab === 'bank' ? 'primary' : 'neutral'"
+            :variant="activeTab === 'bank' ? 'solid' : 'ghost'"
+            @click="activeTab = 'bank'"
           />
         </div>
 
@@ -784,6 +979,105 @@ async function confirmAction(): Promise<void> {
       </template>
     </template>
 
+    <!-- Bank Statements Import & Matching Tab -->
+    <template v-else-if="activeTab === 'bank'">
+      <UCard>
+        <template #header>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-medium text-sm">Import Bank Statement (CSV)</span>
+            <span class="text-xs text-muted">Columns: Date, Description, Reference, Amount (or Debit, Credit)</span>
+          </div>
+        </template>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+          <UInput v-model="stmtRef" placeholder="Statement Ref (e.g. KBank-2026-07)" size="sm" />
+          <UInput v-model="stmtDate" type="date" size="sm" />
+          <UInput v-model.number="stmtBalanceStart" type="number" step="0.01" placeholder="Starting Balance" size="sm" />
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            class="text-xs file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-primary/10 file:text-primary"
+            @change="handleCsvFile"
+          >
+        </div>
+        <UTextarea
+          v-model="csvText"
+          :rows="4"
+          placeholder="Date,Description,Reference,Amount&#10;2026-07-10,Customer payment,INV/2026/0001,1070.00"
+          class="w-full font-mono text-xs mb-3"
+        />
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-xs text-muted">
+            Parsed: <strong>{{ parsedCsvLines.length }}</strong> lines
+          </span>
+          <UButton
+            label="Import Statement"
+            icon="i-lucide-upload"
+            size="sm"
+            :disabled="parsedCsvLines.length === 0 || importingBank"
+            :loading="importingBank"
+            @click="importBankStatement"
+          />
+        </div>
+      </UCard>
+
+      <UCard>
+        <template #header>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-sm">Unreconciled Bank Statement Lines</span>
+              <UBadge :label="String(bankLines.length)" color="neutral" variant="subtle" size="xs" />
+            </div>
+            <UButton
+              label="Reload"
+              icon="i-lucide-refresh-cw"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              :loading="loadingBank"
+              @click="loadBankData"
+            />
+          </div>
+        </template>
+
+        <p v-if="!loadingBank && bankLines.length === 0" class="text-sm text-muted py-4 text-center">
+          No unreconciled bank statement lines. Import a CSV above to begin matching.
+        </p>
+
+        <div v-else class="divide-y divide-default">
+          <div
+            v-for="line in bankLines"
+            :key="line.id"
+            class="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm"
+          >
+            <div>
+              <p class="font-medium">{{ line.x_name }}</p>
+              <p class="text-xs text-muted">{{ line.x_date }} {{ line.x_ref ? `· ${line.x_ref}` : '' }}</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="font-semibold tabular-nums">
+                {{ formatMoney(line.x_amount, activeCurrency) }}
+              </span>
+              <UBadge
+                v-if="suggestedMoveLine(line)"
+                :label="`Match: ${lineReference(suggestedMoveLine(line)!)}`"
+                color="success"
+                variant="subtle"
+                size="xs"
+              />
+              <UButton
+                :label="suggestedMoveLine(line) ? 'Match & Reconcile' : 'Mark Reconciled'"
+                size="xs"
+                color="primary"
+                variant="outline"
+                :loading="matchingLineId === line.id"
+                @click="matchBankLine(line, suggestedMoveLine(line))"
+              />
+            </div>
+          </div>
+        </div>
+      </UCard>
+    </template>
+
     <!-- Reconciled Tab (for Unreconcile) -->
     <template v-else>
       <UEmpty
@@ -853,6 +1147,105 @@ async function confirmAction(): Promise<void> {
           </UCard>
         </div>
       </template>
+    </template>
+
+    <!-- Bank Statements Import & Matching Tab -->
+    <template v-else-if="activeTab === 'bank'">
+      <UCard>
+        <template #header>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-medium text-sm">Import Bank Statement (CSV)</span>
+            <span class="text-xs text-muted">Columns: Date, Description, Reference, Amount (or Debit, Credit)</span>
+          </div>
+        </template>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+          <UInput v-model="stmtRef" placeholder="Statement Ref (e.g. KBank-2026-07)" size="sm" />
+          <UInput v-model="stmtDate" type="date" size="sm" />
+          <UInput v-model.number="stmtBalanceStart" type="number" step="0.01" placeholder="Starting Balance" size="sm" />
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            class="text-xs file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-primary/10 file:text-primary"
+            @change="handleCsvFile"
+          >
+        </div>
+        <UTextarea
+          v-model="csvText"
+          :rows="4"
+          placeholder="Date,Description,Reference,Amount&#10;2026-07-10,Customer payment,INV/2026/0001,1070.00"
+          class="w-full font-mono text-xs mb-3"
+        />
+        <div class="flex items-center justify-between gap-3">
+          <span class="text-xs text-muted">
+            Parsed: <strong>{{ parsedCsvLines.length }}</strong> lines
+          </span>
+          <UButton
+            label="Import Statement"
+            icon="i-lucide-upload"
+            size="sm"
+            :disabled="parsedCsvLines.length === 0 || importingBank"
+            :loading="importingBank"
+            @click="importBankStatement"
+          />
+        </div>
+      </UCard>
+
+      <UCard>
+        <template #header>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-medium text-sm">Unreconciled Bank Statement Lines</span>
+              <UBadge :label="String(bankLines.length)" color="neutral" variant="subtle" size="xs" />
+            </div>
+            <UButton
+              label="Reload"
+              icon="i-lucide-refresh-cw"
+              size="xs"
+              color="neutral"
+              variant="outline"
+              :loading="loadingBank"
+              @click="loadBankData"
+            />
+          </div>
+        </template>
+
+        <p v-if="!loadingBank && bankLines.length === 0" class="text-sm text-muted py-4 text-center">
+          No unreconciled bank statement lines. Import a CSV above to begin matching.
+        </p>
+
+        <div v-else class="divide-y divide-default">
+          <div
+            v-for="line in bankLines"
+            :key="line.id"
+            class="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm"
+          >
+            <div>
+              <p class="font-medium">{{ line.x_name }}</p>
+              <p class="text-xs text-muted">{{ line.x_date }} {{ line.x_ref ? `· ${line.x_ref}` : '' }}</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="font-semibold tabular-nums">
+                {{ formatMoney(line.x_amount, activeCurrency) }}
+              </span>
+              <UBadge
+                v-if="suggestedMoveLine(line)"
+                :label="`Match: ${lineReference(suggestedMoveLine(line)!)}`"
+                color="success"
+                variant="subtle"
+                size="xs"
+              />
+              <UButton
+                :label="suggestedMoveLine(line) ? 'Match & Reconcile' : 'Mark Reconciled'"
+                size="xs"
+                color="primary"
+                variant="outline"
+                :loading="matchingLineId === line.id"
+                @click="matchBankLine(line, suggestedMoveLine(line))"
+              />
+            </div>
+          </div>
+        </div>
+      </UCard>
     </template>
 
     <!-- Reconcile / Unreconcile Confirmation Modal -->

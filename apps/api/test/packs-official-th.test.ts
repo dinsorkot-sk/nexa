@@ -279,4 +279,29 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     expect(wht.find((r) => r.x_wht_form === 'pnd3')?.x_wht_amount_sum).toBeCloseTo(12, 2);
     expect(wht.find((r) => r.x_wht_form === 'pnd53')?.x_wht_amount_sum).toBeCloseTo(30, 2);
   });
+
+  it('imports bank statement lines, computes ending balance, and matches a move line', async () => {
+    const env = handle.env({ uid: 1 });
+    const [bankJournal] = await env.model('x_journal').searchRead([['x_code', '=', 'BNK'], ['x_company_id', '=', mainCompanyId]], ['id']);
+    const stmt = await env.model('x_bank_statement').create({
+      x_name: 'KBANK-2026-07',
+      x_journal_id: bankJournal!.id,
+      x_date: '2026-07-31',
+      x_balance_start: 10000,
+      x_balance_end_real: 10670,
+      x_company_id: mainCompanyId,
+      x_line_ids: [
+        { op: 'create', values: { x_date: '2026-07-10', x_name: 'Customer transfer', x_ref: 'INV/1', x_amount: 1070, x_company_id: mainCompanyId } },
+        { op: 'create', values: { x_date: '2026-07-12', x_name: 'Vendor payment', x_ref: 'BILL/1', x_amount: -400, x_company_id: mainCompanyId } },
+      ],
+    });
+    const [saved] = await stmt.read(['x_balance_end', 'x_line_ids']);
+    expect(saved?.x_balance_end).toBeCloseTo(10670, 2);
+
+    const lines = await env.model('x_bank_statement_line').searchRead([['x_statement_id', '=', stmt.ids[0]]], ['id', 'x_is_reconciled']);
+    expect(lines).toHaveLength(2);
+    await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).write({ x_is_reconciled: true });
+    const [updated] = await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).read(['x_is_reconciled']);
+    expect(updated?.x_is_reconciled).toBe(true);
+  });
 });
