@@ -106,7 +106,7 @@ async function refreshWorkspace(): Promise<void> {
 </script>
 
 <template>
-  <div class="flex flex-col gap-6 p-6">
+  <div class="flex flex-col gap-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">
@@ -226,6 +226,7 @@ async function refreshWorkspace(): Promise<void> {
             color="neutral"
             variant="subtle"
             size="xs"
+            class="font-mono nexa-tabular"
           />
         </div>
       </template>

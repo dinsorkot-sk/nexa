@@ -36,7 +36,11 @@ const footerColumns: FooterColumn[] = [
 
 <template>
   <div class="min-h-screen flex flex-col">
-    <UHeader title="Nexa ERP" to="/">
+    <UHeader to="/">
+      <template #title>
+        <NexaBrandMark size="sm" />
+      </template>
+
       <UNavigationMenu :items="navItems" />
 
       <template #right>
@@ -56,9 +60,14 @@ const footerColumns: FooterColumn[] = [
 
     <UFooter>
       <template #left>
-        <p class="text-sm text-muted">
-          &copy; {{ new Date().getFullYear() }} Nexa ERP. All rights reserved.
-        </p>
+        <div class="flex flex-col gap-0.5">
+          <span class="font-mono text-[11px] tracking-wider text-cobalt-600 dark:text-cobalt-400">
+            // ERP_FOR_THAI_SME
+          </span>
+          <p class="text-sm text-muted">
+            &copy; {{ new Date().getFullYear() }} Nexa ERP. All rights reserved.
+          </p>
+        </div>
       </template>
 
       <UFooterColumns :columns="footerColumns" />

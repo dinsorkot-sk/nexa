@@ -101,14 +101,48 @@ const ctaLinks: ButtonProps[] = [
 
 <template>
   <div>
-    <UPageHero
-      title="No-Code ERP & Thai Accounting, Built for Growing Teams"
-      description="Launch an isolated multi-tenant workspace with Studio metadata modeling, Thai VAT/WHT compliance, and real-time financial controls."
-      :links="heroLinks"
-    />
+    <div class="relative overflow-hidden border-b border-muted">
+      <AsciiMatrixBg density="medium" align="right" />
+
+      <UPageHero
+        orientation="horizontal"
+        :links="heroLinks"
+        class="relative z-10"
+      >
+        <template #headline>
+          <div class="flex flex-col gap-2">
+            <span class="h-1 w-8 bg-primary" aria-hidden="true" />
+            <span class="font-mono text-xs tracking-widest text-cobalt-600 dark:text-cobalt-400">
+              // ERP_FOR_THAI_SME
+            </span>
+          </div>
+        </template>
+
+        <template #title>
+          <span class="block tracking-tight">Nexa ERP</span>
+          <span class="mt-2 block text-2xl font-semibold tracking-tight text-toned sm:text-3xl">
+            ขาย ซื้อ สต็อก บัญชี ภาษี ครบในที่เดียว
+          </span>
+        </template>
+
+        <template #description>
+          <span class="block font-mono text-sm text-cobalt-600 dark:text-cobalt-400">
+            สำหรับ SME ไทย &middot; VAT &middot; หัก ณ ที่จ่าย &middot; e-Tax
+          </span>
+          <span class="mt-2 block">
+            Launch an isolated multi-tenant workspace with Studio metadata modeling, Thai VAT/WHT compliance, and real-time financial controls.
+          </span>
+        </template>
+
+        <div class="flex justify-center lg:justify-end">
+          <TuiDashboardPreview />
+        </div>
+      </UPageHero>
+    </div>
 
     <UPageSection
       id="features"
+      headline="// SYSTEM_CAPABILITIES"
       title="Everything you need to run operations and finance"
       description="From custom operational workflows in Studio to compliant Thai accounting and multi-company reporting."
     >

@@ -100,7 +100,7 @@ function formatUsageText(current: number, limit: number | null | undefined): str
     </template>
 
     <template #body>
-      <div class="p-6 max-w-4xl space-y-6">
+      <div class="space-y-6">
         <UAlert
           v-if="error"
           color="error"

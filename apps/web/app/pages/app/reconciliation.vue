@@ -418,7 +418,7 @@ async function confirmAction(): Promise<void> {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 p-6 max-w-6xl mx-auto w-full">
+  <div class="flex flex-col gap-5 w-full">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">

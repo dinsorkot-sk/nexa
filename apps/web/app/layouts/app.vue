@@ -229,12 +229,13 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
       <template #header="{ collapsed }">
         <div class="flex items-center justify-between gap-2 w-full">
           <div v-if="!collapsed" class="flex items-center gap-2 min-w-0">
-            <span class="font-semibold tracking-tight truncate">NEXA ERP</span>
+            <NexaBrandMark size="sm" />
             <UBadge
               :label="planLabel"
               color="primary"
               variant="subtle"
               size="xs"
+              class="font-mono"
             />
           </div>
           <UDashboardSidebarCollapse />
@@ -311,7 +312,9 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
       </template>
 
       <template #body>
-        <slot />
+        <UContainer class="px-0 sm:px-0 flex flex-col gap-6">
+          <slot />
+        </UContainer>
       </template>
     </UDashboardPanel>
   </UDashboardGroup>

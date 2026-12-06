@@ -1,16 +1,25 @@
 <template>
-  <div class="relative min-h-screen flex items-center justify-center px-4 py-12">
-    <UButton
-      icon="i-lucide-chevron-left"
-      to="/"
-      label="Back to Home"
-      color="neutral"
-      variant="subtle"
-      class="absolute left-4 top-4 sm:left-8 sm:top-8 rounded-full"
-    />
+  <div class="relative min-h-screen flex flex-col overflow-hidden px-4 py-6 sm:px-8 sm:py-8">
+    <AsciiMatrixBg density="subtle" align="full" />
 
-    <UPageCard class="max-w-sm w-full">
-      <slot />
-    </UPageCard>
+    <div class="relative z-10 flex w-full justify-start">
+      <UButton
+        icon="i-lucide-chevron-left"
+        to="/"
+        label="Back to Home"
+        color="neutral"
+        variant="subtle"
+      />
+    </div>
+
+    <div class="relative z-10 flex flex-1 flex-col items-center justify-center py-6">
+      <div class="flex w-full max-w-sm flex-col items-center">
+        <NexaBrandMark size="md" subtitle="[ ERP for Thai SME ]" class="mb-6" />
+
+        <UPageCard class="w-full border border-cobalt-500/25">
+          <slot />
+        </UPageCard>
+      </div>
+    </div>
   </div>
 </template>

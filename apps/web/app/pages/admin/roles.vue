@@ -555,7 +555,7 @@ async function commitPermissions() {
     </template>
 
     <template #body>
-      <div class="p-4 sm:p-6 max-w-6xl space-y-6">
+      <div class="space-y-6">
         <UAlert
           v-if="pageError"
           color="error"
