@@ -44,6 +44,9 @@
       }
     },
 
+    { "field": { "model": "res.company", "name": "x_lock_date", "type": "date", "label": "Lock Date (Soft)" } },
+    { "field": { "model": "res.company", "name": "x_fiscalyear_lock_date", "type": "date", "label": "Fiscal Year Lock Date (Hard)" } },
+
     { "model": { "name": "x_account", "description": "Chart of Accounts" } },
     { "field": { "model": "x_account", "name": "x_code", "type": "char", "label": "Code", "required": true } },
     { "field": { "model": "x_account", "name": "x_name", "type": "char", "label": "Account Name", "required": true } },
@@ -72,6 +75,54 @@
     { "field": { "model": "x_account", "name": "x_partner_required", "type": "boolean", "label": "Partner Required", "default": false } },
     { "recName": { "model": "x_account", "field": "x_name" } },
 
+    { "model": { "name": "x_journal", "description": "Accounting Journals" } },
+    { "field": { "model": "x_journal", "name": "x_name", "type": "char", "label": "Journal Name", "required": true } },
+    { "field": { "model": "x_journal", "name": "x_code", "type": "char", "label": "Short Code", "required": true } },
+    {
+      "field": {
+        "model": "x_journal",
+        "name": "x_type",
+        "type": "selection",
+        "label": "Type",
+        "selection": [
+          ["sale", "Sales"],
+          ["purchase", "Purchase"],
+          ["cash", "Cash"],
+          ["bank", "Bank"],
+          ["general", "Miscellaneous"]
+        ],
+        "default": "general",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_journal", "name": "x_default_account_id", "type": "many2one", "comodel": "x_account", "label": "Default Account", "checkCompany": true } },
+    { "field": { "model": "x_journal", "name": "x_sequence_code", "type": "char", "label": "Sequence Code" } },
+    { "field": { "model": "x_journal", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_journal", "name": "x_key", "type": "char", "label": "Company Code Key", "unique": true, "store": true, "computeExpr": "x_code + ':' + x_company_id" } },
+    { "field": { "model": "x_journal", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
+    { "recName": { "model": "x_journal", "field": "x_name" } },
+
+    { "model": { "name": "x_fiscal_year", "description": "Fiscal Years" } },
+    { "field": { "model": "x_fiscal_year", "name": "x_name", "type": "char", "label": "Fiscal Year", "required": true } },
+    { "field": { "model": "x_fiscal_year", "name": "x_date_from", "type": "date", "label": "Start Date", "required": true } },
+    { "field": { "model": "x_fiscal_year", "name": "x_date_to", "type": "date", "label": "End Date", "required": true } },
+    {
+      "field": {
+        "model": "x_fiscal_year",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "selection": [
+          ["open", "Open"],
+          ["closed", "Closed"]
+        ],
+        "default": "open",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_fiscal_year", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "recName": { "model": "x_fiscal_year", "field": "x_name" } },
+
     { "model": { "name": "x_move_full", "description": "Full Reconciliation" } },
     {
       "field": {
@@ -97,7 +148,9 @@
           ["entry", "Journal Entry"],
           ["out_invoice", "Customer Invoice"],
           ["out_refund", "Credit Note"],
-          ["out_debit", "Debit Note"]
+          ["out_debit", "Debit Note"],
+          ["in_invoice", "Vendor Bill"],
+          ["in_refund", "Vendor Credit Note"]
         ],
         "default": "out_invoice",
         "required": true
@@ -119,6 +172,7 @@
       }
     },
     { "field": { "model": "x_move", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_move", "name": "x_journal_id", "type": "many2one", "comodel": "x_journal", "label": "Journal", "ondelete": "restrict", "checkCompany": true } },
     { "field": { "model": "x_move", "name": "x_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Currency", "required": true } },
     { "field": { "model": "x_move", "name": "x_company_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Company Currency", "required": true } },
     { "field": { "model": "x_move", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict" } },
@@ -251,6 +305,7 @@
     { "field": { "model": "x_payment", "name": "x_bank_account_id", "type": "many2one", "comodel": "x_account", "label": "Bank Account", "required": true, "checkCompany": true } },
     { "field": { "model": "x_payment", "name": "x_receivable_id", "type": "many2one", "comodel": "x_account", "label": "Receivable Account", "required": true, "checkCompany": true } },
     { "field": { "model": "x_payment", "name": "x_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "ondelete": "restrict" } },
+    { "field": { "model": "x_payment", "name": "x_journal_id", "type": "many2one", "comodel": "x_journal", "label": "Journal", "ondelete": "restrict", "checkCompany": true } },
     { "recName": { "model": "x_payment", "field": "x_name" } },
 
     { "record": { "id": "access_account_user", "model": "ir.model.access", "values": { "name": "x_account user", "model_name": "x_account", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
@@ -263,6 +318,10 @@
     { "record": { "id": "access_payment_manager", "model": "ir.model.access", "values": { "name": "x_payment manager", "model_name": "x_payment", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_full_user", "model": "ir.model.access", "values": { "name": "x_move_full user", "model_name": "x_move_full", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_move_link_user", "model": "ir.model.access", "values": { "name": "x_move_link user", "model_name": "x_move_link", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_journal_user", "model": "ir.model.access", "values": { "name": "x_journal user", "model_name": "x_journal", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_journal_manager", "model": "ir.model.access", "values": { "name": "x_journal manager", "model_name": "x_journal", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_fiscal_year_user", "model": "ir.model.access", "values": { "name": "x_fiscal_year user", "model_name": "x_fiscal_year", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_fiscal_year_manager", "model": "ir.model.access", "values": { "name": "x_fiscal_year manager", "model_name": "x_fiscal_year", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
     { "record": { "id": "rule_account_company", "model": "ir.rule", "values": { "name": "x_account company", "model_name": "x_account", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_move_company", "model": "ir.rule", "values": { "name": "x_move company", "model_name": "x_move", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
@@ -270,17 +329,37 @@
     { "record": { "id": "rule_payment_company", "model": "ir.rule", "values": { "name": "x_payment company", "model_name": "x_payment", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_move_link_company", "model": "ir.rule", "values": { "name": "x_move_link company", "model_name": "x_move_link", "domain_force": { "$jsonText": [["x_positive_id.x_company_id", "in", { "$ctx": "company_ids" }], ["x_negative_id.x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_move_full_company", "model": "ir.rule", "values": { "name": "x_move_full company", "model_name": "x_move_full", "domain_force": { "$jsonText": ["|", ["x_line_ids", "=", false], ["x_line_ids.x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_journal_company", "model": "ir.rule", "values": { "name": "x_journal company", "model_name": "x_journal", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_fiscal_year_company", "model": "ir.rule", "values": { "name": "x_fiscal_year company", "model_name": "x_fiscal_year", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+
+    { "record": { "id": "seq_je", "model": "ir.sequence", "perCompany": true, "values": { "name": "Journal Entry", "code": "th_accounting.je", "prefix": "JE/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+    { "record": { "id": "seq_bill", "model": "ir.sequence", "perCompany": true, "values": { "name": "Vendor Bill", "code": "th_accounting.bill", "prefix": "BILL/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
 
     { "record": { "id": "seq_inv", "model": "ir.sequence", "perCompany": true, "values": { "name": "Customer Invoice", "code": "th_accounting.inv", "prefix": "INV/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_cn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Credit Note", "code": "th_accounting.cn", "prefix": "CN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_dn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Debit Note", "code": "th_accounting.dn", "prefix": "DN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_pay", "model": "ir.sequence", "perCompany": true, "values": { "name": "Payment", "code": "th_accounting.pay", "prefix": "PAY/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
 
+    { "record": { "id": "acc_cash", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1100", "x_name": "Petty Cash", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_bank", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1110", "x_name": "Cash and Bank", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_ar", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1120", "x_name": "Accounts Receivable", "x_type": "asset", "x_reconcile": true, "x_partner_required": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_inventory", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1130", "x_name": "Inventory", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_input_vat", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1140", "x_name": "Input VAT 7%", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_wht_asset", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1150", "x_name": "Withholding Tax Receivable", "x_type": "asset", "x_reconcile": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_ap", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2100", "x_name": "Accounts Payable", "x_type": "liability", "x_reconcile": true, "x_partner_required": true, "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_output_vat", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2150", "x_name": "Output VAT 7%", "x_type": "liability", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_wht_payable", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2160", "x_name": "Withholding Tax Payable", "x_type": "liability", "x_reconcile": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_capital", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "3100", "x_name": "Share Capital", "x_type": "equity", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_retained", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "3200", "x_name": "Retained Earnings", "x_type": "equity", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_revenue", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "4100", "x_name": "Sales Revenue", "x_type": "income", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_cogs", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5100", "x_name": "Cost of Goods Sold", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_expense", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5200", "x_name": "Operating Expenses", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
+
+    { "record": { "id": "journal_sale", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Customer Invoices", "x_code": "SAL", "x_type": "sale", "x_default_account_id": { "$ref": "acc_revenue" }, "x_sequence_code": "th_accounting.inv", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "journal_purchase", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Vendor Bills", "x_code": "PUR", "x_type": "purchase", "x_default_account_id": { "$ref": "acc_expense" }, "x_sequence_code": "th_accounting.bill", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "journal_bank", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Bank", "x_code": "BNK", "x_type": "bank", "x_default_account_id": { "$ref": "acc_bank" }, "x_sequence_code": "th_accounting.pay", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "journal_cash", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Cash", "x_code": "CSH", "x_type": "cash", "x_default_account_id": { "$ref": "acc_cash" }, "x_sequence_code": "th_accounting.pay", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "journal_misc", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Miscellaneous Operations", "x_code": "MISC", "x_type": "general", "x_sequence_code": "th_accounting.je", "x_company_id": { "$param": "company" } } } },
 
     {
       "record": {
@@ -369,6 +448,7 @@
             { "expr": "x_line_ids.count() >= 2 && float_is_zero(x_line_ids.sum('x_balance'), 0.01)", "message": "Unbalanced entry" },
             { "expr": "x_line_ids.all('x_account_ok')", "message": "Invalid account or missing partner" },
             { "expr": "x_line_ids.all('x_company_ok')", "message": "Company mismatch" },
+            { "expr": "x_journal_id.id == null || x_journal_id.x_company_id == x_company_id", "message": "Journal company mismatch" },
             { "expr": "x_company_currency_id == x_company_id.currency_id", "message": "Company currency mismatch" },
             { "expr": "x_line_ids.all('x_currency_ok')", "message": "Currency mismatch" }
           ],
@@ -376,7 +456,7 @@
             {
               "type": "sequence",
               "field": "x_name",
-              "code": "x_move_type == 'out_refund' ? 'th_accounting.cn' : (x_move_type == 'out_debit' ? 'th_accounting.dn' : 'th_accounting.inv')",
+              "code": "x_move_type == 'entry' ? 'th_accounting.je' : (x_move_type == 'in_invoice' || x_move_type == 'in_refund' ? 'th_accounting.bill' : (x_move_type == 'out_refund' ? 'th_accounting.cn' : (x_move_type == 'out_debit' ? 'th_accounting.dn' : 'th_accounting.inv')))",
               "date": "x_date",
               "company": "x_company_id"
             },
@@ -477,6 +557,63 @@
 
     {
       "record": {
+        "id": "date_lock_move",
+        "model": "ir.date.lock",
+        "values": {
+          "model": "x_move",
+          "date": "x_date",
+          "when": "x_state == 'posted'",
+          "hard": "x_company_id.x_fiscalyear_lock_date",
+          "soft": "x_company_id.x_lock_date",
+          "bypass_groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "lifecycle_fiscal_year",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_fiscal_year",
+          "state_field": "x_state",
+          "initial_state": "open",
+          "locks": [{ "states": ["closed"], "writable": [], "unlink": false }]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_fiscal_year_close",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_fiscal_year",
+          "key": "close",
+          "from": ["open"],
+          "to": "closed",
+          "groups": ["th_accounting.manager", "base.group_system"],
+          "checks": [
+            { "expr": "x_date_to >= x_date_from", "message": "Fiscal year end date must be on or after start date" }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_fiscal_year_reopen",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_fiscal_year",
+          "key": "reopen",
+          "from": ["closed"],
+          "to": "open",
+          "groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+
+    {
+      "record": {
         "id": "action_move_post",
         "model": "ir.actions.server",
         "values": {
@@ -547,6 +684,30 @@
         }
       }
     },
+    {
+      "record": {
+        "id": "action_fiscal_year_close",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.fiscal_year_close",
+          "model_name": "x_fiscal_year",
+          "type": "transition",
+          "transition": "close"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_fiscal_year_reopen",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.fiscal_year_reopen",
+          "model_name": "x_fiscal_year",
+          "type": "transition",
+          "transition": "reopen"
+        }
+      }
+    },
 
     {
       "record": {
@@ -612,6 +773,28 @@
         }
       }
     },
+    {
+      "record": {
+        "id": "button_fiscal_year_close",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_fiscal_year",
+          "action": "th_accounting.fiscal_year_close",
+          "guard": "x_state == 'open'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_fiscal_year_reopen",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_fiscal_year",
+          "action": "th_accounting.fiscal_year_reopen",
+          "guard": "x_state == 'closed'"
+        }
+      }
+    },
 
     {
       "menu": {
@@ -667,6 +850,139 @@
         "sequence": 40,
         "groups": ["th_accounting.manager"],
         "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
+        "id": "journal_entries",
+        "name": "Journal Entries",
+        "parent": "accounting",
+        "model": "x_move",
+        "sequence": 15,
+        "groups": ["th_accounting.user"],
+        "domain": [["x_move_type", "=", "entry"]],
+        "context": { "defaults": { "x_move_type": "entry" } },
+        "viewTypes": ["list", "form", "pivot"]
+      }
+    },
+    {
+      "menu": {
+        "id": "journals",
+        "name": "Journals",
+        "parent": "accounting",
+        "model": "x_journal",
+        "sequence": 50,
+        "groups": ["th_accounting.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
+        "id": "fiscal_years",
+        "name": "Fiscal Years",
+        "parent": "accounting",
+        "model": "x_fiscal_year",
+        "sequence": 60,
+        "groups": ["th_accounting.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+
+    {
+      "view": {
+        "id": "journal_list",
+        "model": "x_journal",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_code" } },
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_type" } },
+            { "tag": "field", "attrs": { "name": "x_default_account_id" } },
+            { "tag": "field", "attrs": { "name": "x_sequence_code" } },
+            { "tag": "field", "attrs": { "name": "x_active" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "journal_form",
+        "model": "x_journal",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_code" } },
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_type" } },
+                    { "tag": "field", "attrs": { "name": "x_default_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_sequence_code" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } },
+                    { "tag": "field", "attrs": { "name": "x_active" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "fiscal_year_list",
+        "model": "x_fiscal_year",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_date_from" } },
+            { "tag": "field", "attrs": { "name": "x_date_to" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "fiscal_year_form",
+        "model": "x_fiscal_year",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "button", "attrs": { "name": "th_accounting.fiscal_year_close", "string": "Close", "type": "object" } },
+                { "tag": "button", "attrs": { "name": "th_accounting.fiscal_year_reopen", "string": "Reopen", "type": "object" } },
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_date_from" } },
+                    { "tag": "field", "attrs": { "name": "x_date_to" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
       }
     },
 
