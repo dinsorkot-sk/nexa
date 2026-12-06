@@ -2,6 +2,7 @@
 
 Status: Design spec (pre-W1), split by domain/phase according to our agreed plan (`W1`–`W7` + `S1` SaaS Public & Tenant Onboarding), aligned with [nuxt-ui-templates/saas](https://github.com/nuxt-ui-templates/saas).
 Target UI library: **Nuxt 4 + Nuxt UI (`@nuxt/ui` v4.12.0) + `@nuxt/content`** — use Nuxt UI components directly without custom wrapper layers.
+Theme preset: https://ui.nuxt.com/theme?doc=ddTfbpswFAbwV0FHqrRKxDo--A_mcrvaxaRJfQIHvBSVmMqQrlHEu08Y2joku_X52XzOF7jAmwtD23uoeA513_VhgOoCr6E92nCGCup-b7sRchhc3fsmXdwdgj1DDq3_08-LZ-shh782-NYfoAJ73LsAOXh3GoPtNvumHIJt2tMAFTJOMoc_vR_nhw_WD1DBz--_st-de8-erB-yH71vnB9cM298tZ0bRxejrgHnfc-2WdYkQgX9S1c_fzOSFQ8ZMiTKSCHTVDxCDhwTgqyMRMiMZMm0ioQSUnKmIjE8I6mZ1momRUI0MTMTLuIhqMpZiEQowXQUpYqEZDxEJkTqJQpRGdMiyZmohAjDKJ5iMpKGaWNmoVOBq5AUiVqeUyakwDUKmhjFFGImJiGETMQrqyJeWVIUyU_L1_tgoTMShhkyjzBN-VXN_-3FMP6QYYY3bZRLekTKSGhWFmbbhhEfRC5Em20bhsfjGaKOxCDf1lGqNT7nCxFmW4dWS6fI5weVDLne1iHl-ufhKiMhWGmKmz7ogyyncE03fQgmF1JEQpxu-lAflzbLKWbbB62lIparoLmPKYdhPHduLmDsX5x_-uxjtzu1u893_QKNDS9QScQpX2bJS3-Brj08j1ApxPyOPNW1G4a7pywfiDuDz2_FnZkLoQ93J_tDkoan67vjaXRNMqWvrPoKus692RubAFvXzl-D4guM7n3cNe3xeAXUBmzTbOdj76_m-nqeTMqveyQp9n1oXEiY2M5uIsy7p2n6Bw
 
 ## Index
 
