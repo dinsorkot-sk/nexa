@@ -65,7 +65,7 @@ const viewNodeSchema: z.ZodType<ViewNode> = z.lazy(() => z.object({
 const studioView = z.object({
   model: modelName,
   name: z.string().regex(/^x_[a-z0-9_]+$/).max(80),
-  type: z.enum(['list', 'form', 'search', 'gantt', 'map']),
+  type: viewType,
   arch: viewNodeSchema,
   draft: z.boolean().optional(),
   revisionId: z.number().int().positive().optional(),
