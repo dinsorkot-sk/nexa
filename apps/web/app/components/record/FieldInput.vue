@@ -1,0 +1,282 @@
+<script setup lang="ts">
+export interface FieldMeta {
+  type: string;
+  string?: string;
+  required?: boolean;
+  readonly?: boolean;
+  help?: string;
+  selection?: ReadonlyArray<readonly [string, string]>;
+  comodel?: string;
+  relation?: string;
+  relatedOrComputed?: boolean;
+  digits?: [number, number];
+  groups?: string[];
+}
+
+interface SelectOption {
+  label: string;
+  value: string | number;
+}
+
+const props = withDefaults(
+  defineProps<{
+    fieldName: string;
+    fieldMeta: FieldMeta;
+    modelValue: unknown;
+    disabled?: boolean;
+    hideLabel?: boolean;
+    displayLabel?: string;
+    nodeGroups?: string[];
+  }>(),
+  {
+    disabled: false,
+    hideLabel: false,
+    displayLabel: undefined,
+    nodeGroups: undefined,
+  },
+);
+
+const emit = defineEmits<{
+  'update:modelValue': [value: unknown];
+  'change': [fieldName: string, value: unknown];
+}>();
+
+const api = useApi();
+const auth = useAuthStore();
+
+const isVisible = computed(() => {
+  const requiredGroups = props.nodeGroups?.length
+    ? props.nodeGroups
+    : props.fieldMeta.groups;
+  if (!requiredGroups || requiredGroups.length === 0) return true;
+  const userGroups = auth.me.value?.groups ?? [];
+  return requiredGroups.some((g) => userGroups.includes(g));
+});
+
+const isReadonly = computed(() => Boolean(props.disabled || props.fieldMeta.readonly));
+const labelText = computed(() => props.fieldMeta.string || props.fieldName);
+const comodel = computed(() => props.fieldMeta.comodel || props.fieldMeta.relation || '');
+
+// Selection options
+const selectionItems = computed<SelectOption[]>(() =>
+  (props.fieldMeta.selection ?? []).map(([value, label]) => ({
+    value,
+    label,
+  })),
+);
+
+// Many2one async search state
+const m2oItems = ref<Array<{ label: string; value: number }>>([]);
+const m2oLoading = ref(false);
+const m2oSearchTerm = ref('');
+let m2oSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function ensureM2oLabel(id: number): Promise<void> {
+  if (!comodel.value) return;
+  if (m2oItems.value.some((item) => item.value === id)) return;
+  if (props.displayLabel) {
+    m2oItems.value = [{ label: props.displayLabel, value: id }, ...m2oItems.value];
+    return;
+  }
+  try {
+    const res = await api.post<{ records: Array<{ id: number; display_name?: string }> }>(
+      `/model/${comodel.value}/read`,
+      { ids: [id], fields: ['display_name'] },
+    );
+    const rec = res.records[0];
+    if (rec) {
+      m2oItems.value = [
+        { label: String(rec.display_name ?? rec.id), value: rec.id },
+        ...m2oItems.value.filter((i) => i.value !== rec.id),
+      ];
+    }
+  } catch {
+    m2oItems.value = [{ label: `#${id}`, value: id }, ...m2oItems.value];
+  }
+}
+
+async function searchM2o(term: string): Promise<void> {
+  if (!comodel.value) return;
+  m2oLoading.value = true;
+  try {
+    const res = await api.post<{ records: Array<{ id: number; display_name: string }> }>(
+      `/model/${comodel.value}/name_search`,
+      { name: term, limit: 20 },
+    );
+    const fetched = res.records.map((r) => ({ label: r.display_name, value: r.id }));
+    const currentId = typeof props.modelValue === 'number' ? props.modelValue : null;
+    if (currentId !== null && !fetched.some((i) => i.value === currentId)) {
+      const existing = m2oItems.value.find((i) => i.value === currentId);
+      if (existing) fetched.unshift(existing);
+    }
+    m2oItems.value = fetched;
+  } catch {
+    // Keep existing items on transient search error
+  } finally {
+    m2oLoading.value = false;
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (props.fieldMeta.type === 'many2one' && typeof val === 'number' && val > 0) {
+      void ensureM2oLabel(val);
+    }
+  },
+  { immediate: true },
+);
+
+watch(m2oSearchTerm, (term) => {
+  if (props.fieldMeta.type !== 'many2one') return;
+  if (m2oSearchTimer) clearTimeout(m2oSearchTimer);
+  m2oSearchTimer = setTimeout(() => {
+    void searchM2o(term);
+  }, 250);
+});
+
+onBeforeUnmount(() => {
+  if (m2oSearchTimer) clearTimeout(m2oSearchTimer);
+});
+
+function emitValue(next: unknown): void {
+  emit('update:modelValue', next);
+  emit('change', props.fieldName, next);
+}
+
+// Typed bindings for individual input types
+const textValue = computed({
+  get: () => (props.modelValue === null || props.modelValue === undefined ? '' : String(props.modelValue)),
+  set: (val: string) => emitValue(val),
+});
+
+const numberValue = computed({
+  get: () => {
+    if (props.modelValue === null || props.modelValue === undefined || props.modelValue === '') return undefined;
+    const n = Number(props.modelValue);
+    return Number.isFinite(n) ? n : undefined;
+  },
+  set: (val: number | undefined) => emitValue(val ?? 0),
+});
+
+const boolValue = computed({
+  get: () => Boolean(props.modelValue),
+  set: (val: boolean) => emitValue(val),
+});
+
+const dateValue = computed({
+  get: () => {
+    if (typeof props.modelValue !== 'string' || !props.modelValue) return '';
+    return props.modelValue.slice(0, 10);
+  },
+  set: (val: string) => emitValue(val || null),
+});
+
+const datetimeValue = computed({
+  get: () => {
+    if (typeof props.modelValue !== 'string' || !props.modelValue) return '';
+    return props.modelValue.slice(0, 16);
+  },
+  set: (val: string) => emitValue(val ? `${val}:00Z` : null),
+});
+
+const selectionValue = computed({
+  get: () => (props.modelValue === null || props.modelValue === undefined ? undefined : String(props.modelValue)),
+  set: (val: string | undefined) => emitValue(val ?? null),
+});
+
+const m2oValue = computed({
+  get: () => (typeof props.modelValue === 'number' ? props.modelValue : undefined),
+  set: (val: number | undefined) => emitValue(val ?? null),
+});
+
+const numberStep = computed(() => {
+  if (props.fieldMeta.type === 'integer') return 1;
+  if (props.fieldMeta.digits) return 10 ** -props.fieldMeta.digits[1];
+  return 0.01;
+});
+</script>
+
+<template>
+  <UFormField
+    v-if="isVisible"
+    :label="hideLabel ? undefined : labelText"
+    :name="fieldName"
+    :required="fieldMeta.required && !isReadonly"
+    :help="hideLabel ? undefined : fieldMeta.help"
+  >
+    <UTextarea
+      v-if="fieldMeta.type === 'text' || fieldMeta.type === 'html'"
+      v-model="textValue"
+      :disabled="isReadonly"
+      :rows="3"
+      class="w-full"
+    />
+
+    <UInputNumber
+      v-else-if="fieldMeta.type === 'integer' || fieldMeta.type === 'float' || fieldMeta.type === 'monetary'"
+      v-model="numberValue"
+      :step="numberStep"
+      :disabled="isReadonly"
+      class="w-full"
+    />
+
+    <USwitch
+      v-else-if="fieldMeta.type === 'boolean'"
+      v-model="boolValue"
+      :disabled="isReadonly"
+    />
+
+    <UInput
+      v-else-if="fieldMeta.type === 'date'"
+      v-model="dateValue"
+      type="date"
+      :disabled="isReadonly"
+      class="w-full"
+    />
+
+    <UInput
+      v-else-if="fieldMeta.type === 'datetime'"
+      v-model="datetimeValue"
+      type="datetime-local"
+      :disabled="isReadonly"
+      class="w-full"
+    />
+
+    <USelect
+      v-else-if="fieldMeta.type === 'selection'"
+      v-model="selectionValue"
+      :items="selectionItems"
+      value-key="value"
+      label-key="label"
+      :disabled="isReadonly"
+      placeholder="Select..."
+      class="w-full"
+    />
+
+    <UInputMenu
+      v-else-if="fieldMeta.type === 'many2one'"
+      v-model="m2oValue"
+      v-model:search-term="m2oSearchTerm"
+      :items="m2oItems"
+      value-key="value"
+      label-key="label"
+      :loading="m2oLoading"
+      :disabled="isReadonly"
+      placeholder="Search..."
+      class="w-full"
+      @update:open="(open: boolean) => { if (open && m2oItems.length === 0) void searchM2o(m2oSearchTerm); }"
+    />
+
+    <UInput
+      v-else-if="fieldMeta.type === 'char'"
+      v-model="textValue"
+      :disabled="isReadonly"
+      class="w-full"
+    />
+
+    <div v-else class="text-xs text-muted py-1.5 px-2 rounded border border-default bg-elevated">
+      {{ modelValue ?? '-' }}
+    </div>
+  </UFormField>
+</template>
