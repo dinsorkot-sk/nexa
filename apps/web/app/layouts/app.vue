@@ -1,11 +1,118 @@
 <script setup lang="ts">
 import type { DropdownMenuItem, NavigationMenuItem } from '@nuxt/ui';
 import type { MenuNode } from '~/composables/useAuthStore';
+import type { BusStreamEvent } from '~/composables/useBus';
 
+interface CompanyRecord {
+  id: number;
+  name?: string;
+}
+
+interface PlatformTenantResponse {
+  plan?: string;
+}
+
+const api = useApi();
 const auth = useAuthStore();
+const bus = useBus();
+const toast = useToast();
 const { tenant } = useTenantResolver();
 
 const sidebarOpen = ref(false);
+const companyNames = ref<Record<number, string>>({});
+const tenantPlan = ref<string | null>(null);
+let unsubscribeBus: (() => void) | null = null;
+
+async function fetchCompanyNames(companyIds: number[]): Promise<void> {
+  if (companyIds.length === 0) {
+    companyNames.value = {};
+    return;
+  }
+  try {
+    const response = await api.post<{ records?: CompanyRecord[] }>(
+      '/model/res.company/read',
+      {
+        ids: companyIds,
+        fields: ['id', 'name'],
+      },
+    );
+    const nextNames: Record<number, string> = {};
+    for (const record of response.records ?? []) {
+      if (typeof record.id === 'number' && typeof record.name === 'string' && record.name.trim()) {
+        nextNames[record.id] = record.name.trim();
+      }
+    }
+    companyNames.value = nextNames;
+  } catch {
+    // Fall back to Company #<id> when res.company read is unavailable
+  }
+}
+
+async function fetchTenantPlan(): Promise<void> {
+  try {
+    const response = await api.get<PlatformTenantResponse>('/platform/tenant');
+    if (typeof response?.plan === 'string' && response.plan.trim()) {
+      tenantPlan.value = response.plan.trim();
+    }
+  } catch {
+    // Ignore tenant plan fetch errors gracefully
+  }
+}
+
+function formatBusToast(event: BusStreamEvent): { title: string; description?: string } {
+  const data = event.data;
+  if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+    const record = data as Record<string, unknown>;
+    const title = typeof record.title === 'string' && record.title.trim()
+      ? record.title.trim()
+      : event.event;
+    const description = typeof record.message === 'string' && record.message.trim()
+      ? record.message.trim()
+      : event.channel;
+    return { title, description };
+  }
+  return {
+    title: event.event,
+    description: event.channel,
+  };
+}
+
+watch(
+  () => auth.me.value?.companyIds,
+  (ids) => {
+    if (import.meta.client && ids && ids.length > 0) {
+      void fetchCompanyNames(ids);
+    }
+  },
+  { immediate: true },
+);
+
+onMounted(() => {
+  void fetchTenantPlan();
+  unsubscribeBus = bus.onEvent((event) => {
+    if (event.event === 'bus.ready') return;
+    const { title, description } = formatBusToast(event);
+    toast.add({
+      title,
+      description,
+      color: 'info',
+      icon: 'i-lucide-bell',
+    });
+  });
+  bus.connect();
+});
+
+onBeforeUnmount(() => {
+  unsubscribeBus?.();
+  unsubscribeBus = null;
+  bus.disconnect();
+});
+
+const planLabel = computed(() => {
+  const raw = (tenantPlan.value || auth.me.value?.plan || 'Starter').trim();
+  if (!raw) return 'Starter';
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+});
 
 const adminNavItems = computed<NavigationMenuItem[]>(() => {
   if (!auth.isAdmin.value) return [];
@@ -74,7 +181,7 @@ const workspaceNavItems = computed<NavigationMenuItem[]>(() => {
 
 const companyOptions = computed(() =>
   (auth.me.value?.companyIds ?? []).map((id) => ({
-    label: `Company #${id}`,
+    label: companyNames.value[id] || `Company #${id}`,
     value: id,
   })),
 );
@@ -124,7 +231,7 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
           <div v-if="!collapsed" class="flex items-center gap-2 min-w-0">
             <span class="font-semibold tracking-tight truncate">NEXA ERP</span>
             <UBadge
-              :label="auth.me.value?.plan || 'Starter'"
+              :label="planLabel"
               color="primary"
               variant="subtle"
               size="xs"
