@@ -229,6 +229,16 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
       icon: 'i-lucide-lock',
       to: '/settings/security',
     },
+    {
+      label: 'Docs & User Manual',
+      icon: 'i-lucide-book-open',
+      to: '/docs',
+    },
+    {
+      label: 'Updates & Changelog',
+      icon: 'i-lucide-sparkles',
+      to: '/updates',
+    },
   ],
   [
     {

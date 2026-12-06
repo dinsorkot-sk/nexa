@@ -5,6 +5,7 @@ const navItems: NavigationMenuItem[] = [
   { label: 'Features', to: '/#features' },
   { label: 'Pricing', to: '/pricing' },
   { label: 'Docs', to: '/docs' },
+  { label: 'Updates', to: '/updates' },
 ];
 
 const footerColumns: FooterColumn[] = [
@@ -20,6 +21,7 @@ const footerColumns: FooterColumn[] = [
     label: 'Resources',
     children: [
       { label: 'Documentation', to: '/docs' },
+      { label: 'Updates & Changelog', to: '/updates' },
       { label: 'Sign in', to: '/login' },
       { label: 'Sign up', to: '/signup' },
     ],
