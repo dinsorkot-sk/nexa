@@ -302,10 +302,6 @@ const userMenuItems = computed<DropdownMenuItem[][]>(() => [
     <UDashboardPanel>
       <template #header>
         <UDashboardNavbar>
-          <template #leading>
-            <UDashboardSidebarToggle />
-          </template>
-
           <template #right>
             <div class="flex items-center gap-2">
               <UDashboardSearchButton size="sm" />
