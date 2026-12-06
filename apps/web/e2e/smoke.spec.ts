@@ -16,8 +16,8 @@ test.describe('Public SaaS Funnel', () => {
 
     await expect(page).toHaveURL(/\/pricing/);
     await expect(page).toHaveTitle(/Pricing/);
-    await expect(page.getByText('Starter')).toBeVisible();
-    await expect(page.getByText('Pro')).toBeVisible();
+    await expect(page.getByText('Starter', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Pro', { exact: true }).first()).toBeVisible();
 
     const trialLink = page.getByRole('link', { name: /Start 14-Day Trial/i }).first();
     await expect(trialLink).toBeVisible();
@@ -27,7 +27,7 @@ test.describe('Public SaaS Funnel', () => {
     await expect(page).toHaveTitle(/Create Workspace/);
     await expect(page.getByLabel(/Workspace Slug/i)).toBeVisible();
     await expect(page.getByLabel(/Work Email/i)).toBeVisible();
-    await expect(page.getByLabel(/Password/i)).toBeVisible();
+    await expect(page.getByRole('textbox', { name: /Password/i })).toBeVisible();
   });
 });
 
@@ -37,7 +37,7 @@ test.describe('Authenticated Studio & Dynamic Workspace', () => {
       await page.goto('/login');
       await page.getByLabel(/Workspace/i).fill(TENANT);
       await page.getByLabel(/^Login$/i).fill(LOGIN_EMAIL);
-      await page.getByLabel(/Password/i).fill(LOGIN_PASSWORD);
+      await page.getByRole('textbox', { name: /Password/i }).fill(LOGIN_PASSWORD);
       await page.getByRole('button', { name: /Sign in|Log in|Continue/i }).click();
     } else {
       const slug = `e2e-${Date.now().toString(36)}`;
@@ -45,7 +45,7 @@ test.describe('Authenticated Studio & Dynamic Workspace', () => {
       await page.getByLabel(/Workspace Slug/i).fill(slug);
       await page.getByLabel(/Admin Name/i).fill('E2E Admin');
       await page.getByLabel(/Work Email/i).fill(`admin+${slug}@example.com`);
-      await page.getByLabel(/Password/i).fill('NexaSmokeTest!123');
+      await page.getByRole('textbox', { name: /Password/i }).fill('NexaSmokeTest!123');
       await page.getByRole('button', { name: /Create Workspace|Sign up|Continue/i }).click();
     }
 
@@ -55,15 +55,15 @@ test.describe('Authenticated Studio & Dynamic Workspace', () => {
     await page.goto('/studio/models');
     await expect(page).toHaveURL(/\/studio\/models/);
     await expect(page).toHaveTitle(/Studio Models/);
-    await expect(page.getByRole('button', { name: /New Model/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /New Model/i }).first()).toBeVisible();
 
     // Studio: Views
     await page.goto('/studio/views');
     await expect(page).toHaveURL(/\/studio\/views/);
     await expect(page).toHaveTitle(/Views, Buttons & Menus/);
-    await expect(page.getByRole('tab', { name: /View Designer/i })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /Buttons & Server Actions/i })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /Menus & Window Actions/i })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /View Designer/i }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Buttons & Server Actions/i }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Menus & Window Actions/i }).first()).toBeVisible();
 
     // Dynamic Workspace: /app/[actionXmlId]
     if (ACTION_XML_ID) {
@@ -79,7 +79,7 @@ test.describe('Authenticated Studio & Dynamic Workspace', () => {
 
     // Switch through List, Kanban, Pivot, Graph views
     for (const mode of ['List', 'Kanban', 'Pivot', 'Graph'] as const) {
-      const modeButton = page.getByRole('button', { name: new RegExp(`^${mode}$`, 'i') });
+      const modeButton = page.getByRole('button', { name: new RegExp(`^${mode}$`, 'i') }).first();
       await expect(modeButton).toBeVisible();
       await modeButton.click();
     }
