@@ -67,7 +67,19 @@ jobs:
           done
           cat api.log
           exit 1
+      - name: Start Web (built output)
+        working-directory: apps/web
+        run: |
+          PORT=3000 HOST=127.0.0.1 nohup node .output/server/index.mjs > web.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3000/ > /dev/null && exit 0
+            sleep 2
+          done
+          cat web.log
+          exit 1
       - name: Run E2E
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
         run: pnpm --filter @nexa/web test:e2e
       - name: Upload artifacts
         if: failure()
@@ -78,4 +90,5 @@ jobs:
             apps/web/playwright-report
             apps/web/test-results
             apps/api/api.log
+            apps/web/web.log
           retention-days: 7
