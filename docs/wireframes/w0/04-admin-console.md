@@ -1,8 +1,8 @@
-# 04. Admin Console (`W6`)
+# 04. Admin Console (`W6` + `S1`)
 
-Requires `admin` middleware (`app` layout).
+All screens use `definePageMeta({ layout: 'app', middleware: ['auth', 'admin', 'company-context'] })`.
 
-## 1. `/admin/roles` — Roles & Permission Matrix
+## 1. `/admin/roles` — Roles & Permission Matrix (`app/pages/admin/roles.vue`)
 ```text
 +-------------------------------------------------------------------+
 | Roles & Access Control                     [ + New Role Group ]   |
@@ -16,10 +16,16 @@ Requires `admin` middleware (`app` layout).
 |                                          [ Save Permissions ]     |
 +-------------------------------------------------------------------+
 ```
-- **Nuxt UI:** `USelectMenu`, `UTable` (per-model `UCard` on mobile), `UCheckbox`, `UBadge`, `UButton`, `UModal` (confirm elevated permission changes), `UAlert`.
-- **API:** `res.groups`, `ir.model.access`, `ir.rule` via generic model API.
+- **API:**
+  - Groups: `POST /api/model/res.groups/search_read`, `create`, `write`.
+  - Model ACLs: `POST /api/model/ir.model.access/search_read`, `create`, `write`, `unlink` (`perm_read`, `perm_create`, `perm_write`, `perm_unlink`).
+  - Record rules: `POST /api/model/ir.rule/search_read`, `create`, `write` (domain presets: All, Company only, Own records).
+- **Nuxt UI:**
+  - `USelectMenu` (select group), `UTable` (desktop matrix) / per-model `UCard` list (mobile), `UCheckbox` (CRUD), `USelect` (record scope), `UBadge` (system-protected group indicator), `UModal` (confirm elevated permission changes), `UAlert`.
 
-## 2. `/admin/users` — Users & Invitations
+---
+
+## 2. `/admin/users` — Users & Invitations (`app/pages/admin/users.vue`)
 ```text
 +-------------------------------------------------------------------+
 | Users & Invitations                          [ + Invite User ]    |
@@ -29,11 +35,20 @@ Requires `admin` middleware (`app` layout).
 | Bob Sales   | bob@acme.co     | Sales / User | Invited | [Resend] |
 +-------------------------------------------------------------------+
 ```
-- **Invite Modal:** Email, Company (`companyId`), Role (`internal` | `portal`), Admin password/TOTP proof → `POST /api/auth/invitations`.
-- **Edit User Modal:** Assign Groups (`UCheckboxGroup`), Companies (`USelectMenu`), Reset Password (`POST /api/auth/users/:id/password`).
-- **Nuxt UI:** `UTable`, `UBadge` (Active / Invited / Revoked), `UButton`, `UModal`, `UCheckboxGroup`, `USelectMenu`, `UAlert`.
+- **API:**
+  - List users: `POST /api/model/res.users/search_read` (`fields: ['id', 'name', 'login', 'active', 'group_ids', 'company_ids']`).
+  - Invite user: `POST /api/auth/invitations` (`{ email, companyId, role: 'internal' | 'portal', password, code? }`).
+  - Resend / Revoke invite: `POST /api/auth/invitations/:id/resend`, `POST /api/auth/invitations/:id/revoke` (`{ password, code? }`).
+  - Update groups/companies: `POST /api/model/res.users/write`.
+  - Reset user password: `POST /api/auth/users/:id/password` (`{ currentPassword, password }`).
+- **Nuxt UI:**
+  - `UTable` (`UCard` on mobile), `UBadge` (`Active` / `Invited` / `Inactive`), `UButton`.
+  - **Invite `UModal`:** `UForm` with `email`, `companyId` (`USelect`), `role` (`USelect`: `internal` | `portal`), and admin `password` (+ optional TOTP `code`).
+  - **Edit User `UModal`:** `UCheckboxGroup` (`group_ids`), `USelectMenu` (`company_ids`, multiple), and Reset Password sub-form.
 
-## 3. `/admin/company` — Company, Lock Dates & Starter Packs
+---
+
+## 3. `/admin/company` — Company, Lock Dates & Starter Packs (`app/pages/admin/company.vue`)
 ```text
 +-------------------------------------------------------------------+
 | Company Setup & Starter Packs                                     |
@@ -48,10 +63,15 @@ Requires `admin` middleware (`app` layout).
 | th_purchasing  | Thai Purchasing Flow       | [ Apply Pack ]      |
 +-------------------------------------------------------------------+
 ```
-- **Nuxt UI:** `UForm`, `UFormField`, `UInput`, `UInputDate` (Lock dates), `UTable`, `UProgress`, `UModal` (confirm pack apply), `UAlert`.
-- **API:** `res.company` write, `GET /api/packs`, `POST /api/packs/:name/apply`.
+- **API:**
+  - Read/Write active company: `POST /api/model/res.company/read`, `POST /api/model/res.company/write`.
+  - Packs: `GET /api/packs`, `POST /api/packs/:name/apply` (`{ companyId? }`).
+- **Nuxt UI:**
+  - `UForm` (`UFormField`, `UInput`, `UInputDate` for lock dates), `UTable` (Starter Packs), `UProgress` (during pack install), `UModal` (confirm pack apply/re-apply), `UAlert` (ratchet/validation errors).
 
-## 4. `/admin/billing` — Plan & Subscription Overview (`S1` / SaaS)
+---
+
+## 4. `/admin/billing` — Plan & Subscription Overview (`app/pages/admin/billing.vue`, `S1` / SaaS)
 ```text
 +-------------------------------------------------------------------+
 | Plan & Billing                                                    |
@@ -62,4 +82,5 @@ Requires `admin` middleware (`app` layout).
 | [ Change Plan -> /pricing ]              [ Manage Billing ]       |
 +-------------------------------------------------------------------+
 ```
-- **Nuxt UI:** `UCard`, `UBadge`, `UProgress`, `UButton`, `UAlert` (suspended/trial expiry notice).
+- **API:** `GET /api/platform/tenant` (returns `{ slug, name, plan, status, limits, usage }`).
+- **Nuxt UI:** `UCard`, `UBadge` (`Active` / `Trial` / `Suspended`), `UProgress`, `UButton` (`to="/pricing"`), `UAlert` (suspended/trial expiry notice).

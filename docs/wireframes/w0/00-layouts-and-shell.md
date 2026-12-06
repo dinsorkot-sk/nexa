@@ -99,3 +99,11 @@ Used for `/portal` (token-scoped external document viewer, no internal sidebar).
 - **Field Level:** Hide fields with `groups` user lacks; render fields with `writeGroups` user lacks as `readonly`/`disabled`.
 - **Button Level:** Query `POST /api/ui/buttons/:model` with current `ids` so backend evaluates guards; disable/hide unavailable buttons.
 - **Error Fallback:** `401` → clear session & redirect `/login`; `403` → `UAlert` Permission Denied (or Suspended Tenant notice); `422` → `UAlert` Validation/Expression error while preserving unsaved form inputs.
+
+---
+
+## 4. Global Error Page (`app/error.vue`)
+
+Handles `abortNavigation({ statusCode: 403 })` from `admin` middleware, `404 Not Found`, and unexpected `500` errors:
+- **Nuxt UI:** `UError` (or `UPageCard` + `UAlert` + `UButton` calling `clearError({ redirect: '/app' })` or `'/'`).
+- **403 (Admin / Suspended):** Clear message explaining why access is denied and a single safe next action (`Back to Workspace` or `Sign out`).

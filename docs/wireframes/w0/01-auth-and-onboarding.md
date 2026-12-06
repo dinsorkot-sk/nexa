@@ -78,8 +78,9 @@
 - **Nuxt UI:** `UAuthForm` (inside `auth` layout's `UPageCard`), `:fields` (`tenant`, `login`, `password`), `:schema` (Zod), `#validation` (`UAlert`), `#description` (`ULink` to `/signup`).
 - **API:** `POST /api/auth/login` → `200` (save token, redirect `/app`) or `202` (`challengeToken` → `/login/verify`).
 
-### 2.3 `/login/verify` & `/mfa/enroll` — Two-Factor Auth (`W2`)
-- **Nuxt UI:** `UAuthForm` / `UForm`, `UPinInput`, `UAlert`, `UButton`, `ULink`.
+### 2.3 `/login/verify`, `/login/recover` & `/mfa/enroll` — Two-Factor Auth (`W2`)
+- **Pages:** `app/pages/login/verify.vue`, `app/pages/login/recover.vue`, `app/pages/mfa/enroll.vue`.
+- **Nuxt UI:** `UAuthForm` / `UForm` (inside `auth` layout's `UPageCard`), `UPinInput` (6-digit TOTP on `verify`/`enroll`), `UInput` (43-char recovery code on `recover`), `UAlert`, `UButton`, `ULink` (`to="/login/recover"` / `to="/login/verify"`).
 - **API:** `POST /api/auth/login/verify`, `POST /api/auth/login/recover`, `POST /api/auth/mfa/enroll`, `POST /api/auth/mfa/confirm`.
 
 ### 2.4 `/invitations/accept` — Accept User Invitation (`W2`)
