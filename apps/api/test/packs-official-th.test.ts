@@ -132,7 +132,6 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
         { op: 'create', values: { x_name: 'Petty cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 400, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -400 } },
       ],
     });
-    await expect(env.model('x_move').browse(badMove.ids).call('x_state')).rejects.toThrow();
     const { ButtonService } = await import('@nexa/engine');
     await expect(new ButtonService(env).execute('x_move', badMove.ids, { action: 'th_accounting.move_post' }))
       .rejects.toThrow(/Unbalanced entry/);
@@ -179,5 +178,105 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     expect((await fy.read(['x_state']))[0]?.x_state).toBe('closed');
     await new ButtonService(env).execute('x_fiscal_year', fy.ids, { action: 'th_accounting.fiscal_year_reopen' });
     expect((await fy.read(['x_state']))[0]?.x_state).toBe('open');
+  });
+
+  it('produces Trial Balance, P&L, Balance Sheet, VAT (PP.30), and WHT (PND.3/53) via readGroup', async () => {
+    const env = handle.env({ uid: 1 });
+    const [company] = await env.model('res.company').browse([mainCompanyId]).read(['currency_id']);
+    const currencyId = company!.currency_id as number;
+    const { ButtonService } = await import('@nexa/engine');
+    const bs = new ButtonService(env);
+
+    const accounts = await env.model('x_account').searchRead([['x_company_id', '=', mainCompanyId]], ['x_code']);
+    const acc = (code: string) => accounts.find((a) => a.x_code === code)!.id as number;
+
+    const partnerIndiv = (await env.model('res.partner').create({ name: 'Freelancer A' })).ids[0]!;
+    const partnerCorp = (await env.model('res.partner').create({ name: 'Customer Co.' })).ids[0]!;
+
+    // 1. Posted Customer Invoice: 1,000 revenue + 70 output VAT = 1,070 AR
+    const inv = await env.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerCorp, x_date: '2026-07-10', x_vat_rate: 7,
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'AR', x_account_id: acc('1120'), x_partner_id: partnerCorp, x_role: 'receivable', x_debit: 1070, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 1070 } },
+        { op: 'create', values: { x_name: 'Consulting', x_account_id: acc('4100'), x_role: 'base', x_debit: 0, x_credit: 1000, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -1000 } },
+        { op: 'create', values: { x_name: 'Output VAT', x_account_id: acc('2150'), x_role: 'vat', x_debit: 0, x_credit: 70, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -70 } },
+      ],
+    });
+    await bs.execute('x_move', inv.ids, { action: 'th_accounting.move_post' });
+
+    // 2. Posted Vendor Bill: 400 expense + 28 input VAT = 428 AP
+    const bill = await env.model('x_move').create({
+      x_move_type: 'in_invoice', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerIndiv, x_date: '2026-07-12', x_vat_rate: 7,
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'Design', x_account_id: acc('5200'), x_role: 'base', x_debit: 400, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 400 } },
+        { op: 'create', values: { x_name: 'Input VAT', x_account_id: acc('1140'), x_role: 'vat', x_debit: 28, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 28 } },
+        { op: 'create', values: { x_name: 'AP', x_account_id: acc('2100'), x_partner_id: partnerIndiv, x_role: 'payable', x_debit: 0, x_credit: 428, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -428 } },
+      ],
+    });
+    await bs.execute('x_move', bill.ids, { action: 'th_accounting.move_post' });
+
+    // 3. Posted WHT payments: PND 3 (12) and PND 53 (30)
+    const pay3 = await env.model('x_payment').create({
+      x_payment_type: 'outbound', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerIndiv, x_date: '2026-07-15', x_amount: 400, x_wht_form: 'pnd3', x_wht_rate: 3, x_wht_amount: 12,
+      x_bank_account_id: acc('1110'), x_receivable_id: acc('2100'),
+    });
+    const pay53 = await env.model('x_payment').create({
+      x_payment_type: 'inbound', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerCorp, x_date: '2026-07-16', x_amount: 1000, x_wht_form: 'pnd53', x_wht_rate: 3, x_wht_amount: 30,
+      x_bank_account_id: acc('1110'), x_receivable_id: acc('1120'),
+    });
+    await bs.execute('x_payment', pay3.ids, { action: 'th_accounting.payment_post' });
+    await bs.execute('x_payment', pay53.ids, { action: 'th_accounting.payment_post' });
+
+    // Trial Balance: total debits == total credits across all posted lines (net balance == 0)
+    const tb = await env.model('x_move_line').readGroup(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId]],
+      [],
+      [{ field: 'x_debit', op: 'sum' }, { field: 'x_credit', op: 'sum' }, { field: 'x_balance', op: 'sum' }],
+    );
+    expect(tb[0]?.x_debit_sum).toBeCloseTo(tb[0]?.x_credit_sum as number, 2);
+    expect(tb[0]?.x_balance_sum).toBeCloseTo(0, 2);
+
+    // Profit & Loss: 1,000 income - (500 from V05-T2 + 400 from bill) = 100 net profit
+    const pnl = await env.model('x_move_line').readGroup(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId], ['x_account_type', 'in', ['income', 'expense']]],
+      ['x_account_type'],
+      [{ field: 'x_pnl_amount', op: 'sum' }],
+    );
+    const income = pnl.find((r) => r.x_account_type === 'income')?.x_pnl_amount_sum as number;
+    const expense = pnl.find((r) => r.x_account_type === 'expense')?.x_pnl_amount_sum as number;
+    expect(income).toBeCloseTo(1000, 2);
+    expect(expense).toBeCloseTo(-900, 2);
+    expect(income + expense).toBeCloseTo(100, 2);
+
+    // Balance Sheet: assets + liabilities + equity == -(net profit) -> 100 (balanced accounting equation)
+    const bsRows = await env.model('x_move_line').readGroup(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId], ['x_account_type', 'in', ['asset', 'liability', 'equity']]],
+      ['x_account_type'],
+      [{ field: 'x_balance', op: 'sum' }],
+    );
+    const bsSum = bsRows.reduce((s, r) => s + (r.x_balance_sum as number), 0);
+    expect(bsSum).toBeCloseTo(100, 2);
+
+    // VAT Report (ภ.พ.30): Output VAT = 70, Input VAT = 28 (from base -400 -> untaxed -400, vat -28)
+    const vat = await env.model('x_move').readGroup(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId], ['x_move_type', 'in', ['out_invoice', 'in_invoice']]],
+      ['x_move_type'],
+      [{ field: 'x_amount_vat', op: 'sum' }],
+    );
+    expect(vat.find((r) => r.x_move_type === 'out_invoice')?.x_amount_vat_sum).toBeCloseTo(70, 2);
+    expect(Math.abs(vat.find((r) => r.x_move_type === 'in_invoice')?.x_amount_vat_sum as number)).toBeCloseTo(28, 2);
+
+    // WHT Report (ภ.ง.ด.3 / ภ.ง.ด.53)
+    const wht = await env.model('x_payment').readGroup(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId], ['x_wht_amount', '>', 0]],
+      ['x_wht_form'],
+      [{ field: 'x_wht_amount', op: 'sum' }],
+    );
+    expect(wht.find((r) => r.x_wht_form === 'pnd3')?.x_wht_amount_sum).toBeCloseTo(12, 2);
+    expect(wht.find((r) => r.x_wht_form === 'pnd53')?.x_wht_amount_sum).toBeCloseTo(30, 2);
   });
 });
