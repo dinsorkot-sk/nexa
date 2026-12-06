@@ -4,7 +4,7 @@
   "freshFrom": "1.0.0",
   "title": "Thailand CRM",
   "description": "CRM pipeline stages, leads and opportunities, expected revenue, and win/loss actions.",
-  "modules": ["base", "mail"],
+  "modules": ["base"],
   "params": {
     "company": {
       "model": "res.company",

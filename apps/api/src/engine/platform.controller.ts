@@ -1,13 +1,15 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
-  Body, ConflictException, Controller, Get, Header, HttpCode, Inject, Post, UnauthorizedException,
+  Body, ConflictException, Controller, Get, Header, HttpCode, Inject, NotFoundException, Param, Post, Req, UnauthorizedException,
 } from '@nestjs/common';
-import { SUPERUSER_ID } from '@nexa/engine';
+import { AccessError, SUPERUSER_ID, userSecurity } from '@nexa/engine';
+import type { Request } from 'express';
 import { z } from 'zod';
 import { MAX_LOGIN_LENGTH } from './auth-requests';
 import { AuthService } from './auth.service';
 import { EngineService } from './engine.service';
 import { PLAN_LIMITS } from './platform-tenants';
-import { CallerParam, type Caller } from './request-env';
+import { callerFrom, CallerParam, type Caller } from './request-env';
 
 const signupRequest = z.object({
   tenant: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/),
@@ -16,6 +18,21 @@ const signupRequest = z.object({
   password: z.string().min(12).max(1024),
   plan: z.enum(['starter', 'pro', 'enterprise']).default('starter'),
 });
+
+const tenantStatusRequest = z.strictObject({
+  status: z.enum(['active', 'suspended']),
+});
+
+const tenantPlanRequest = z.strictObject({
+  plan: z.enum(['starter', 'pro', 'enterprise']),
+});
+
+function matchesAdminKey(provided: string | undefined, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 @Controller('api/platform')
 export class PlatformController {
@@ -123,6 +140,54 @@ export class PlatformController {
         companies: companyCountRow?.count ?? 0,
       },
     };
+  }
+
+  @Get('tenants')
+  @Header('Cache-Control', 'no-store')
+  async listTenants(@Req() req: Request) {
+    await this.authorizePlatformAdmin(req);
+    return { tenants: this.engine.platformTenants.list() };
+  }
+
+  @Post('tenants/:slug/status')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async updateTenantStatus(@Req() req: Request, @Param('slug') slug: string, @Body() body: unknown) {
+    await this.authorizePlatformAdmin(req);
+    const input = tenantStatusRequest.parse(body);
+    if (!this.engine.platformTenants.has(slug)) {
+      throw new NotFoundException(`Unknown platform tenant '${slug}'`);
+    }
+    const tenant = await this.engine.platformTenants.setStatus(slug, input.status);
+    return { tenant };
+  }
+
+  @Post('tenants/:slug/plan')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async updateTenantPlan(@Req() req: Request, @Param('slug') slug: string, @Body() body: unknown) {
+    await this.authorizePlatformAdmin(req);
+    const input = tenantPlanRequest.parse(body);
+    if (!this.engine.platformTenants.has(slug)) {
+      throw new NotFoundException(`Unknown platform tenant '${slug}'`);
+    }
+    const tenant = await this.engine.platformTenants.setPlan(slug, input.plan);
+    return { tenant };
+  }
+
+  private async authorizePlatformAdmin(req: Request): Promise<void> {
+    if (matchesAdminKey(req.header('x-platform-admin-key'), process.env.NEXA_PLATFORM_ADMIN_KEY)) {
+      return;
+    }
+    const caller = callerFrom(req);
+    const identity = await this.resolveCaller(caller);
+    if (identity.tenant !== 'default') {
+      throw new AccessError('Only default tenant platform administrators can manage tenants');
+    }
+    const env = await this.engine.env(identity.tenant, identity.uid);
+    if (!env.su && !(await userSecurity(env as Parameters<typeof userSecurity>[0])).groups.has('base.group_system')) {
+      throw new AccessError('Only Settings administrators can manage tenants');
+    }
   }
 
   private async resolveCaller(caller: Caller): Promise<{ tenant: string; uid: number }> {

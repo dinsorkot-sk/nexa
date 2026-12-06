@@ -98,6 +98,17 @@ export class PlatformTenantRegistry {
     return updated;
   }
 
+  async setPlan(slug: string, plan: TenantPlan): Promise<PlatformTenant> {
+    const existing = this.tenants.get(slug);
+    if (!existing) {
+      throw new Error(`Unknown platform tenant '${slug}'`);
+    }
+    const updated: PlatformTenant = { ...existing, plan };
+    this.tenants.set(slug, updated);
+    await this.persist();
+    return updated;
+  }
+
   private async persist(): Promise<void> {
     if (!this.filePath) return;
     const filePath = this.filePath;

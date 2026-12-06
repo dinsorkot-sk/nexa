@@ -14,7 +14,7 @@ import { authMe, uiButtons, uiButtonsRequest } from './ui-buttons';
 import { AuthService, type AuthenticatedToken } from './auth.service';
 import { ReportPdfService } from './report-pdf.service';
 import { SmtpMailService } from './smtp-mail.service';
-import { applyPackRequest, createStudioMenu, PacksService, studioMenuRequest } from './packs.service';
+import { applyPackRequest, createStudioMenu, PacksService, parseStarterPack, studioMenuRequest } from './packs.service';
 import type { Request } from 'express';
 
 const apiKeyRequest = z.object({
@@ -37,6 +37,177 @@ const webhookRequest = z.strictObject({
   eventId: z.uuid(),
   ids: z.array(z.number().int().positive().max(2_147_483_647)).min(1).max(100),
 });
+const copilotPlanRequest = z.strictObject({
+  prompt: z.string().trim().min(1).max(2000),
+});
+
+const STUDIO_FIELD_TYPES = new Set([
+  'char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime',
+  'selection', 'json', 'many2one', 'one2many', 'many2many', 'reference',
+]);
+
+function packNameFromTenant(tenant: string): string {
+  const normalized = tenant.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  let base = /^[a-z]/.test(normalized) ? normalized.slice(0, 34) : `pack_${normalized || 'studio'}`.slice(0, 34);
+  if (/_c[0-9]+$/.test(base)) base = `${base}_export`.slice(0, 40);
+  return base;
+}
+
+function toTitleCase(raw: string): string {
+  return raw
+    .replace(/^x_/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function toSnakeSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+interface PlannedField {
+  name: string;
+  type: 'char' | 'text' | 'integer' | 'monetary' | 'boolean' | 'date' | 'selection' | 'many2one';
+  label: string;
+  required?: boolean;
+  comodel?: string;
+  selection?: [string, string][];
+}
+
+function inferCopilotField(rawToken: string): PlannedField | null {
+  const cleaned = rawToken
+    .replace(/^[-*•]\s*/, '')
+    .replace(/^(?:a|an|the)\s+/i, '')
+    .trim();
+  if (!cleaned) return null;
+  const rawSlug = toSnakeSlug(cleaned);
+  if (!rawSlug) return null;
+  const slug = rawSlug.replace(/^x_/, '');
+  if (!slug) return null;
+  const name = `x_${slug}`.slice(0, 63);
+  const label = toTitleCase(slug) || slug;
+  const lower = cleaned.toLowerCase();
+
+  if (/\b(amount|total|price|cost|fee|revenue|budget)\b/.test(lower) || /(?:amount|total|price|cost|fee|revenue|budget)/.test(slug)) {
+    return { name, type: 'monetary', label };
+  }
+  if (/\b(date|deadline|due)\b/.test(lower) || /(?:date|deadline|due)/.test(slug)) {
+    return { name, type: 'date', label };
+  }
+  if (/\b(qty|quantity|count|number|hours|days)\b/.test(lower) || /(?:qty|quantity|count|number|hours|days)/.test(slug)) {
+    return { name, type: 'integer', label };
+  }
+  if (/\b(active|done|enabled|approved|paid|closed)\b/.test(lower) || /(?:active|done|enabled|approved|paid|closed)/.test(slug)) {
+    return { name, type: 'boolean', label };
+  }
+  if (/\b(status|state|stage|priority)\b/.test(lower) || /(?:status|state|stage|priority)/.test(slug)) {
+    const selection: [string, string][] = /priority/.test(slug)
+      ? [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]
+      : [['draft', 'Draft'], ['in_progress', 'In Progress'], ['done', 'Done']];
+    return { name, type: 'selection', label, selection };
+  }
+  if (/\b(notes?|description|comments?|remarks|details)\b/.test(lower) || /(?:notes?|description|comments?|remarks|details)/.test(slug)) {
+    return { name, type: 'text', label };
+  }
+  if (/\b(customer|partner|client|vendor|supplier|contact)\b/.test(lower) || /(?:customer|partner|client|vendor|supplier|contact)/.test(slug)) {
+    return { name, type: 'many2one', label, comodel: 'res.partner' };
+  }
+  return { name, type: 'char', label };
+}
+
+function planStudioCopilot(prompt: string) {
+  const explicitModel = /\b(x_[a-z][a-z0-9_]{0,50})\b/i.exec(prompt)?.[1]?.toLowerCase();
+  const splitMatch = /\b(?:with|having|containing)\b|[:\n]/i.exec(prompt);
+  const head = (splitMatch ? prompt.slice(0, splitMatch.index) : prompt).trim();
+  const tail = splitMatch ? prompt.slice(splitMatch.index + splitMatch[0].length).trim() : '';
+
+  const cleanedHead = head
+    .replace(/^(?:please\s+)?(?:create|build|make|add|generate|design|new)\s+/i, '')
+    .replace(/^(?:a|an|the)\s+/i, '')
+    .replace(/\s+(?:model|table|tracker|app|records?)$/i, '')
+    .trim();
+
+  const baseSlug = explicitModel
+    ? explicitModel.replace(/^x_/, '')
+    : (toSnakeSlug(cleanedHead) || 'custom_model').slice(0, 50);
+  const modelNameStr = `x_${baseSlug}`.slice(0, 63);
+  const description = (explicitModel && !cleanedHead ? toTitleCase(baseSlug) : (toTitleCase(cleanedHead) || 'Custom Model')).slice(0, 200);
+
+  const rawTokens = tail
+    ? tail.split(/[,;\n]+|\s+\band\b\s+/i)
+    : [];
+  const fields: PlannedField[] = [];
+  const seen = new Set<string>();
+  for (const token of rawTokens) {
+    const parsed = inferCopilotField(token);
+    if (parsed && !seen.has(parsed.name)) {
+      seen.add(parsed.name);
+      fields.push(parsed);
+    }
+  }
+  if (fields.length === 0) {
+    fields.push({ name: 'x_name', type: 'char', label: 'Name', required: true });
+  }
+
+  const recName = (fields.find((f) => f.type === 'char') ?? fields[0])?.name ?? null;
+  const viewFields = fields.map((f) => ({ tag: 'field', attrs: { name: f.name } }));
+  const steps: Record<string, unknown>[] = [
+    { model: { name: modelNameStr, description } },
+    ...fields.map((f) => ({
+      field: {
+        model: modelNameStr,
+        name: f.name,
+        type: f.type,
+        label: f.label,
+        ...(f.required ? { required: true } : {}),
+        ...(f.comodel ? { comodel: f.comodel } : {}),
+        ...(f.selection ? { selection: f.selection } : {}),
+      },
+    })),
+    ...(recName ? [{ recName: { model: modelNameStr, field: recName } }] : []),
+    {
+      view: {
+        id: `view_${baseSlug}_list`,
+        model: modelNameStr,
+        type: 'list',
+        arch: { tag: 'list', children: viewFields },
+      },
+    },
+    {
+      view: {
+        id: `view_${baseSlug}_form`,
+        model: modelNameStr,
+        type: 'form',
+        arch: {
+          tag: 'form',
+          children: [{ tag: 'sheet', children: [{ tag: 'group', children: viewFields }] }],
+        },
+      },
+    },
+    {
+      menu: {
+        id: `menu_${baseSlug}`,
+        name: description,
+        model: modelNameStr,
+        viewTypes: ['list', 'form'],
+      },
+    },
+  ];
+
+  return {
+    summary: `Planned model ${modelNameStr} (${description}) with ${fields.length} field(s), list/form views, and a menu.`,
+    model: {
+      name: modelNameStr,
+      description,
+      recName,
+      fields,
+    },
+    steps,
+  };
+}
 
 const mailRecordBody = z.strictObject({ recordId: z.number().int().positive().max(2_147_483_647) });
 const mailTemplateQueueBody = mailRecordBody.extend({ requestId: z.uuid() });
@@ -431,6 +602,147 @@ export class EngineController {
   async listPacks(@CallerParam() c: Caller) {
     await this.studio(c);
     return { packs: await this.packs.list() };
+  }
+
+  /** Export the tenant's custom Studio models, fields, recName, and custom views as a Starter Pack JSON. */
+  @Get('packs/export')
+  async exportPack(@CallerParam() c: Caller) {
+    const { env, handle } = await this.studio(c);
+    const customModels = (await MetadataStore.for(handle).list())
+      .filter((m) => m.name.startsWith('x_'));
+
+    const steps: Record<string, unknown>[] = [];
+    for (const m of customModels) {
+      steps.push({
+        model: {
+          name: m.name,
+          ...(m.description ? { description: m.description } : {}),
+        },
+      });
+    }
+
+    const fieldEntries: Array<{ model: string; name: string; def: FieldDef }> = [];
+    for (const m of customModels) {
+      for (const [fieldName, def] of Object.entries(m.fields)) {
+        if (!fieldName.startsWith('x_') || !STUDIO_FIELD_TYPES.has(def.type)) continue;
+        fieldEntries.push({ model: m.name, name: fieldName, def });
+      }
+    }
+    fieldEntries.sort((a, b) => {
+      const aScore = (a.def.type === 'one2many' ? 2 : 0) + (a.def.computeExpr ? 1 : 0);
+      const bScore = (b.def.type === 'one2many' ? 2 : 0) + (b.def.computeExpr ? 1 : 0);
+      return aScore - bScore;
+    });
+
+    for (const { model, name, def } of fieldEntries) {
+      const isO2m = def.type === 'one2many';
+      const fieldSpec: Record<string, unknown> = {
+        model,
+        name,
+        type: def.type,
+        ...(def.string !== undefined ? { label: def.string } : {}),
+        ...(def.required && !isO2m ? { required: true } : {}),
+        ...(def.translate && (def.type === 'char' || def.type === 'text') ? { translate: true } : {}),
+        ...(def.companyDependent !== undefined ? { companyDependent: def.companyDependent } : {}),
+        ...(def.digits !== undefined && def.type === 'float' ? { digits: def.digits } : {}),
+        ...(def.copy !== undefined ? { copy: def.copy } : {}),
+        ...(def.aggregator !== undefined ? { aggregator: def.aggregator } : {}),
+        ...(def.currencyField !== undefined && def.type === 'monetary' ? { currencyField: def.currencyField } : {}),
+        ...(def.computeExpr !== undefined && !isO2m ? { computeExpr: def.computeExpr } : {}),
+        ...(def.inverseExpr !== undefined ? { inverseExpr: def.inverseExpr } : {}),
+        ...(def.searchExpr !== undefined ? { searchExpr: def.searchExpr } : {}),
+        ...(def.defaultExpr !== undefined && !isO2m ? { defaultExpr: def.defaultExpr } : {}),
+        ...(def.default !== undefined ? { default: def.default } : {}),
+        ...(def.help !== undefined ? { help: def.help } : {}),
+        ...(def.readonly !== undefined ? { readonly: def.readonly } : {}),
+        ...(def.index !== undefined ? { index: def.index } : {}),
+        ...(def.unique !== undefined ? { unique: def.unique } : {}),
+        ...(def.ondelete !== undefined ? { ondelete: def.ondelete } : {}),
+        ...(def.checkCompany !== undefined ? { checkCompany: def.checkCompany } : {}),
+        ...(def.writeGroups !== undefined ? { writeGroups: def.writeGroups } : {}),
+        ...(def.ratchet !== undefined ? { ratchet: def.ratchet } : {}),
+        ...(def.store !== undefined && !isO2m ? { store: def.store } : {}),
+        ...(def.depends !== undefined && !isO2m ? { depends: def.depends } : {}),
+        ...(def.comodel !== undefined ? { comodel: def.comodel } : {}),
+        ...(def.inverseName !== undefined ? { inverseName: def.inverseName } : {}),
+        ...(def.selection !== undefined ? { selection: def.selection } : {}),
+      };
+      steps.push({ field: fieldSpec });
+    }
+
+    for (const m of customModels) {
+      if (m.recName && m.recName.startsWith('x_')) {
+        steps.push({ recName: { model: m.name, field: m.recName } });
+      }
+    }
+
+    const hasViewTable = await handle.driver.query<{ exists: boolean }>({
+      text: `SELECT to_regclass('nx_view') IS NOT NULL AS exists`,
+      params: [],
+    });
+    if (hasViewTable[0]?.exists) {
+      const views = await handle.driver.query<{
+        xml_id: string;
+        model: string;
+        type: string;
+        priority: number;
+        arch: ViewNode | null;
+        inherit_from: string | null;
+        patches: unknown[] | null;
+        groups: string[] | null;
+      }>({
+        text: `SELECT xml_id, model, type, priority, arch, inherit_from, patches, groups FROM nx_view WHERE module = 'studio' ORDER BY id`,
+        params: [],
+      });
+      for (const row of views) {
+        const rawId = row.xml_id.replace(/^studio\./, '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+        const id = /^[a-z0-9]/.test(rawId) ? rawId.slice(0, 150) : `v_${rawId || 'view'}`.slice(0, 150);
+        if (row.inherit_from && row.patches) {
+          steps.push({
+            view: {
+              id,
+              model: row.model,
+              type: row.type,
+              ...(row.priority !== 16 ? { priority: row.priority } : {}),
+              ...(row.groups?.length ? { groups: row.groups } : {}),
+              inherit: { from: row.inherit_from, patches: row.patches },
+            },
+          });
+        } else if (row.arch) {
+          steps.push({
+            view: {
+              id,
+              model: row.model,
+              type: row.type,
+              ...(row.priority !== 16 ? { priority: row.priority } : {}),
+              ...(row.groups?.length ? { groups: row.groups } : {}),
+              arch: row.arch,
+            },
+          });
+        }
+      }
+    }
+
+    const exported = {
+      name: packNameFromTenant(env.tenant),
+      version: '1.0.0',
+      freshFrom: '1.0.0',
+      title: `${env.tenant} Studio Export`.slice(0, 200),
+      description: `Exported Studio models, fields, and views for tenant ${env.tenant}.`.slice(0, 2000),
+      modules: ['base'],
+      params: {},
+      steps,
+    };
+    return parseStarterPack(JSON.stringify(exported), 'export.json');
+  }
+
+  /** Deterministically plan a Studio model, fields, views, and menu from a natural-language prompt. */
+  @Post('studio/copilot/plan')
+  @HttpCode(200)
+  async studioCopilotPlan(@CallerParam() c: Caller, @Body() body: unknown) {
+    const req = copilotPlanRequest.parse(body);
+    await this.studio(c);
+    return planStudioCopilot(req.prompt);
   }
 
   /** Apply a starter pack with the caller's rights; idempotent (see PacksService). */
