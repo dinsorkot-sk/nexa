@@ -231,4 +231,25 @@ describe('ir.actions.server records', () => {
     expect((await runtimeAction('cfga.transition'))[0]!.definition.transition).toBe('post');
     expect((await runtimeAction('cfga.match'))[0]!.definition.matchRule).toBe('settle');
   });
+
+  it('supports generic lock_records on ir.button and nx_button', async () => {
+    const order = await alice.model('cfga.order').create({ name: 'Lock Test', state: 'draft' });
+    await admin.model('ir.actions.server').create({
+      key: 'cfga.lock_done', type: 'update_record', model_name: 'cfga.order',
+      values_json: JSON.stringify({ state: "'done'" }),
+    });
+    await admin.model('ir.button').create({
+      name: 'Lock and Done', model_name: 'cfga.order', action: 'cfga.lock_done',
+      guard: "state == 'draft'", lock_records: true,
+    });
+    const rows = await tenant.driver.query<{ ref: string; lock_records: boolean }>({
+      text: `SELECT ref, lock_records FROM nx_button WHERE model=$1 AND ref=$2`,
+      params: ['cfga.order', 'cfga.lock_done'],
+    });
+    expect(rows).toEqual([{ ref: 'cfga.lock_done', lock_records: true }]);
+    await new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.lock_done' });
+    expect(await order.read(['state'])).toEqual([{ id: order.ids[0], state: 'done' }]);
+    await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.lock_done' }))
+      .rejects.toThrow(/not allowed/);
+  });
 });

@@ -140,8 +140,9 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_button (
       id BIGSERIAL PRIMARY KEY, model TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('action','object')),
-      ref TEXT NOT NULL, guard TEXT, UNIQUE (model, kind, ref)
+      ref TEXT NOT NULL, guard TEXT, lock_records BOOLEAN NOT NULL DEFAULT false, UNIQUE (model, kind, ref)
     )`, params: [] });
+  await driver.query({ text: `ALTER TABLE nx_button ADD COLUMN IF NOT EXISTS lock_records BOOLEAN NOT NULL DEFAULT false`, params: [] });
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_audit_log (
       id BIGSERIAL PRIMARY KEY, model TEXT NOT NULL, record_id BIGINT NOT NULL,

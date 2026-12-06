@@ -85,3 +85,24 @@ default. The repository declares Node 26; these runs used Node 24.
 - Steps 12 and 14 are now available over HTTP (Studio `unique`; Studio fields on `res.company`,
   user decision 2026-11-27). The accounting proof still has to be rebuilt over HTTP to use them.
 - Step 23 means "user-facing" currently means HTTP API; any UI claim needs separate scope.
+
+## Module parity vs Odoo 18 (v0.5 baseline, 2026-12-06)
+
+> Baseline refresh (`V05-T1`). Reflects `apps/api/packs/`, `apps/web/app/pages/`, `apps/api/src/engine/`, and `packages/engine/src/` as of 2026-12-06. Percentages are functional scope estimates against Odoo 18 Community.
+
+| Module / Area | Nexa Surface (observed) | Est. % vs Odoo 18 CE | Key Gaps (target version) |
+|---|---|---|---|
+| Engine Core (ORM, ACL, Rules, Workflow, NX-Expr) | `packages/engine/src/`: metadata ORM, domain compiler, QuickJS `NX-Expr`, ACL/record rules, lifecycle/transitions, `ir.cron`, `ir.automation`, `ir.actions.server`, `ir.button` (`lock_records`), `read_group` | ~55% | Scheduled/automation depth, report/print designer, FIFO/AVCO generic primitives (v0.6–v0.7) |
+| Dynamic UI & Studio | `apps/web/app/`: List, Kanban, Pivot, Graph, Form views; `/studio/models`, `/studio/views`, `/studio/copilot`, `/studio/marketplace`; Command Palette, Chatter, Attachments | ~50% | Custom report designer, offline POS view type, website builder (v0.7, v0.9, v1.0) |
+| Multi-Tenant SaaS, Auth & Portal | `apps/api/src/engine/`: PGlite/PostgreSQL per tenant, TOTP 2FA, API keys, `/platform/tenants`, Ed25519 `NX1.*` licensing, `/portal`, backup/restore | ~65% | Multi-tenant load test & security audit (v1.0) |
+| Accounting (`th_accounting`) | `apps/api/packs/th-accounting.json` (143 steps: `x_account`, `x_move_full`, `x_move`, `x_move_line`, `x_move_link`, `x_payment`; VAT 7%, WHT, INV/CN/DN/PAY sequences, reconciliation) | ~20% | Double-entry fiscal periods/lock dates UI, Trial Balance / P&L / BS, ภ.พ.30 / ภ.ง.ด.3/53, bank statement import (v0.5) |
+| Sales (`th_sales`) | `apps/api/packs/th-sales.json` (46 steps: `x_sale_order`, `x_sale_order_line`) | ~15% | Product variants, pricelists, UoM, quote PDF & portal sign/accept, delivery link (v0.6) |
+| CRM (`th_crm`) | `apps/api/packs/th-crm.json` (39 steps: `x_crm_stage`, `x_crm_lead`) | ~15% | Lead scoring, activity automation, opportunity-to-quotation flow (v0.6) |
+| Purchasing (`th_purchasing`) | `apps/api/packs/th-purchasing.json` (48 steps: `x_purchase_order`, `x_purchase_order_line`) | ~15% | RFQ→PO→Receipt→Bill, 3-way match (v0.6) |
+| Inventory (`th_inventory`) | `apps/api/packs/th-inventory.json` (69 steps: `x_stock_location`, `x_stock_picking`, `x_stock_move`) | ~15% | Multi-warehouse, FIFO/AVCO valuation, lots/serials, reorder rules (v0.6) |
+| Integrations & Data Transfer | `apps/api/src/engine/`: `data-transfer.controller.ts`, `xlsx-import.ts`, `webhook-delivery.ts`, `report-pdf.service.ts` | ~25% | Mapped CSV/XLSX import-export UI, e-Tax Invoice RD connector (v0.7) |
+| HR & Thai Payroll (`th_hr`, `th_payroll`) | Not yet implemented | 0% | Employees, leave, attendance, SSO/PND1/PND1Kor payroll (v0.8) |
+| Projects & Timesheets (`th_project`) | Not yet implemented | 0% | Projects, tasks, timesheets, billing (v0.8) |
+| POS & Manufacturing (`th_pos`, `th_mrp`) | Not yet implemented | 0% | Offline POS, BoM, work centers, MRP (v0.9) |
+| Website / eCommerce / Helpdesk / Marketing | Not yet implemented | 0% | Site builder, shop, payment gateways, tickets/SLA, email campaigns (v1.0) |
+| **Overall Weighted Parity** | Platform ~55%, Business Packs ~15–20%, Missing Modules 0% | **~15–20%** | Target **~25%** at v0.5 → **~75%+** at v1.0 |

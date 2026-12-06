@@ -164,6 +164,10 @@ export const configModels: ModelDef[] = [
       action: { type: 'char', string: 'Server Action' },
       method: { type: 'char', string: 'Model Method' },
       guard: { type: 'text', help: 'NX-Expr that must be true for every record (e.g. state == \'draft\')' },
+      lock_records: {
+        type: 'boolean', default: false, string: 'Lock Records First',
+        help: 'Lock target records before running the button (prevents FK lock-upgrade deadlocks when child rows are inserted first)',
+      },
     },
     constraints: [{ name: 'ir_button_valid', check: checkButtonRecords }],
   },

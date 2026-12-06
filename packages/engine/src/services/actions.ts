@@ -885,6 +885,8 @@ export interface ButtonDef {
   method?: string;
   /** NX-Expr that must evaluate to `true` for every target record (e.g. `state == 'draft'`). */
   guard?: string;
+  /** Lock target records before executing the button to prevent FK lock-upgrade deadlocks. */
+  lockRecords?: boolean;
 }
 export interface ButtonCall { action?: string; method?: string; args?: unknown[]; expectedLinkId?: number }
 
@@ -984,8 +986,9 @@ export class ButtonService {
     }
     await ensureServiceTables(this.env);
     await tenantDriver(this.env).query({
-      text: `INSERT INTO nx_button(model,kind,ref,guard) VALUES($1,$2,$3,$4) ON CONFLICT(model,kind,ref) DO UPDATE SET guard=EXCLUDED.guard`,
-      params: [def.model, kind, ref, def.guard ?? null],
+      text: `INSERT INTO nx_button(model,kind,ref,guard,lock_records) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(model,kind,ref) DO UPDATE SET guard=EXCLUDED.guard, lock_records=EXCLUDED.lock_records`,
+      params: [def.model, kind, ref, def.guard ?? null, Boolean(def.lockRecords)],
     });
   }
 
@@ -1002,16 +1005,12 @@ export class ButtonService {
       await this.checkRecordRead(model, ids);
       await this.checkStudioGroups(meta, { kind, ref });
       await ensureServiceTables(env);
-      const [button] = await tenantDriver(env).query<{ guard: string | null }>({
-        text: `SELECT guard FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
+      const [button] = await tenantDriver(env).query<{ guard: string | null; lock_records: boolean }>({
+        text: `SELECT guard, lock_records FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
       });
       if (kind === 'action' && !button) throw new AccessError(`Action '${ref}' is not a button of '${model}'`);
       await checkButtonGuard(env, model, ids, button?.guard);
-      // nexa-concept-allow: known debt V05-T0 — replace with a generic per-action "lock records first" flag.
-      if (kind === 'action' && model === 'x_sale_order' && ref === 'th_acc.order_invoice') { // nexa-concept-allow: V05-T0
-        // This pack action inserts invoice rows referencing the orders before its transition locks
-        // them. Lock the orders first to avoid competing FK key-share to update lock upgrades.
-        await env.model('x_invoice').checkAccess('create');
+      if (button?.lock_records) {
         await records.browse(ids).lock();
         (env as EnvImpl).cache.invalidate();
         await checkButtonGuard(env, model, ids, button?.guard);
