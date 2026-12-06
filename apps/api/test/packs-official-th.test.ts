@@ -1,0 +1,80 @@
+import 'reflect-metadata';
+import type { TenantHandle } from '@nexa/engine';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EngineService } from '../src/engine/engine.service';
+import { PacksService } from '../src/engine/packs.service';
+
+const OFFICIAL_TH_PACKS = [
+  'th_accounting',
+  'th_sales',
+  'th_crm',
+  'th_purchasing',
+  'th_inventory',
+] as const;
+
+describe('Official Thai starter packs', { timeout: 120_000 }, () => {
+  const TENANT = `official_th_${Date.now().toString(36)}`;
+  let engine: EngineService;
+  let packs: PacksService;
+  let handle: TenantHandle;
+  let mainCompanyId: number;
+
+  beforeAll(async () => {
+    vi.stubEnv('NEXA_DB', 'pglite');
+    vi.stubEnv('NEXA_DATA_DIR', ':memory:');
+    vi.stubEnv('NEXA_TENANTS', TENANT);
+    vi.stubEnv('NEXA_MODULES', 'base,mail');
+
+    engine = new EngineService();
+    packs = new PacksService();
+    handle = await engine.tenant(TENANT);
+    const env = handle.env({ uid: 1 });
+    const companies = await env.model('res.company').search([], { limit: 1, order: 'id' });
+    expect(companies.ids.length).toBeGreaterThan(0);
+    mainCompanyId = companies.ids[0]!;
+  }, 120_000);
+
+  afterAll(async () => {
+    await engine?.onApplicationShutdown();
+    vi.unstubAllEnvs();
+  });
+
+  it('PacksService.list() finds all 5 official Thai packs', async () => {
+    const listed = await packs.list();
+    const names = listed.map((p) => p.name);
+    for (const expected of OFFICIAL_TH_PACKS) {
+      expect(names).toContain(expected);
+    }
+  });
+
+  it('applies all 5 official Thai packs cleanly to a fresh tenant', async () => {
+    const freshEnv = async () => handle.env({ uid: 1 });
+
+    for (const name of OFFICIAL_TH_PACKS) {
+      const pack = await packs.load(name);
+      const result = await packs.apply(handle, freshEnv, pack, { company: mainCompanyId });
+      expect(result.pack).toBe(name);
+      expect(result.created.models).toBeGreaterThan(0);
+      expect(result.created.fields).toBeGreaterThan(0);
+      expect(result.created.records).toBeGreaterThan(0);
+      expect(result.created.menus).toBeGreaterThan(0);
+      expect(result.created.views).toBeGreaterThan(0);
+    }
+  });
+
+  it('re-applies an official Thai pack idempotently', async () => {
+    const freshEnv = async () => handle.env({ uid: 1 });
+    const pack = await packs.load('th_accounting');
+    const result = await packs.apply(handle, freshEnv, pack, { company: mainCompanyId });
+
+    expect(result.pack).toBe('th_accounting');
+    expect(result.created).toEqual({
+      models: 0,
+      fields: 0,
+      records: 0,
+      menus: 0,
+      views: 0,
+    });
+    expect(result.unchanged).toBeGreaterThan(0);
+  });
+});
