@@ -76,6 +76,12 @@ export class AuthService {
 
   constructor(@Inject(EngineService) private readonly engine: EngineService) {}
 
+  async issueSession(tenant: string, uid: number, name = 'Signup session'): Promise<IssuedToken> {
+    const handle = await this.engine.tenant(tenant);
+    await ensureAuthStore(handle.driver);
+    return handle.driver.transaction((tx) => this.insertToken(tx, tenant, uid, 'session', name, SESSION_TTL_MS));
+  }
+
   async provisionPassword(tenant: string, login: string, password: string): Promise<void> {
     this.validatePassword(password);
     const handle = await this.engine.tenant(tenant);
@@ -166,7 +172,7 @@ export class AuthService {
     const accountKey = 'login:' + tenant + ':' + login.toLowerCase();
     this.checkLoginRate('ip:' + clientKey, 30);
     this.checkLoginRate(accountKey, 5);
-    if (!this.engine.config.tenants.has(tenant)) {
+    if (!this.engine.hasTenant(tenant)) {
       await this.hashPassword(password, DUMMY_SALT);
       throw new UnauthorizedException('Invalid login or password');
     }
@@ -330,7 +336,7 @@ export class AuthService {
   async acceptInvitation(input: { invitationToken: string; name: string; password: string }, clientKey: string) {
     const { invitationToken } = input;
     const parts = /^nxi1\.([a-z0-9][a-z0-9_-]{0,62})\.([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43}$/.exec(invitationToken);
-    if (!parts || parts[0] !== invitationToken || !this.engine.config.tenants.has(parts[1])) throw invalidInvite();
+    if (!parts || parts[0] !== invitationToken || !this.engine.hasTenant(parts[1])) throw invalidInvite();
     const [, tenant, id] = parts;
     const db = await this.engine.tenant(tenant);
     await ensureAuthStore(db.driver);
@@ -483,7 +489,7 @@ export class AuthService {
     const match = /^nx1\.([a-z0-9][a-z0-9_-]{0,62})\.([A-Za-z0-9_-]{43})$/.exec(token);
     if (!match) throw new UnauthorizedException('Invalid bearer token');
     const tenantHint = match[1]!;
-    if (!this.engine.config.tenants.has(tenantHint)) throw new UnauthorizedException('Invalid bearer token');
+    if (!this.engine.hasTenant(tenantHint)) throw new UnauthorizedException('Invalid bearer token');
     const handle = await this.engine.tenant(tenantHint);
     await ensureAuthStore(handle.driver);
     const tokenHash = this.tokenHash(token);
@@ -706,7 +712,7 @@ export class AuthService {
     token: string, purpose: ChallengePurpose, clientKey: string, work: (context: ChallengeContext) => Promise<T>,
   ): Promise<T> {
     const match = /^nxm1\.([a-z0-9][a-z0-9_-]{0,62})\.([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.[A-Za-z0-9_-]{43}$/.exec(token);
-    if (!match || match[0] !== token || !this.engine.config.tenants.has(match[1])) throw invalidMfa();
+    if (!match || match[0] !== token || !this.engine.hasTenant(match[1])) throw invalidMfa();
     const [, tenant, id] = match;
     const db = await this.engine.tenant(tenant);
     await ensureAuthStore(db.driver);
