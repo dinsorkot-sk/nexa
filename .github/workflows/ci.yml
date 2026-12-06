@@ -1,12 +1,30 @@
 name: CI
 
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  concept-guard:
+    name: Engine concept guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-engine-concept.mjs
+
   checks:
+    name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,8 +32,50 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  e2e:
+    name: Playwright E2E
+    needs: [concept-guard, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @nexa/web exec playwright install --with-deps chromium
+      - run: pnpm build
+      - name: Start API
+        working-directory: apps/api
+        run: |
+          cp .env.example .env
+          nohup node dist/main.js > api.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:3001/health && exit 0
+            sleep 2
+          done
+          cat api.log
+          exit 1
+      - name: Run E2E
+        run: pnpm --filter @nexa/web test:e2e
+      - name: Upload artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+            apps/api/api.log
+          retention-days: 7

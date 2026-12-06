@@ -1007,7 +1007,8 @@ export class ButtonService {
       });
       if (kind === 'action' && !button) throw new AccessError(`Action '${ref}' is not a button of '${model}'`);
       await checkButtonGuard(env, model, ids, button?.guard);
-      if (kind === 'action' && model === 'x_sale_order' && ref === 'th_acc.order_invoice') {
+      // nexa-concept-allow: known debt V05-T0 — replace with a generic per-action "lock records first" flag.
+      if (kind === 'action' && model === 'x_sale_order' && ref === 'th_acc.order_invoice') { // nexa-concept-allow: V05-T0
         // This pack action inserts invoice rows referencing the orders before its transition locks
         // them. Lock the orders first to avoid competing FK key-share to update lock upgrades.
         await env.model('x_invoice').checkAccess('create');

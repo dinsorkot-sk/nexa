@@ -10,7 +10,8 @@
     "lint": "nx run-many -t lint",
     "typecheck": "nx run-many -t typecheck",
     "test": "nx run-many -t test",
-    "build": "nx run-many -t build"
+    "build": "nx run-many -t build",
+    "check:concept": "node scripts/check-engine-concept.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
