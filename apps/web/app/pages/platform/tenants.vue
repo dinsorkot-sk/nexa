@@ -154,28 +154,20 @@ function statusBadgeMeta(status: TenantStatus): { label: string; color: 'success
 </script>
 
 <template>
-  <UDashboardPanel id="platform-tenants">
-    <template #header>
-      <UDashboardNavbar title="Tenant Control Plane">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Refresh"
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading="loading"
-            @click="loadTenants()"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Tenant Control Plane</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Refresh"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="ghost"
+          :loading="loading"
+          @click="loadTenants()"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="unauthorizedError"
           color="warning"
@@ -345,9 +337,7 @@ function statusBadgeMeta(status: TenantStatus): { label: string; color: 'success
             </div>
           </template>
         </UCard>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <UModal
     v-model:open="statusModalOpen"

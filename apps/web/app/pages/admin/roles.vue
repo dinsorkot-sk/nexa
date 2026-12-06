@@ -536,26 +536,18 @@ async function commitPermissions() {
 </script>
 
 <template>
-  <UDashboardPanel id="admin-roles">
-    <template #header>
-      <UDashboardNavbar title="Roles & Access Control">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="New Role Group"
-            icon="i-lucide-plus"
-            color="primary"
-            @click="createGroupOpen = true"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Roles & Access Control</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="New Role Group"
+          icon="i-lucide-plus"
+          color="primary"
+          @click="createGroupOpen = true"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="pageError"
           color="error"
@@ -756,9 +748,7 @@ async function commitPermissions() {
             </UCard>
           </div>
         </template>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <!-- New Role Group Modal -->
   <UModal

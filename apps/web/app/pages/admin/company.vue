@@ -271,28 +271,20 @@ async function confirmApplyPack() {
 </script>
 
 <template>
-  <UDashboardPanel id="admin-company">
-    <template #header>
-      <UDashboardNavbar title="Company Setup & Starter Packs">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Refresh"
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading="loadingCompany || loadingPacks"
-            @click="loadCompany(); loadPacks()"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Company Setup & Starter Packs</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Refresh"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="ghost"
+          :loading="loadingCompany || loadingPacks"
+          @click="loadCompany(); loadPacks()"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="companyError"
           color="error"
@@ -504,9 +496,7 @@ async function confirmApplyPack() {
             </div>
           </template>
         </UCard>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <!-- Apply Pack Confirmation Modal -->
   <UModal

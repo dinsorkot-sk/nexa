@@ -192,28 +192,20 @@ async function applyPack(pack: PackSummary): Promise<void> {
 </script>
 
 <template>
-  <UDashboardPanel id="studio-marketplace">
-    <template #header>
-      <UDashboardNavbar title="Pack Marketplace">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Refresh"
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading="packsLoading || exportLoading"
-            @click="loadAll()"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Pack Marketplace</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Refresh"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="ghost"
+          :loading="packsLoading || exportLoading"
+          @click="loadAll()"
+        />
+      </div>
+    </div>
         <!-- Built-in Official Packs -->
         <UCard>
           <template #header>
@@ -411,6 +403,4 @@ async function applyPack(pack: PackSummary): Promise<void> {
           </div>
         </UCard>
       </div>
-    </template>
-  </UDashboardPanel>
 </template>
