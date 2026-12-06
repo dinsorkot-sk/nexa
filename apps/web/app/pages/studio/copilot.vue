@@ -290,34 +290,27 @@ async function applyPlan(): Promise<void> {
 </script>
 
 <template>
-  <UDashboardPanel id="studio-copilot">
-    <template #header>
-      <UDashboardNavbar title="Studio Copilot">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Studio Copilot</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Models & Fields"
+          to="/studio/models"
+          icon="i-lucide-database"
+          color="neutral"
+          variant="outline"
+        />
+      </div>
+    </div>
 
-        <template #right>
-          <UButton
-            label="Models & Fields"
-            to="/studio/models"
-            icon="i-lucide-database"
-            color="neutral"
-            variant="outline"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
-        <UCard>
-          <template #header>
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h1 class="text-base font-semibold">
-                  Describe your custom app
-                </h1>
+    <UCard>
+      <template #header>
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h2 class="text-base font-semibold">
+              Describe your custom app
+            </h2>
                 <p class="text-sm text-muted">
                   Generate a custom model, typed fields, list &amp; form views, and a workspace menu from plain English.
                 </p>
@@ -607,6 +600,4 @@ async function applyPlan(): Promise<void> {
           </UCard>
         </template>
       </div>
-    </template>
-  </UDashboardPanel>
 </template>

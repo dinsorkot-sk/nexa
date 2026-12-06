@@ -451,34 +451,26 @@ async function onResetUserPassword() {
 </script>
 
 <template>
-  <UDashboardPanel id="admin-users">
-    <template #header>
-      <UDashboardNavbar title="Users & Invitations">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Refresh"
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading="loading"
-            @click="loadData()"
-          />
-          <UButton
-            label="Invite User"
-            icon="i-lucide-user-plus"
-            color="primary"
-            @click="openInviteModal"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Users & Invitations</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Refresh"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="ghost"
+          :loading="loading"
+          @click="loadData()"
+        />
+        <UButton
+          label="Invite User"
+          icon="i-lucide-user-plus"
+          color="primary"
+          @click="openInviteModal"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="pageError"
           color="error"
@@ -731,9 +723,7 @@ async function onResetUserPassword() {
             </div>
           </div>
         </UCard>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <!-- Invite User Modal -->
   <UModal

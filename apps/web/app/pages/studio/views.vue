@@ -584,25 +584,20 @@ async function onCreateMenu() {
 </script>
 
 <template>
-  <UDashboardPanel id="studio-views">
-    <template #header>
-      <UDashboardNavbar title="Studio Views, Buttons & Menus">
-        <template #leading>
-          <UDashboardSidebarToggle />
-          <UButton
-            label="Models"
-            to="/studio/models"
-            icon="i-lucide-arrow-left"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Models"
+          to="/studio/models"
+          icon="i-lucide-arrow-left"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+        />
+        <h1 class="text-2xl font-semibold tracking-tight">Studio Views, Buttons & Menus</h1>
+      </div>
+    </div>
         <UAlert
           v-if="baseError"
           color="error"
@@ -1068,9 +1063,7 @@ async function onCreateMenu() {
             </div>
           </template>
         </UTabs>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <!-- Create Button Modal -->
   <UModal v-model:open="createButtonOpen" title="New Button" description="Create an ir.button record.">

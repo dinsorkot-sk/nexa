@@ -73,34 +73,26 @@ function formatUsageText(current: number, limit: number | null | undefined): str
 </script>
 
 <template>
-  <UDashboardPanel id="admin-billing">
-    <template #header>
-      <UDashboardNavbar title="Plan & Billing">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Refresh"
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading="pending"
-            @click="refresh()"
-          />
-          <UButton
-            label="Change Plan"
-            to="/pricing"
-            color="primary"
-            trailing-icon="i-lucide-arrow-right"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Plan & Billing</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Refresh"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="ghost"
+          :loading="pending"
+          @click="refresh()"
+        />
+        <UButton
+          label="Change Plan"
+          to="/pricing"
+          color="primary"
+          trailing-icon="i-lucide-arrow-right"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="error"
           color="error"
@@ -222,6 +214,4 @@ function formatUsageText(current: number, limit: number | null | undefined): str
           </template>
         </UCard>
       </div>
-    </template>
-  </UDashboardPanel>
 </template>

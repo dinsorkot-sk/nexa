@@ -516,41 +516,38 @@ async function onDiscardRevision(revId: number) {
 </script>
 
 <template>
-  <UDashboardPanel id="studio-model-detail">
-    <template #header>
-      <UDashboardNavbar :title="currentModel?.description ? `${modelName} (${currentModel.description})` : modelName">
-        <template #leading>
-          <UDashboardSidebarToggle />
-          <UButton
-            label="Models"
-            to="/studio/models"
-            icon="i-lucide-arrow-left"
-            color="neutral"
-            variant="ghost"
-            size="sm"
-          />
-        </template>
+  <div class="max-w-6xl space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2 min-w-0">
+        <UButton
+          label="Models"
+          to="/studio/models"
+          icon="i-lucide-arrow-left"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+        />
+        <h1 class="text-2xl font-semibold tracking-tight truncate">
+          {{ currentModel?.description ? `${modelName} (${currentModel.description})` : modelName }}
+        </h1>
+      </div>
 
-        <template #right>
-          <UButton
-            label="Revisions"
-            icon="i-lucide-history"
-            color="neutral"
-            variant="outline"
-            @click="revisionsOpen = true"
-          />
-          <UButton
-            label="Add Field"
-            icon="i-lucide-plus"
-            color="primary"
-            @click="openAddFieldModal"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="p-6 max-w-6xl space-y-6">
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Revisions"
+          icon="i-lucide-history"
+          color="neutral"
+          variant="outline"
+          @click="revisionsOpen = true"
+        />
+        <UButton
+          label="Add Field"
+          icon="i-lucide-plus"
+          color="primary"
+          @click="openAddFieldModal"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="error"
           color="error"
@@ -740,9 +737,7 @@ async function onDiscardRevision(revId: number) {
             </template>
           </UCard>
         </template>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <!-- Add Field Modal -->
   <UModal

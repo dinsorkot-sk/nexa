@@ -137,33 +137,25 @@ async function onCreateModel() {
 </script>
 
 <template>
-  <UDashboardPanel id="studio-models">
-    <template #header>
-      <UDashboardNavbar title="Studio Models">
-        <template #leading>
-          <UDashboardSidebarToggle />
-        </template>
-
-        <template #right>
-          <UButton
-            label="Views & Menus"
-            to="/studio/views"
-            icon="i-lucide-layout-template"
-            color="neutral"
-            variant="outline"
-          />
-          <UButton
-            label="New Model"
-            icon="i-lucide-plus"
-            color="primary"
-            @click="openCreateModal"
-          />
-        </template>
-      </UDashboardNavbar>
-    </template>
-
-    <template #body>
-      <div class="space-y-6">
+  <div class="space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">Studio Models</h1>
+      <div class="flex items-center gap-2">
+        <UButton
+          label="Views & Menus"
+          to="/studio/views"
+          icon="i-lucide-layout-template"
+          color="neutral"
+          variant="outline"
+        />
+        <UButton
+          label="New Model"
+          icon="i-lucide-plus"
+          color="primary"
+          @click="openCreateModal"
+        />
+      </div>
+    </div>
         <UAlert
           v-if="error"
           color="error"
@@ -277,9 +269,7 @@ async function onCreateModel() {
             </UCard>
           </div>
         </template>
-      </div>
-    </template>
-  </UDashboardPanel>
+  </div>
 
   <UModal
     v-model:open="createModalOpen"

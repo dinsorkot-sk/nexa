@@ -19,6 +19,12 @@ const bus = useBus();
 const toast = useToast();
 const { tenant } = useTenantResolver();
 
+useHead({
+  htmlAttrs: {
+    class: 'overflow-hidden print:overflow-visible',
+  },
+});
+
 const sidebarOpen = ref(false);
 const commandPaletteOpen = ref(false);
 const companyNames = ref<Record<number, string>>({});
