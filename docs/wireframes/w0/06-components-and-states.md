@@ -30,3 +30,10 @@ Follow [team/UX-STANDARD.md](../../team/UX-STANDARD.md) on every user-facing scr
 - **Errors (403 / 422):** Use `UAlert` with plain-language message; **preserve all unsaved form inputs** on `422` validation/expression errors.
 - **Confirmations:** Require `UModal` confirmation for destructive/irreversible actions (delete, elevated permission changes, invoice posting/reversal, reconciliation, starter-pack apply, API key revocation).
 - **Accessibility:** Target WCAG 2.2 AA; visible labels, logical keyboard focus order, never communicate status by color alone (always pair text + `UBadge`).
+
+## 4. Localization & Formatting (`app/composables/useFormatters.ts`)
+
+Shared formatter composable used across List, Form, Reconciliation, and Portal views (per [team/UX-STANDARD.md](../../team/UX-STANDARD.md)):
+- **Currency / Money:** `formatMoney(value, currency = 'THB')` using `Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })` + currency code/symbol.
+- **Dates:** `formatDate(isoDate)` displaying `YYYY-MM-DD` (matching API `date` strings) or Thai localized format when specified, without timezone shift bugs.
+- **Numbers / Tax ID:** `formatNumber(value)` and 13-digit Thai Tax ID display helper (`X-XXXX-XXXXX-XX-X` or raw 13 digits in edit inputs).
