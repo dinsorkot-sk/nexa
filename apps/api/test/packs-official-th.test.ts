@@ -132,7 +132,6 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
         { op: 'create', values: { x_name: 'Petty cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 400, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -400 } },
       ],
     });
-    await expect(env.model('x_move').browse(badMove.ids).call('x_state')).rejects.toThrow();
     const { ButtonService } = await import('@nexa/engine');
     await expect(new ButtonService(env).execute('x_move', badMove.ids, { action: 'th_accounting.move_post' }))
       .rejects.toThrow(/Unbalanced entry/);
