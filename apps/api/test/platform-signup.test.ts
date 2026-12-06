@@ -122,6 +122,7 @@ describe('platform tenant signup & lifecycle', () => {
       status: 'active',
       limits: { users: 25, companies: 5 },
       usage: { users: 1, companies: 1 },
+      license: expect.objectContaining({ source: 'saas_plan', holder: 'Alice Admin', inGracePeriod: false }),
     });
 
     const loginRes = await request('POST', 'auth/login', {
