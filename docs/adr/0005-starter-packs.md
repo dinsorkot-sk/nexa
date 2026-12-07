@@ -51,11 +51,12 @@ metadata and records, not code, so it should stay within the no-code surfaces AD
 
 ## Amendment (2026-12-07): model expressions in packs
 
-Packs may also include an `expressions` step for a tenant-created custom model. It uses the same
-NX-Expr `onchange` and `constraints` definitions as Studio, validates that referenced fields exist,
-and replaces the model's complete hook set. Re-applying an expressions step restores the pack's
-definitions and overwrites hooks changed separately in Studio. This is idempotent, does not add an
-uninstall path, and is documented in `apps/api/packs/README.md`.
+Packs may also include an `expressions` step for a custom model that the same pack declares with a
+`model` step. It uses the same NX-Expr `onchange` and `constraints` definitions as Studio and
+validates that referenced fields exist. It merges by key: the pack owns only the onchange fields and
+constraint names it lists, so re-applying restores those entries and keeps hooks added in Studio or
+by another pack. This is idempotent, does not add an uninstall path, and is documented in
+`apps/api/packs/README.md`.
 
 ## Consequences
 

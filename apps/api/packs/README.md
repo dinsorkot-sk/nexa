@@ -83,7 +83,7 @@ Special values, usable anywhere inside `values` and `target`:
 External ids are stored as `pack_<name>.<id>`, and per-company records as `pack_<name>_c<company>.<id>`.
 
 `expressions` uses the same NX-Expr onchange and constraint definitions as Studio. The model must be
-a custom model created by the tenant, and referenced fields are validated when the pack is applied.
-This step replaces the model's entire onchange/constraint hook set; re-applying the pack therefore
-overwrites hook edits made separately in Studio. Omit `onchange` or `constraints` to clear that part
-of the hook set. The step is idempotent and never removes records or fields.
+a custom model declared by a `model` step of the same pack, and referenced fields are validated when
+the pack is applied. The step merges by key: the pack owns only the onchange fields and constraint
+names it lists, and re-applying it restores those entries while keeping hooks added in Studio or by
+another pack. The step is idempotent and never removes hooks, records or fields.
