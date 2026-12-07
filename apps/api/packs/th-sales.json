@@ -1,7 +1,7 @@
 {
   "name": "th_sales",
-  "version": "1.0.0",
-  "freshFrom": "1.0.0",
+  "version": "1.1.0",
+  "freshFrom": "1.1.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
   "modules": ["base"],
@@ -134,7 +134,7 @@
     { "field": { "model": "x_product", "name": "x_tax_id", "type": "many2one", "comodel": "x_tax", "label": "Customer Tax" } },
     { "field": { "model": "x_product", "name": "x_list_price", "type": "float", "label": "Base Price", "default": 0 } },
     { "field": { "model": "x_product", "name": "x_price_extra", "type": "float", "label": "Variant Price Extra", "default": 0 } },
-    { "field": { "model": "x_product", "name": "x_effective_price", "type": "float", "label": "Effective Price", "store": true, "computeExpr": "round((x_list_price or 0) + (x_price_extra or 0), 2)" } },
+    { "field": { "model": "x_product", "name": "x_effective_price", "type": "float", "label": "Effective Price", "store": true, "computeExpr": "round((x_template_id.x_list_price or x_list_price or 0) + (x_price_extra or 0), 2)" } },
     { "field": { "model": "x_product", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
     { "field": { "model": "x_product", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
     { "recName": { "model": "x_product", "field": "x_name" } },
@@ -161,6 +161,8 @@
     },
     { "field": { "model": "x_pricelist_item", "name": "x_pricelist_id", "type": "many2one", "comodel": "x_pricelist", "label": "Pricelist", "required": true, "ondelete": "cascade" } },
     { "field": { "model": "x_pricelist_item", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product Variant" } },
+    { "field": { "model": "x_pricelist_item", "name": "x_product_tmpl_id", "type": "many2one", "comodel": "x_product_template", "label": "Product Template" } },
+    { "field": { "model": "x_pricelist_item", "name": "x_sequence", "type": "integer", "label": "Priority", "default": 10 } },
     { "field": { "model": "x_pricelist_item", "name": "x_min_qty", "type": "float", "label": "Min. Quantity", "default": 1 } },
     {
       "field": {
@@ -297,13 +299,25 @@
         "name": "x_name",
         "type": "char",
         "label": "Description",
-        "required": true
+        "required": false
       }
     },
     { "field": { "model": "x_sale_order_line", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product" } },
     { "field": { "model": "x_sale_order_line", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "UoM" } },
     { "field": { "model": "x_sale_order_line", "name": "x_tax_id", "type": "many2one", "comodel": "x_tax", "label": "Tax" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_tax_rate", "type": "float", "label": "Tax %", "default": 7 } },
+    { "field": { "model": "x_sale_order_line", "name": "x_tax_rate", "type": "float", "label": "Tax % Snapshot", "default": 0 } },
+    { "field": { "model": "x_sale_order_line", "name": "x_tax_price_include", "type": "boolean", "label": "Tax Included Snapshot", "default": false } },
+    { "field": { "model": "x_sale_order_line", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_price_manual", "type": "boolean", "label": "Manual Price", "default": false } },
+    { "field": { "model": "x_sale_order_line", "name": "x_product_tax_auto", "type": "boolean", "label": "Product Tax Default", "default": false } },
+    { "field": { "model": "x_sale_order_line", "name": "x_company_key", "type": "integer", "label": "Company Key", "store": true, "computeExpr": "x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_order_company_key", "type": "integer", "label": "Order Company Key", "store": true, "computeExpr": "x_order_id.x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_pricelist_company_key", "type": "integer", "label": "Pricelist Company Key", "store": true, "computeExpr": "x_order_id.x_pricelist_id.x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_product_company_key", "type": "integer", "label": "Product Company Key", "store": true, "computeExpr": "x_product_id.x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_tax_company_key", "type": "integer", "label": "Tax Company Key", "store": true, "computeExpr": "x_tax_id.x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_uom_company_key", "type": "integer", "label": "UoM Company Key", "store": true, "computeExpr": "x_uom_id.x_company_id.id" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_product_uom_category_key", "type": "char", "label": "Product UoM Category Key", "store": true, "computeExpr": "x_product_id.x_uom_id.x_category" } },
+    { "field": { "model": "x_sale_order_line", "name": "x_line_uom_category_key", "type": "char", "label": "Line UoM Category Key", "store": true, "computeExpr": "x_uom_id.x_category" } },
     {
       "field": {
         "model": "x_sale_order_line",
@@ -338,7 +352,7 @@
         "type": "float",
         "label": "Subtotal",
         "store": true,
-        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0) * (1 - (x_discount or 0) / 100), 2)"
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0) * (1 - (x_discount or 0) / 100) * (x_tax_price_include ? 100 / (100 + (x_tax_rate or 0)) : 1), 2)"
       }
     },
     {
@@ -348,7 +362,7 @@
         "type": "float",
         "label": "Tax Amount",
         "store": true,
-        "computeExpr": "round((x_price_subtotal or 0) * ((x_tax_id.id != null ? x_tax_id.x_amount : (x_tax_rate or 0)) / 100), 2)"
+        "computeExpr": "x_tax_price_include ? round(round((x_qty or 0) * (x_price_unit or 0) * (1 - (x_discount or 0) / 100), 2) - (x_price_subtotal or 0), 2) : round((x_price_subtotal or 0) * ((x_tax_rate or 0) / 100), 2)"
       }
     },
     {
@@ -405,6 +419,22 @@
         "aggregator": "sum",
         "store": true,
         "computeExpr": "round((x_amount_untaxed or 0) + (x_amount_tax or 0), 2)"
+      }
+    },
+    {
+      "expressions": {
+        "model": "x_sale_order_line",
+        "onchange": {
+          "x_product_id": "[['x_name', x_product_id.x_name], ['x_uom_id', x_product_id.x_uom_id], ['x_tax_id', x_product_id.x_tax_id], ['x_tax_rate', x_product_id.x_tax_id != null ? x_product_id.x_tax_id.x_amount : 0], ['x_tax_price_include', x_product_id.x_tax_id != null ? x_product_id.x_tax_id.x_price_include : false]]"
+        },
+        "constraints": [
+          { "name": "x_line_company", "expression": "x_company_key == x_order_company_key", "fields": ["x_company_key", "x_order_company_key"], "message": "Sales order line must belong to the order company" },
+          { "name": "x_pricelist_company", "expression": "not x_pricelist_company_key or x_pricelist_company_key == x_order_company_key", "fields": ["x_pricelist_company_key", "x_order_company_key"], "message": "Pricelist must belong to the order company" },
+          { "name": "x_product_company", "expression": "not x_product_company_key or x_product_company_key == x_order_company_key", "fields": ["x_product_company_key", "x_order_company_key"], "message": "Product must belong to the order company" },
+          { "name": "x_tax_company", "expression": "not x_tax_company_key or x_tax_company_key == x_order_company_key", "fields": ["x_tax_company_key", "x_order_company_key"], "message": "Tax must belong to the order company" },
+          { "name": "x_uom_company", "expression": "not x_uom_company_key or x_uom_company_key == x_order_company_key", "fields": ["x_uom_company_key", "x_order_company_key"], "message": "Unit of measure must belong to the order company" },
+          { "name": "x_uom_category", "expression": "not x_product_uom_category_key or not x_line_uom_category_key or x_product_uom_category_key == x_line_uom_category_key", "fields": ["x_product_uom_category_key", "x_line_uom_category_key"], "message": "Product and sales unit must use the same unit category" }
+        ]
       }
     },
     {
@@ -616,14 +646,44 @@
     },
     {
       "record": {
+        "id": "action_line_sync",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.line_sync",
+          "name": "Copy product defaults and apply pricelist",
+          "model_name": "x_sale_order_line",
+          "type": "script",
+          "code": "const lines = env.model('x_sale_order_line').search([['id', 'in', records.ids]], { fields: ['x_order_id', 'x_product_id', 'x_name', 'x_uom_id', 'x_tax_id', 'x_tax_rate', 'x_tax_price_include', 'x_qty', 'x_price_unit', 'x_discount', 'x_price_manual', 'x_product_tax_auto'] });\nfor (const line of lines) { if (!line.x_product_id) continue; const [product] = env.model('x_product').search([['id', '=', line.x_product_id]], { fields: ['x_name', 'x_template_id', 'x_effective_price', 'x_uom_id', 'x_tax_id'] }); if (!product) continue; const [order] = env.model('x_sale_order').search([['id', '=', line.x_order_id]], { fields: ['x_pricelist_id'] }); let taxId = line.x_tax_id; if (line.x_product_tax_auto || !taxId) taxId = product.x_tax_id; const [tax] = taxId ? env.model('x_tax').search([['id', '=', taxId]], { fields: ['x_amount', 'x_price_include'] }) : []; const [baseUom] = product.x_uom_id ? env.model('x_uom').search([['id', '=', product.x_uom_id]], { fields: ['x_factor'] }) : []; const [lineUom] = line.x_uom_id || product.x_uom_id ? env.model('x_uom').search([['id', '=', line.x_uom_id || product.x_uom_id]], { fields: ['x_factor'] }) : []; const ratio = (lineUom ? lineUom.x_factor : 1) / (baseUom ? baseUom.x_factor : 1); const vals = { x_name: line.x_name || product.x_name, x_uom_id: line.x_uom_id || product.x_uom_id || null, x_tax_id: taxId || null, x_tax_rate: tax ? tax.x_amount : 0, x_tax_price_include: tax ? !!tax.x_price_include : false, x_product_tax_auto: !!(!line.x_tax_id || line.x_product_tax_auto) }; if (!line.x_price_manual) { let price = product.x_effective_price || 0; let discount = 0; if (order && order.x_pricelist_id) { const list = env.model('x_pricelist').search([['id', '=', order.x_pricelist_id]], { fields: ['x_discount_percent'] })[0]; let rule = env.model('x_pricelist_item').search([['x_pricelist_id', '=', order.x_pricelist_id], ['x_product_id', '=', line.x_product_id], ['x_min_qty', '<=', line.x_qty || 1]], { fields: ['x_compute_price', 'x_fixed_price', 'x_percent_discount'], order: 'x_sequence asc,x_min_qty desc,id asc', limit: 1 })[0]; if (!rule && product.x_template_id) rule = env.model('x_pricelist_item').search([['x_pricelist_id', '=', order.x_pricelist_id], ['x_product_tmpl_id', '=', product.x_template_id], ['x_min_qty', '<=', line.x_qty || 1]], { fields: ['x_compute_price', 'x_fixed_price', 'x_percent_discount'], order: 'x_sequence asc,x_min_qty desc,id asc', limit: 1 })[0]; if (!rule) rule = env.model('x_pricelist_item').search([['x_pricelist_id', '=', order.x_pricelist_id], ['x_product_id', '=', false], ['x_product_tmpl_id', '=', false], ['x_min_qty', '<=', line.x_qty || 1]], { fields: ['x_compute_price', 'x_fixed_price', 'x_percent_discount'], order: 'x_sequence asc,x_min_qty desc,id asc', limit: 1 })[0]; if (rule) { if (rule.x_compute_price === 'fixed') price = rule.x_fixed_price; else discount = rule.x_percent_discount || 0; } else discount = list ? list.x_discount_percent || 0 : 0; } vals.x_price_unit = Math.round(price * ratio * 100) / 100; vals.x_discount = discount; } env.model('x_sale_order_line').write([line.id], vals); }"
+        }
+      }
+    },
+    { "record": { "id": "automation_line_create", "model": "ir.automation", "values": { "key": "th_sales.line_create", "name": "Sales line defaults and price", "model_name": "x_sale_order_line", "trigger": "on_create", "action": "th_sales.line_sync" } } },
+    { "record": { "id": "automation_line_change", "model": "ir.automation", "values": { "key": "th_sales.line_change", "name": "Reapply price when product, quantity or UoM changes", "model_name": "x_sale_order_line", "trigger": "on_change_fields", "trigger_field_names": "x_product_id,x_qty,x_uom_id,x_tax_id", "action": "th_sales.line_sync" } } },
+    { "record": { "id": "lifecycle_sale_order", "model": "ir.lifecycle", "values": { "model": "x_sale_order", "state_field": "x_state", "initial_state": "draft", "locks": [{ "states": ["sale", "done"], "writable": [], "unlink": false, "frozen_children": ["x_line_ids"] }] } } },
+    {
+      "record": {
+        "id": "transition_order_confirm",
+        "model": "ir.transition",
+        "values": { "model": "x_sale_order", "key": "confirm", "name": "Confirm Sales Order", "from": ["draft", "sent"], "to": "sale", "already": "skip", "effects": [] }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_order_cancel",
+        "model": "ir.transition",
+        "values": { "model": "x_sale_order", "key": "cancel", "name": "Cancel Sales Order", "from": ["draft", "sent", "sale"], "to": "cancel", "already": "skip", "effects": [] }
+      }
+    },
+    {
+      "record": {
         "id": "action_order_confirm",
         "model": "ir.actions.server",
         "values": {
           "key": "th_sales.confirm",
           "name": "Confirm",
           "model_name": "x_sale_order",
-          "type": "update_record",
-          "values_json": { "$jsonText": { "x_state": "'sale'" } }
+          "type": "transition",
+          "transition": "confirm"
         }
       }
     },
@@ -635,8 +695,8 @@
           "key": "th_sales.cancel",
           "name": "Cancel",
           "model_name": "x_sale_order",
-          "type": "update_record",
-          "values_json": { "$jsonText": { "x_state": "'cancel'" } }
+          "type": "transition",
+          "transition": "cancel"
         }
       }
     },
@@ -867,6 +927,7 @@
             { "tag": "field", "attrs": { "name": "x_qty" } },
             { "tag": "field", "attrs": { "name": "x_uom_id" } },
             { "tag": "field", "attrs": { "name": "x_price_unit" } },
+            { "tag": "field", "attrs": { "name": "x_price_manual" } },
             { "tag": "field", "attrs": { "name": "x_discount" } },
             { "tag": "field", "attrs": { "name": "x_tax_id" } },
             { "tag": "field", "attrs": { "name": "x_price_subtotal" } },

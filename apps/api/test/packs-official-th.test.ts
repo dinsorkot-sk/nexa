@@ -336,16 +336,17 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     const order = await env.model('x_sale_order').create({
       x_partner_id: partner,
       x_user_id: users.ids[0] ?? null,
+      x_company_id: mainCompanyId,
       x_pricelist_id: vip.id,
       x_line_ids: [
-        { op: 'create', values: { x_product_id: variant!.id, x_name: 'Hoodie L', x_qty: 2, x_uom_id: unitUom.id, x_price_unit: 500, x_tax_id: vat7.id } },
-        { op: 'create', values: { x_name: 'Export Service', x_qty: 1, x_uom_id: unitUom.id, x_price_unit: 1000, x_tax_id: vat0.id } },
+        { op: 'create', values: { x_product_id: variant!.id, x_name: 'Hoodie L', x_qty: 2, x_uom_id: unitUom.id, x_price_unit: 500, x_tax_id: vat7.id, x_company_id: mainCompanyId } },
+        { op: 'create', values: { x_name: 'Export Service', x_qty: 1, x_uom_id: unitUom.id, x_price_unit: 1000, x_tax_id: vat0.id, x_company_id: mainCompanyId } },
       ],
     });
     const [savedOrder] = await order.read(['x_amount_untaxed', 'x_amount_tax', 'x_amount_total']);
-    // Line 1: 2 * 500 = 1000, tax 7% = 70; Line 2: 1 * 1000 = 1000, tax 0% = 0
-    expect(savedOrder?.x_amount_untaxed).toBeCloseTo(2000, 2);
-    expect(savedOrder?.x_amount_tax).toBeCloseTo(70, 2);
-    expect(savedOrder?.x_amount_total).toBeCloseTo(2070, 2);
+    // VIP fixed price: 2 * 495 = 990, tax 7% = 69.30; Line 2: 1 * 1000, tax 0%.
+    expect(savedOrder?.x_amount_untaxed).toBeCloseTo(1990, 2);
+    expect(savedOrder?.x_amount_tax).toBeCloseTo(69.3, 2);
+    expect(savedOrder?.x_amount_total).toBeCloseTo(2059.3, 2);
   });
 });
