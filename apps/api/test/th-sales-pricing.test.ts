@@ -199,6 +199,20 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     expect((await lines.read(['x_price_unit', 'x_discount']))[0]).toMatchObject({ x_price_unit: 100, x_discount: 15 });
   });
 
+  it('prices a discount-only line and resets a manual price when the product changes', async () => {
+    const env = root();
+    const [first] = (await product(env, { name: 'First Product', company: companyA, price: 100, uom: unitA, tax: vat7A })).ids;
+    const [second] = (await product(env, { name: 'Second Product', company: companyA, price: 40, uom: unitA, tax: vat7A })).ids;
+    const discountOnly = await orderWithLine({ x_product_id: first, x_uom_id: unitA, x_qty: 1, x_discount: 5 });
+    expect(discountOnly.line).toMatchObject({ x_price_unit: 100, x_discount: 5 });
+
+    const { env: sales, line } = await orderWithLine({ x_product_id: first, x_uom_id: unitA, x_qty: 1, x_price_unit: 80 });
+    expect(line).toMatchObject({ x_price_unit: 80, x_name: 'First Product' });
+    const lines = sales.model('x_sale_order_line').browse(line.id as number);
+    await lines.write({ x_product_id: second });
+    expect((await lines.read(['x_price_unit', 'x_name']))[0]).toMatchObject({ x_price_unit: 40, x_name: 'Second Product' });
+  });
+
   it('compares the pricelist minimum quantity in the product base unit', async () => {
     const env = root();
     const [productId] = (await product(env, { name: 'Bulk Unit', company: companyA, price: 10, uom: unitA, tax: vat7A })).ids;

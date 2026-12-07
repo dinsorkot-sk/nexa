@@ -87,3 +87,5 @@ a custom model declared by a `model` step of the same pack, and referenced field
 the pack is applied. The step merges by key: the pack owns only the onchange fields and constraint
 names it lists, and re-applying it restores those entries while keeping hooks added in Studio or by
 another pack. The step is idempotent and never removes hooks, records or fields.
+Ownership is by model name and hook key: a Studio hook with the same onchange field or constraint name
+is overwritten on re-apply, and a hook dropped from a later pack version stays until removed in Studio.
