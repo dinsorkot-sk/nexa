@@ -304,4 +304,48 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     const [updated] = await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).read(['x_is_reconciled']);
     expect(updated?.x_is_reconciled).toBe(true);
   });
+
+  it('supports products, variants, pricelists, UoM, and per-line taxes in th_sales (V06-T1)', async () => {
+    const env = handle.env({ uid: 1 });
+    const uoms = await env.model('x_uom').searchRead([['x_company_id', '=', mainCompanyId]], ['x_name', 'x_factor']);
+    expect(uoms.map((u) => u.x_name)).toEqual(expect.arrayContaining(['Units', 'Dozen', 'Box (10)', 'kg', 'Hour']));
+
+    const taxes = await env.model('x_tax').searchRead([['x_company_id', '=', mainCompanyId]], ['x_name', 'x_amount']);
+    const vat7 = taxes.find((t) => t.x_amount === 7)!;
+    const vat0 = taxes.find((t) => t.x_name === 'VAT 0% (Export)')!;
+
+    const pricelists = await env.model('x_pricelist').searchRead([['x_company_id', '=', mainCompanyId]], ['x_name', 'x_discount_percent']);
+    const vip = pricelists.find((p) => p.x_discount_percent === 10)!;
+
+    const unitUom = uoms.find((u) => u.x_name === 'Units')!;
+    const tmpl = await env.model('x_product_template').create({
+      x_name: 'Nexa Hoodie', x_type: 'product', x_list_price: 500, x_uom_id: unitUom.id, x_tax_id: vat7.id,
+      x_variant_ids: [
+        { op: 'create', values: { x_name: 'Nexa Hoodie (L / Navy)', x_sku: 'HD-L-NV', x_variant_attrs: 'Size: L, Color: Navy', x_uom_id: unitUom.id, x_tax_id: vat7.id, x_list_price: 500, x_price_extra: 50 } },
+      ],
+    });
+    const [variant] = await env.model('x_product').searchRead([['x_template_id', '=', tmpl.ids[0]]], ['x_effective_price']);
+    expect(variant?.x_effective_price).toBeCloseTo(550, 2);
+
+    await env.model('x_pricelist_item').create({
+      x_pricelist_id: vip.id, x_product_id: variant!.id, x_min_qty: 1, x_compute_price: 'fixed', x_fixed_price: 495,
+    });
+
+    const partner = (await env.model('res.partner').create({ name: 'Retail Buyer' })).ids[0]!;
+    const users = await env.model('res.users').search([], { limit: 1 });
+    const order = await env.model('x_sale_order').create({
+      x_partner_id: partner,
+      x_user_id: users.ids[0] ?? null,
+      x_pricelist_id: vip.id,
+      x_line_ids: [
+        { op: 'create', values: { x_product_id: variant!.id, x_name: 'Hoodie L', x_qty: 2, x_uom_id: unitUom.id, x_price_unit: 500, x_tax_id: vat7.id } },
+        { op: 'create', values: { x_name: 'Export Service', x_qty: 1, x_uom_id: unitUom.id, x_price_unit: 1000, x_tax_id: vat0.id } },
+      ],
+    });
+    const [savedOrder] = await order.read(['x_amount_untaxed', 'x_amount_tax', 'x_amount_total']);
+    // Line 1: 2 * 500 = 1000, tax 7% = 70; Line 2: 1 * 1000 = 1000, tax 0% = 0
+    expect(savedOrder?.x_amount_untaxed).toBeCloseTo(2000, 2);
+    expect(savedOrder?.x_amount_tax).toBeCloseTo(70, 2);
+    expect(savedOrder?.x_amount_total).toBeCloseTo(2070, 2);
+  });
 });
