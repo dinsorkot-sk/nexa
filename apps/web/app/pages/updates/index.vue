@@ -37,6 +37,26 @@ const categoryFilters = computed<{ key: 'all' | ChangelogEntry['category']; labe
 
 const entries: ChangelogEntry[] = [
   {
+    id: 'v0.5.0',
+    category: 'packs',
+    version: 'v0.5.0',
+    title: 'v0.5: Accounting Core, Thai Tax Reports & Bank Reconciliation',
+    description: 'ยกระดับระบบบัญชีไทยแบบ Data-only ครบวงจร ทั้งผังบัญชี สมุดรายวัน วันปิดงวด ปีบัญชี งบการเงิน ภ.พ.30 / ภ.ง.ด.3/53 และนำเข้า statement ธนาคาร',
+    date: '2026-12-07',
+    badge: {
+      label: 'Latest · v0.5.0',
+      color: 'primary',
+      variant: 'subtle',
+    },
+    highlights: [
+      'ผังบัญชี SME ไทย 14 บัญชี, สมุดรายวัน 5 เล่ม (SAL/PUR/BNK/CSH/MISC), เลขที่เอกสาร JE/BILL, วันปิดงวด (ir.date.lock) และปีบัญชี (x_fiscal_year)',
+      'รายงานการเงินและภาษีไทย: งบทดลอง, งบกำไรขาดทุน, งบดุล, รายงานภาษีซื้อ-ขาย (ภ.พ.30) และรายงานภาษีหัก ณ ที่จ่าย (ภ.ง.ด.3 / ภ.ง.ด.53)',
+      'นำเข้า Bank Statement (CSV) และจับคู่กระทบยอดในหน้า Reconciliation (/app/reconciliation)',
+      'CI Gate ครบชุด: Engine Concept Guard, Lint/Typecheck/Test/Build และ Playwright E2E',
+    ],
+    to: '/app/reconciliation',
+  },
+  {
     id: 'v1.0.0-rc.4',
     category: 'web',
     version: 'v1.0.0-rc.4',
@@ -44,8 +64,8 @@ const entries: ChangelogEntry[] = [
     description: 'เพิ่มหน้าคู่มือการใช้งานฉบับสมบูรณ์ พร้อมแก้ไขปัญหา vertical scrollbar ซ้อนกันและปุ่ม sidebar toggle ซ้ำใน App Shell',
     date: '2026-12-06',
     badge: {
-      label: 'Latest · v1.0.0-rc.4',
-      color: 'primary',
+      label: 'v1.0.0-rc.4',
+      color: 'neutral',
       variant: 'subtle',
     },
     highlights: [
