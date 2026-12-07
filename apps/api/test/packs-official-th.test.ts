@@ -102,4 +102,81 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       await e2.onApplicationShutdown();
     }
   }, 120_000);
+
+  it('supports accounting core: COA, journals, double-entry posting, lock dates, and fiscal years', async () => {
+    const env = handle.env({ uid: 1 });
+    const [company] = await env.model('res.company').browse([mainCompanyId]).read(['currency_id']);
+    const currencyId = company!.currency_id as number;
+
+    const accounts = await env.model('x_account').searchRead([['x_company_id', '=', mainCompanyId]], ['x_code', 'x_type']);
+    expect(accounts.length).toBeGreaterThanOrEqual(14);
+    expect(accounts.map((a) => a.x_code)).toEqual(expect.arrayContaining(['1100', '1110', '1120', '2100', '3100', '4100', '5100', '5200']));
+
+    const journals = await env.model('x_journal').searchRead([['x_company_id', '=', mainCompanyId]], ['x_code', 'x_type']);
+    expect(journals.map((j) => j.x_code)).toEqual(expect.arrayContaining(['SAL', 'PUR', 'BNK', 'CSH', 'MISC']));
+
+    const miscJournal = journals.find((j) => j.x_code === 'MISC')!;
+    const cashAcc = accounts.find((a) => a.x_code === '1100')!;
+    const expAcc = accounts.find((a) => a.x_code === '5200')!;
+
+    // Unbalanced journal entry must be rejected
+    const badMove = await env.model('x_move').create({
+      x_move_type: 'entry',
+      x_company_id: mainCompanyId,
+      x_currency_id: currencyId,
+      x_company_currency_id: currencyId,
+      x_journal_id: miscJournal.id,
+      x_date: '2026-07-05',
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'Office supplies', x_account_id: expAcc.id, x_debit: 500, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 500 } },
+        { op: 'create', values: { x_name: 'Petty cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 400, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -400 } },
+      ],
+    });
+    const { ButtonService } = await import('@nexa/engine');
+    await expect(new ButtonService(env).execute('x_move', badMove.ids, { action: 'th_accounting.move_post' }))
+      .rejects.toThrow(/Unbalanced entry/);
+
+    // Lock dates: hard lock 2026-06-30 blocks posting 2026-06-15, allows 2026-07-05
+    await env.model('res.company').browse([mainCompanyId]).write({ x_fiscalyear_lock_date: '2026-06-30' });
+    const lockedMove = await env.model('x_move').create({
+      x_move_type: 'entry',
+      x_company_id: mainCompanyId,
+      x_currency_id: currencyId,
+      x_company_currency_id: currencyId,
+      x_journal_id: miscJournal.id,
+      x_date: '2026-06-15',
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'Old expense', x_account_id: expAcc.id, x_debit: 100, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 100 } },
+        { op: 'create', values: { x_name: 'Old cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 100, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -100 } },
+      ],
+    });
+    await expect(new ButtonService(env).execute('x_move', lockedMove.ids, { action: 'th_accounting.move_post' }))
+      .rejects.toThrow(/lock/i);
+
+    const okMove = await env.model('x_move').create({
+      x_move_type: 'entry',
+      x_company_id: mainCompanyId,
+      x_currency_id: currencyId,
+      x_company_currency_id: currencyId,
+      x_journal_id: miscJournal.id,
+      x_date: '2026-07-05',
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'Office supplies', x_account_id: expAcc.id, x_debit: 500, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 500 } },
+        { op: 'create', values: { x_name: 'Petty cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 500, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -500 } },
+      ],
+    });
+    await new ButtonService(env).execute('x_move', okMove.ids, { action: 'th_accounting.move_post' });
+    const [posted] = await okMove.read(['x_name', 'x_state']);
+    expect(posted?.x_state).toBe('posted');
+    expect(posted?.x_name).toMatch(/^JE\//);
+
+    // Fiscal year lifecycle: open -> closed -> open
+    const fy = await env.model('x_fiscal_year').create({
+      x_name: 'FY 2026', x_date_from: '2026-01-01', x_date_to: '2026-12-31', x_company_id: mainCompanyId,
+    });
+    await new ButtonService(env).execute('x_fiscal_year', fy.ids, { action: 'th_accounting.fiscal_year_close' });
+    expect((await fy.read(['x_state']))[0]?.x_state).toBe('closed');
+    await new ButtonService(env).execute('x_fiscal_year', fy.ids, { action: 'th_accounting.fiscal_year_reopen' });
+    expect((await fy.read(['x_state']))[0]?.x_state).toBe('open');
+  });
 });
