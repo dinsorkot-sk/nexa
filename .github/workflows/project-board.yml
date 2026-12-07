@@ -78,9 +78,16 @@ jobs:
             local number="$1" label="$2" color="$3" labels
             labels="$(gh api "repos/$repo/issues/$number/labels" --paginate --jq '.[].name')"
             if ! grep -Fxq -- "$label" <<< "$labels"; then
-              if ! gh api --method POST "repos/$repo/labels" -f name="$label" -f color="$color" >/dev/null; then
-                echo "Could not create required label $label."
-                exit 1
+              local repo_labels
+              repo_labels="$(gh api "repos/$repo/labels" --paginate --jq '.[].name')"
+              if ! grep -Fxq -- "$label" <<< "$repo_labels"; then
+                if ! gh api --method POST "repos/$repo/labels" -f name="$label" -f color="$color" >/dev/null; then
+                  repo_labels="$(gh api "repos/$repo/labels" --paginate --jq '.[].name')"
+                  if ! grep -Fxq -- "$label" <<< "$repo_labels"; then
+                    echo "Could not create required label $label."
+                    exit 1
+                  fi
+                fi
               fi
             fi
             gh api --method POST "repos/$repo/issues/$number/labels" -f "labels[]=$label" >/dev/null
