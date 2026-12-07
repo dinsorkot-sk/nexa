@@ -97,6 +97,50 @@ describe('pack expressions step', () => {
     } finally { load.mockRestore(); }
   });
 
+  it('keeps hooks added in Studio when the pack is re-applied', async () => {
+    const packHooks = {
+      onchange: { x_name: "[['x_copy', x_name]]" },
+      constraints: [{ name: 'x_amount_nonnegative', expression: 'x_amount >= 0', fields: ['x_amount'], message: 'Amount must be nonnegative' }],
+    };
+    const pack = fixture('pack_expr_merge', packHooks);
+    const load = vi.spyOn(service, 'load').mockResolvedValue(pack);
+    try {
+      expect((await apply(pack)).status).toBe(200);
+      const studio = await fetch(new URL('/api/studio/expressions', base), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [TENANT_HEADER]: tenant, [UID_HEADER]: String(admin) },
+        body: JSON.stringify({
+          model: 'x_pack_expr_merge',
+          onchange: packHooks.onchange,
+          constraints: [...packHooks.constraints, { name: 'x_amount_cap', expression: 'x_amount < 1000', fields: ['x_amount'], message: 'Amount too large' }],
+        }),
+      });
+      expect(studio.status).toBe(200);
+      const again = await apply(pack);
+      expect(again.status).toBe(200);
+      const env = handle.env({ uid: 1 });
+      await expect(env.model('x_pack_expr_merge').create({ x_amount: 5000 })).rejects.toThrow('Amount too large');
+      await expect(env.model('x_pack_expr_merge').create({ x_amount: -1 })).rejects.toThrow('Amount must be nonnegative');
+      expect(await env.model('x_pack_expr_merge').onchange({ x_name: 'Cap' }, 'x_name')).toEqual({ x_copy: 'Cap' });
+    } finally { load.mockRestore(); }
+  });
+
+  it('rejects an expressions step on a custom model the pack does not declare', async () => {
+    const owner = fixture('pack_expr_owner', { onchange: { x_name: "[['x_copy', x_name]]" } });
+    const ownerLoad = vi.spyOn(service, 'load').mockResolvedValue(owner);
+    try { expect((await apply(owner)).status).toBe(200); } finally { ownerLoad.mockRestore(); }
+    const intruder = parseStarterPack(JSON.stringify({
+      name: 'pack_expr_intruder', version: '1.0.0', title: 'Other pack', description: 'Targets a model it does not declare', modules: ['base'], params: {},
+      steps: [{ expressions: { model: 'x_pack_expr_owner', onchange: { x_name: "[['x_copy', 'hijack']]" } } }],
+    }), 'pack_expr_intruder.json');
+    const load = vi.spyOn(service, 'load').mockResolvedValue(intruder);
+    try {
+      const result = await apply(intruder);
+      expect(result.status).toBe(422);
+      expect(JSON.stringify(result.body)).toMatch(/not a model declared by this pack/);
+    } finally { load.mockRestore(); }
+  });
+
   it('rejects an expressions step targeting a module model', async () => {
     const pack = parseStarterPack(JSON.stringify({
       name: 'pack_expr_module', version: '1.0.0', title: 'Invalid target', description: 'Must be custom', modules: ['base'], params: {},

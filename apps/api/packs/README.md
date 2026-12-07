@@ -61,7 +61,7 @@ re-applying would keep its old access rights.
     { "model":  { "name": "x_order", "description": "Orders" } },  // POST /api/studio/model rules
     { "field":  { "model": "x_order", "name": "x_state", "type": "selection", "selection": [["draft", "Draft"]] } },  // POST /api/studio/field rules
     { "recName": { "model": "x_order", "field": "x_name" } },     // the field that names the records
-    { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // replaces this model's hooks
+    { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
     { "menu":   { "id": "orders", "name": "Orders", "model": "x_order", "sequence": 20, "groups": ["my_sales.seller"] } },  // nx_menu row, plus a window action when model is given

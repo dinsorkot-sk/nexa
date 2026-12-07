@@ -432,10 +432,24 @@ export class PacksService {
           const { model, onchange, constraints } = s.expressions;
           const target = handle.registry.models.get(model);
           if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
-          const next = { ...(onchange ? { onchange } : {}), ...(constraints ? { constraints } : {}) };
+          // Merge by key: the pack owns only the onchange fields and constraint names it declares;
+          // hooks added in Studio or by another pack are kept.
+          // custom models store onchange as NX-Expr strings only
+          const currentOnchange = Object.fromEntries(Object.entries(target.def.onchange ?? {})
+            .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+          const currentConstraints = (target.def.constraints ?? [])
+            .filter((c): c is typeof c & { expression: string } => typeof c.expression === 'string')
+            .map((c) => ({ name: c.name, expression: c.expression, ...(c.fields ? { fields: c.fields } : {}), ...(c.message ? { message: c.message } : {}) }));
+          const packNames = new Set((constraints ?? []).map((c) => c.name));
+          const mergedOnchange = { ...currentOnchange, ...(onchange ?? {}) };
+          const mergedConstraints = [...currentConstraints.filter((c) => !packNames.has(c.name)), ...(constraints ?? [])];
+          const next = {
+            ...(Object.keys(mergedOnchange).length ? { onchange: mergedOnchange } : {}),
+            ...(mergedConstraints.length ? { constraints: mergedConstraints } : {}),
+          };
           const currentHooks = {
-            ...(target.def.onchange && Object.keys(target.def.onchange).length ? { onchange: target.def.onchange } : {}),
-            ...(target.def.constraints?.length ? { constraints: target.def.constraints } : {}),
+            ...(Object.keys(currentOnchange).length ? { onchange: currentOnchange } : {}),
+            ...(currentConstraints.length ? { constraints: currentConstraints } : {}),
           };
           if (sameJson(currentHooks, next)) {
             result.unchanged++;
@@ -592,6 +606,9 @@ export class PacksService {
           const { model, onchange, constraints } = step.expressions;
           const meta = packModel(registry, model, where);
           if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
+          if (!pack.steps.some((other) => 'model' in other && other.model.name === model)) {
+            throw new ValidationError(`'${model}' is not a model declared by this pack`);
+          }
           for (const [name, expression] of Object.entries(onchange ?? {})) {
             if (!meta.fields.has(name) && !meta.companyDependentFields?.has(name)) throw new ValidationError(`Unknown onchange field '${model}.${name}'`);
             try { parseExpression(expression); } catch (err) { throw new ValidationError(`Invalid onchange '${model}.${name}': ${err instanceof Error ? err.message : 'invalid expression'}`); }
