@@ -361,6 +361,44 @@
     { "field": { "model": "x_payment", "name": "x_journal_id", "type": "many2one", "comodel": "x_journal", "label": "Journal", "ondelete": "restrict", "checkCompany": true } },
     { "recName": { "model": "x_payment", "field": "x_name" } },
 
+    { "model": { "name": "x_bank_statement", "description": "Bank Statements" } },
+    { "field": { "model": "x_bank_statement", "name": "x_name", "type": "char", "label": "Statement Reference", "required": true } },
+    { "field": { "model": "x_bank_statement", "name": "x_journal_id", "type": "many2one", "comodel": "x_journal", "label": "Bank Journal", "ondelete": "restrict", "checkCompany": true } },
+    { "field": { "model": "x_bank_statement", "name": "x_date", "type": "date", "label": "Date", "required": true } },
+    { "field": { "model": "x_bank_statement", "name": "x_balance_start", "type": "float", "label": "Starting Balance", "default": 0 } },
+    { "field": { "model": "x_bank_statement", "name": "x_balance_end_real", "type": "float", "label": "Ending Balance", "default": 0 } },
+    {
+      "field": {
+        "model": "x_bank_statement",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "selection": [
+          ["open", "Open"],
+          ["posted", "Posted"]
+        ],
+        "default": "open",
+        "required": true
+      }
+    },
+    { "field": { "model": "x_bank_statement", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "recName": { "model": "x_bank_statement", "field": "x_name" } },
+
+    { "model": { "name": "x_bank_statement_line", "description": "Bank Statement Lines" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_statement_id", "type": "many2one", "comodel": "x_bank_statement", "label": "Statement", "required": true, "ondelete": "cascade" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_date", "type": "date", "label": "Date", "required": true } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_name", "type": "char", "label": "Description", "required": true } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_ref", "type": "char", "label": "Reference" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_amount", "type": "float", "label": "Amount", "required": true, "default": 0 } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_is_reconciled", "type": "boolean", "label": "Reconciled", "default": false } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_move_line_id", "type": "many2one", "comodel": "x_move_line", "label": "Matched Move Line", "ondelete": "restrict" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "recName": { "model": "x_bank_statement_line", "field": "x_name" } },
+
+    { "field": { "model": "x_bank_statement", "name": "x_line_ids", "type": "one2many", "comodel": "x_bank_statement_line", "inverseName": "x_statement_id", "label": "Statement Lines" } },
+    { "field": { "model": "x_bank_statement", "name": "x_balance_end", "type": "float", "label": "Computed Ending Balance", "store": true, "computeExpr": "float_round(x_balance_start + x_line_ids.sum('x_amount'), 0.01)" } },
+
     { "record": { "id": "access_account_user", "model": "ir.model.access", "values": { "name": "x_account user", "model_name": "x_account", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_account_manager", "model": "ir.model.access", "values": { "name": "x_account manager", "model_name": "x_account", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_user", "model": "ir.model.access", "values": { "name": "x_move user", "model_name": "x_move", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
@@ -375,6 +413,10 @@
     { "record": { "id": "access_journal_manager", "model": "ir.model.access", "values": { "name": "x_journal manager", "model_name": "x_journal", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_fiscal_year_user", "model": "ir.model.access", "values": { "name": "x_fiscal_year user", "model_name": "x_fiscal_year", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_fiscal_year_manager", "model": "ir.model.access", "values": { "name": "x_fiscal_year manager", "model_name": "x_fiscal_year", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_bank_statement_user", "model": "ir.model.access", "values": { "name": "x_bank_statement user", "model_name": "x_bank_statement", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_bank_statement_manager", "model": "ir.model.access", "values": { "name": "x_bank_statement manager", "model_name": "x_bank_statement", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_bank_statement_line_user", "model": "ir.model.access", "values": { "name": "x_bank_statement_line user", "model_name": "x_bank_statement_line", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_bank_statement_line_manager", "model": "ir.model.access", "values": { "name": "x_bank_statement_line manager", "model_name": "x_bank_statement_line", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
     { "record": { "id": "rule_account_company", "model": "ir.rule", "values": { "name": "x_account company", "model_name": "x_account", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_move_company", "model": "ir.rule", "values": { "name": "x_move company", "model_name": "x_move", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
@@ -384,6 +426,8 @@
     { "record": { "id": "rule_move_full_company", "model": "ir.rule", "values": { "name": "x_move_full company", "model_name": "x_move_full", "domain_force": { "$jsonText": ["|", ["x_line_ids", "=", false], ["x_line_ids.x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_journal_company", "model": "ir.rule", "values": { "name": "x_journal company", "model_name": "x_journal", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_fiscal_year_company", "model": "ir.rule", "values": { "name": "x_fiscal_year company", "model_name": "x_fiscal_year", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_bank_statement_company", "model": "ir.rule", "values": { "name": "x_bank_statement company", "model_name": "x_bank_statement", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
+    { "record": { "id": "rule_bank_statement_line_company", "model": "ir.rule", "values": { "name": "x_bank_statement_line company", "model_name": "x_bank_statement_line", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
 
     { "record": { "id": "seq_je", "model": "ir.sequence", "perCompany": true, "values": { "name": "Journal Entry", "code": "th_accounting.je", "prefix": "JE/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_bill", "model": "ir.sequence", "perCompany": true, "values": { "name": "Vendor Bill", "code": "th_accounting.bill", "prefix": "BILL/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
@@ -883,6 +927,17 @@
     },
     {
       "menu": {
+        "id": "bank_statements",
+        "name": "Bank Statements",
+        "parent": "accounting",
+        "model": "x_bank_statement",
+        "sequence": 25,
+        "groups": ["th_accounting.user"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
         "id": "reconciliation",
         "name": "Reconciliation",
         "parent": "accounting",
@@ -1289,6 +1344,90 @@
             { "tag": "field", "attrs": { "name": "x_credit", "type": "measure" } },
             { "tag": "field", "attrs": { "name": "x_balance", "type": "measure" } },
             { "tag": "field", "attrs": { "name": "x_pnl_amount", "type": "measure" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "bank_statement_list",
+        "model": "x_bank_statement",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_journal_id" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_balance_start" } },
+            { "tag": "field", "attrs": { "name": "x_balance_end" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "bank_statement_form",
+        "model": "x_bank_statement",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_journal_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_balance_start" } },
+                    { "tag": "field", "attrs": { "name": "x_balance_end_real" } },
+                    { "tag": "field", "attrs": { "name": "x_balance_end" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "notebook",
+                  "children": [
+                    {
+                      "tag": "page",
+                      "attrs": { "string": "Transactions" },
+                      "children": [
+                        { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "bank_statement_line_list",
+        "model": "x_bank_statement_line",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_ref" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_amount" } },
+            { "tag": "field", "attrs": { "name": "x_is_reconciled" } },
+            { "tag": "field", "attrs": { "name": "x_move_line_id" } }
           ]
         }
       }
