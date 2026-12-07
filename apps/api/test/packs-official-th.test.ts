@@ -339,7 +339,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       x_company_id: mainCompanyId,
       x_pricelist_id: vip.id,
       x_line_ids: [
-        { op: 'create', values: { x_product_id: variant!.id, x_name: 'Hoodie L', x_qty: 2, x_uom_id: unitUom.id, x_price_unit: 500, x_tax_id: vat7.id, x_company_id: mainCompanyId } },
+        { op: 'create', values: { x_product_id: variant!.id, x_name: 'Hoodie L', x_qty: 2, x_uom_id: unitUom.id, x_tax_id: vat7.id, x_company_id: mainCompanyId } },
         { op: 'create', values: { x_name: 'Export Service', x_qty: 1, x_uom_id: unitUom.id, x_price_unit: 1000, x_tax_id: vat0.id, x_company_id: mainCompanyId } },
       ],
     });

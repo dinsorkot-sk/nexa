@@ -158,6 +158,63 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     expect(round2(rounded.line.x_price_total as number)).toBe(0.05);
   });
 
+  it('snapshots the selected VAT on a line without a product', async () => {
+    const env = root();
+    const [vat] = (await env.model('x_tax').create({
+      x_name: 'VAT 7 service', x_type_tax_use: 'sale', x_amount: 7, x_company_id: companyA,
+    })).ids;
+    const { line } = await orderWithLine({ x_name: 'Consulting', x_tax_id: vat, x_qty: 1, x_price_unit: 100 });
+    expect(line).toMatchObject({ x_product_id: null, x_tax_id: vat, x_tax_rate: 7, x_price_unit: 100, x_price_tax: 7, x_price_total: 107 });
+  });
+
+  it('keeps a tax the user picked instead of the product tax', async () => {
+    const env = root();
+    const [vat] = (await env.model('x_tax').create({
+      x_name: 'VAT 7 user', x_type_tax_use: 'sale', x_amount: 7, x_company_id: companyA,
+    })).ids;
+    const [zero] = (await env.model('x_tax').create({
+      x_name: 'VAT 0 user', x_type_tax_use: 'sale', x_amount: 0, x_company_id: companyA,
+    })).ids;
+    const [productId] = (await product(env, { name: 'Tax Choice', company: companyA, price: 100, uom: unitA, tax: vat })).ids;
+    const { env: sales, line } = await orderWithLine({ x_product_id: productId, x_uom_id: unitA, x_qty: 1 });
+    expect(line).toMatchObject({ x_tax_id: vat, x_tax_rate: 7 });
+    const lines = sales.model('x_sale_order_line').browse(line.id as number);
+    await lines.write({ x_tax_id: zero });
+    expect((await lines.read(['x_tax_id', 'x_tax_rate', 'x_price_tax']))[0]).toMatchObject({ x_tax_id: zero, x_tax_rate: 0, x_price_tax: 0 });
+    await lines.write({ x_qty: 2 });
+    expect((await lines.read(['x_tax_id', 'x_tax_rate']))[0]).toMatchObject({ x_tax_id: zero, x_tax_rate: 0 });
+  });
+
+  it('keeps a hand-typed price or discount when quantity, UoM or tax change', async () => {
+    const env = root();
+    const [productId] = (await product(env, { name: 'Hand Price', company: companyA, price: 100, uom: unitA, tax: vat7A })).ids;
+    const typed = await orderWithLine({ x_product_id: productId, x_uom_id: unitA, x_qty: 1, x_price_unit: 80 });
+    expect(typed.line.x_price_unit).toBe(80);
+
+    const { env: sales, line } = await orderWithLine({ x_product_id: productId, x_uom_id: unitA, x_qty: 1 });
+    expect(line.x_price_unit).toBe(100);
+    const lines = sales.model('x_sale_order_line').browse(line.id as number);
+    await lines.write({ x_discount: 15 });
+    await lines.write({ x_qty: 4 });
+    expect((await lines.read(['x_price_unit', 'x_discount']))[0]).toMatchObject({ x_price_unit: 100, x_discount: 15 });
+  });
+
+  it('compares the pricelist minimum quantity in the product base unit', async () => {
+    const env = root();
+    const [productId] = (await product(env, { name: 'Bulk Unit', company: companyA, price: 10, uom: unitA, tax: vat7A })).ids;
+    const [list] = (await env.model('x_pricelist').create({ x_name: 'Bulk', x_company_id: companyA })).ids;
+    await env.model('x_pricelist_item').create({
+      x_pricelist_id: list, x_product_id: productId, x_min_qty: 3,
+      x_compute_price: 'fixed', x_fixed_price: 8, x_company_id: companyA,
+    });
+    const [orderId] = (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA, x_pricelist_id: list,
+      x_line_ids: [{ op: 'create', values: { x_name: '', x_product_id: productId, x_uom_id: dozenA, x_qty: 1, x_company_id: companyA } }],
+    })).ids;
+    const [line] = await env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['x_price_unit']);
+    expect(line?.x_price_unit).toBe(96);
+  });
+
   it('snapshots tax rates on the line and freezes confirmed order lines', async () => {
     const env = root();
     const [productId] = (await product(env, { name: 'Snapshot Widget', company: companyA, price: 100, uom: unitA, tax: vat7A })).ids;
