@@ -1,7 +1,7 @@
 # Starter packs
 
 A starter pack is a JSON file that sets up a tenant for a business process using only no-code
-surfaces: Studio models and fields, and ordinary records (access rights, record rules, `ir.*`
+surfaces: Studio models and fields, model expressions, and ordinary records (access rights, record rules, `ir.*`
 policies, sequences, server actions, buttons, master data), plus menus and views. Decision:
 [ADR 0005](../../../docs/adr/0005-starter-packs.md).
 
@@ -61,6 +61,7 @@ re-applying would keep its old access rights.
     { "model":  { "name": "x_order", "description": "Orders" } },  // POST /api/studio/model rules
     { "field":  { "model": "x_order", "name": "x_state", "type": "selection", "selection": [["draft", "Draft"]] } },  // POST /api/studio/field rules
     { "recName": { "model": "x_order", "field": "x_name" } },     // the field that names the records
+    { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
     { "menu":   { "id": "orders", "name": "Orders", "model": "x_order", "sequence": 20, "groups": ["my_sales.seller"] } },  // nx_menu row, plus a window action when model is given
@@ -80,3 +81,11 @@ Special values, usable anywhere inside `values` and `target`:
 | `{ "$jsonText": <value> }` | The value serialized as a JSON string, for text fields such as `values_json` or `domain_force`. |
 
 External ids are stored as `pack_<name>.<id>`, and per-company records as `pack_<name>_c<company>.<id>`.
+
+`expressions` uses the same NX-Expr onchange and constraint definitions as Studio. The model must be
+a custom model declared by a `model` step of the same pack, and referenced fields are validated when
+the pack is applied. The step merges by key: the pack owns only the onchange fields and constraint
+names it lists, and re-applying it restores those entries while keeping hooks added in Studio or by
+another pack. The step is idempotent and never removes hooks, records or fields.
+Ownership is by model name and hook key: a Studio hook with the same onchange field or constraint name
+is overwritten on re-apply, and a hook dropped from a later pack version stays until removed in Studio.
