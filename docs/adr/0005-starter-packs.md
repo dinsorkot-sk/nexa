@@ -11,9 +11,10 @@ metadata and records, not code, so it should stay within the no-code surfaces AD
 ## Decision
 
 - **Format.** A starter pack is a versioned JSON file shipped with the API (`apps/api/packs/`). It holds
-  ordered `steps` of four kinds:
+  ordered steps of these kinds:
   - `model`: a Studio model;
   - `field`: a Studio field;
+  - `expressions`: a custom model's NX-Expr onchange and constraint hooks (this amendment);
   - `record`: a record upserted by external id;
   - `update`: a write to an existing record.
 
@@ -47,6 +48,14 @@ metadata and records, not code, so it should stay within the no-code surfaces AD
   The pack mechanism stays; it is now proven on business-neutral inline packs
   (`apps/api/test/fixtures/role-pack.ts` in `pack-menus` and `ui-buttons`, plus `pack-views` and
   `pack-resume`). No pack is shipped; see `apps/api/packs/README.md`.
+
+## Amendment (2026-12-07): model expressions in packs
+
+Packs may also include an `expressions` step for a tenant-created custom model. It uses the same
+NX-Expr `onchange` and `constraints` definitions as Studio, validates that referenced fields exist,
+and replaces the model's complete hook set. Re-applying an expressions step restores the pack's
+definitions and overwrites hooks changed separately in Studio. This is idempotent, does not add an
+uninstall path, and is documented in `apps/api/packs/README.md`.
 
 ## Consequences
 

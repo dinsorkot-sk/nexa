@@ -1,10 +1,10 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AccessError, applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConcurrencyError, ConfigParameterService, EngineError, EnvImpl, ExternalIdService, MetadataStore, ModelRegistry, ModuleService, PgDriver, RecordsetImpl, parseSelector, resolveModels, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { AccessError, applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConcurrencyError, ConfigParameterService, EngineError, EnvImpl, ExternalIdService, MetadataStore, ModelRegistry, ModuleService, parseExpression, PgDriver, RecordsetImpl, parseSelector, resolveModels, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
 import { loadEngineConfig } from './config';
-import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioField, studioModel, studioRecName } from './studio-ops';
+import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioExpressions, studioField, studioModel, studioRecName } from './studio-ops';
 
 /** Built-in starter packs shipped with the API (apps/api/packs/*.json). */
 const PACK_DIR = join(__dirname, '..', '..', 'packs');
@@ -185,6 +185,7 @@ const step = z.union([
   z.strictObject({ field: studioField }),
   // names the records of a model the pack created (put it after the model's fields)
   z.strictObject({ recName: studioRecName }),
+  z.strictObject({ expressions: studioExpressions.omit({ draft: true, revisionId: true }) }),
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
   z.strictObject({ view: viewStep }),
@@ -221,6 +222,7 @@ function stepLabel(step: PackStep, index: number): string {
   const label = 'model' in step ? `model ${step.model.name}`
     : 'field' in step ? `field ${step.field.model}.${step.field.name}`
     : 'recName' in step ? `recName ${step.recName.model}`
+    : 'expressions' in step ? `expressions ${step.expressions.model}`
     : 'record' in step ? `record ${step.record.id}`
     : 'menu' in step ? `menu ${step.menu.id}`
     : 'view' in step ? `view ${step.view.id}` : `update ${step.update.model}`;
@@ -426,6 +428,21 @@ export class PacksService {
             await MetadataStore.for(handle).setModelRecName(model, field);
             result.updated++; stale = true;
           }
+        } else if ('expressions' in s) {
+          const { model, onchange, constraints } = s.expressions;
+          const target = handle.registry.models.get(model);
+          if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+          const next = { ...(onchange ? { onchange } : {}), ...(constraints ? { constraints } : {}) };
+          const currentHooks = {
+            ...(target.def.onchange && Object.keys(target.def.onchange).length ? { onchange: target.def.onchange } : {}),
+            ...(target.def.constraints?.length ? { constraints: target.def.constraints } : {}),
+          };
+          if (sameJson(currentHooks, next)) {
+            result.unchanged++;
+          } else {
+            await MetadataStore.for(handle).setModelExpressions(model, next);
+            result.updated++; stale = true;
+          }
         } else if ('record' in s) {
           const r = s.record;
           const ns = recordNamespace(r, module, companyModule, where);
@@ -570,6 +587,20 @@ export class PacksService {
             if (!f || (f.type !== 'char' && f.type !== 'text') || f.store === false || f.computeExpr || f.companyDependent) {
               throw new ValidationError(`Record name field '${model}.${field}' must be a stored text (char or text) field`);
             }
+          }
+        } else if ('expressions' in step) {
+          const { model, onchange, constraints } = step.expressions;
+          const meta = packModel(registry, model, where);
+          if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
+          for (const [name, expression] of Object.entries(onchange ?? {})) {
+            if (!meta.fields.has(name) && !meta.companyDependentFields?.has(name)) throw new ValidationError(`Unknown onchange field '${model}.${name}'`);
+            try { parseExpression(expression); } catch (err) { throw new ValidationError(`Invalid onchange '${model}.${name}': ${err instanceof Error ? err.message : 'invalid expression'}`); }
+          }
+          for (const constraint of constraints ?? []) {
+            for (const name of constraint.fields ?? []) {
+              if (!meta.fields.has(name) && !meta.companyDependentFields?.has(name)) throw new ValidationError(`Unknown constraint field '${model}.${name}'`);
+            }
+            try { parseExpression(constraint.expression); } catch (err) { throw new ValidationError(`Invalid constraint '${constraint.name}': ${err instanceof Error ? err.message : 'invalid expression'}`); }
           }
         } else if ('record' in step) {
           const r = step.record;
