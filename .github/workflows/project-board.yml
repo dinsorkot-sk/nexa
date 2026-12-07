@@ -1,0 +1,201 @@
+name: Project board automation
+
+on:
+  issues:
+    types: [opened, reopened, labeled, closed]
+  pull_request:
+    types: [opened, ready_for_review, reopened, closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  sync-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add new issues and pull requests to Nexa Kanban
+        if: >-
+          (github.event_name == 'issues' &&
+            (github.event.action == 'opened' || github.event.action == 'reopened')) ||
+          (github.event_name == 'pull_request' &&
+            (github.event.action == 'opened' || github.event.action == 'ready_for_review' ||
+             github.event.action == 'reopened'))
+        uses: actions/add-to-project@v2.0.1
+        with:
+          project-url: https://github.com/users/dinsorkot-sk/projects/9
+          github-token: ${{ secrets.PROJECT_TOKEN }}
+
+      - name: Set project status and issue labels
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          GH_EVENT: ${{ github.event_name }}
+          GH_ACTION: ${{ github.event.action }}
+          GH_REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_LABEL: ${{ github.event.label.name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          owner="dinsorkot-sk"
+          project_number=9
+          repo="$GH_REPOSITORY"
+
+          project_query='query($owner: String!, $number: Int!) {
+            user(login: $owner) {
+              projectV2(number: $number) {
+                id
+                fields(first: 100) {
+                  nodes {
+                    ... on ProjectV2SingleSelectField {
+                      id
+                      name
+                      options { id name }
+                    }
+                  }
+                }
+              }
+            }
+          }'
+          project_data="$(gh api graphql -f query="$project_query" -f owner="$owner" -F number="$project_number")"
+          project_id="$(jq -r '.data.user.projectV2.id // empty' <<< "$project_data")"
+          status_field_id="$(jq -r '.data.user.projectV2.fields.nodes[] | select(.name == "Status") | .id' <<< "$project_data")"
+          if [[ -z "$project_id" || -z "$status_field_id" ]]; then
+            echo "Could not find the Nexa Kanban project or its Status field."
+            exit 1
+          fi
+
+          option_id() {
+            jq -r --arg name "$1" '.data.user.projectV2.fields.nodes[] | select(.name == "Status") | .options[] | select(.name == $name) | .id' <<< "$project_data"
+          }
+
+          ensure_label() {
+            local number="$1" label="$2" color="$3" labels
+            labels="$(gh api "repos/$repo/issues/$number/labels" --paginate --jq '.[].name')"
+            if ! grep -Fxq -- "$label" <<< "$labels"; then
+              if ! gh api --method POST "repos/$repo/labels" -f name="$label" -f color="$color" >/dev/null; then
+                echo "Could not create required label $label."
+                exit 1
+              fi
+            fi
+            gh api --method POST "repos/$repo/issues/$number/labels" -f "labels[]=$label" >/dev/null
+          }
+
+          remove_label_if_present() {
+            local number="$1" label="$2" labels
+            labels="$(gh api "repos/$repo/issues/$number/labels" --paginate --jq '.[].name')"
+            if grep -Fxq -- "$label" <<< "$labels"; then
+              gh api --method DELETE "repos/$repo/issues/$number/labels/$label" >/dev/null
+            fi
+          }
+
+          update_item_status() {
+            local number="$1" kind="$2" status="$3" content_id item_query cursor page item_id has_next option
+            option="$(option_id "$status")"
+            if [[ -z "$option" ]]; then
+              echo "Could not find Status option '$status' in Nexa Kanban."
+              exit 1
+            fi
+
+            content_id="$(gh api "repos/$repo/issues/$number" --jq .node_id)"
+            item_query='query($project: ID!, $cursor: String) {
+              node(id: $project) {
+                ... on ProjectV2 {
+                  items(first: 100, after: $cursor) {
+                    nodes {
+                      id
+                      content {
+                        ... on Issue { id }
+                        ... on PullRequest { id }
+                      }
+                    }
+                    pageInfo { hasNextPage endCursor }
+                  }
+                }
+              }
+            }'
+            cursor=""
+            item_id=""
+            while :; do
+              if [[ -n "$cursor" ]]; then
+                page="$(gh api graphql -f query="$item_query" -f project="$project_id" -f cursor="$cursor")"
+              else
+                page="$(gh api graphql -f query="$item_query" -f project="$project_id")"
+              fi
+              item_id="$(jq -r --arg id "$content_id" '.data.node.items.nodes[] | select(.content.id == $id) | .id' <<< "$page" | head -n 1)"
+              [[ -n "$item_id" ]] && break
+              has_next="$(jq -r '.data.node.items.pageInfo.hasNextPage' <<< "$page")"
+              [[ "$has_next" == "true" ]] || break
+              cursor="$(jq -r '.data.node.items.pageInfo.endCursor' <<< "$page")"
+            done
+
+            if [[ -z "$item_id" ]]; then
+              local add_query='mutation($project: ID!, $content: ID!) {
+                addProjectV2ItemById(input: {projectId: $project, contentId: $content}) {
+                  item { id }
+                }
+              }'
+              item_id="$(gh api graphql -f query="$add_query" -f project="$project_id" -f content="$content_id" --jq '.data.addProjectV2ItemById.item.id')"
+            fi
+
+            local update_query='mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+              updateProjectV2ItemFieldValue(input: {
+                projectId: $project
+                itemId: $item
+                fieldId: $field
+                value: {singleSelectOptionId: $option}
+              }) { projectV2Item { id } }
+            }'
+            gh api graphql -f query="$update_query" -f project="$project_id" -f item="$item_id" -f field="$status_field_id" -f option="$option" >/dev/null
+            echo "Set $kind #$number to $status."
+          }
+
+          if [[ "$GH_EVENT" == "issues" ]]; then
+            case "$GH_ACTION" in
+              opened|reopened)
+                update_item_status "$ISSUE_NUMBER" issue Todo
+                remove_label_if_present "$ISSUE_NUMBER" status:doing
+                remove_label_if_present "$ISSUE_NUMBER" status:review
+                ensure_label "$ISSUE_NUMBER" status:todo 0e8a16
+                ;;
+              labeled)
+                case "$ISSUE_LABEL" in
+                  status:doing)
+                    update_item_status "$ISSUE_NUMBER" issue "In Progress"
+                    remove_label_if_present "$ISSUE_NUMBER" status:todo
+                    ;;
+                  status:review)
+                    update_item_status "$ISSUE_NUMBER" issue "In Progress"
+                    remove_label_if_present "$ISSUE_NUMBER" status:todo
+                    remove_label_if_present "$ISSUE_NUMBER" status:doing
+                    ;;
+                esac
+                ;;
+              closed)
+                update_item_status "$ISSUE_NUMBER" issue Done
+                ;;
+            esac
+          elif [[ "$GH_EVENT" == "pull_request" ]]; then
+            case "$GH_ACTION" in
+              opened|ready_for_review|reopened)
+                update_item_status "$PR_NUMBER" pull-request "In Progress"
+                while IFS= read -r linked_number; do
+                  [[ -n "$linked_number" ]] || continue
+                  update_item_status "$linked_number" linked-issue "In Progress"
+                  remove_label_if_present "$linked_number" status:todo
+                  remove_label_if_present "$linked_number" status:doing
+                  ensure_label "$linked_number" status:review fbca04
+                done < <(grep -Eio '(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+((dinsorkot-sk/nexa)\s+)?#[0-9]+' <<< "${PR_BODY:-}" | grep -Eo '#[0-9]+' | tr -d '#' | sort -u || true)
+                ;;
+              closed)
+                if [[ "$PR_MERGED" == "true" ]]; then
+                  update_item_status "$PR_NUMBER" pull-request Done
+                fi
+                ;;
+            esac
+          fi
