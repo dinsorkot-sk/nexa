@@ -1,10 +1,16 @@
 {
   "name": "th_inventory",
-  "version": "1.0.0",
-  "freshFrom": "1.0.0",
+  "version": "2.0.0",
+  "freshFrom": "2.0.0",
   "title": "Thailand Inventory",
-  "description": "Thai SME inventory management: stock locations, warehouse transfers (WH/IN, WH/OUT), stock moves, and role-based access.",
+  "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
   "modules": ["base"],
+  "requires": {
+    "packs": [
+      { "name": "th_product", "minVersion": "1.0.0" },
+      { "name": "th_accounting", "minVersion": "1.1.0" }
+    ]
+  },
   "params": {
     "company": {
       "model": "res.company",
@@ -23,12 +29,7 @@
             {
               "op": "set",
               "ids": [
-                {
-                  "$search": {
-                    "model": "res.groups",
-                    "domain": [["code", "=", "base.group_user"]]
-                  }
-                }
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
               ]
             }
           ]
@@ -51,29 +52,10 @@
         }
       }
     },
-    {
-      "model": {
-        "name": "x_stock_location",
-        "description": "Stock Locations"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_location",
-        "name": "x_name",
-        "type": "char",
-        "label": "Location Name",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_location",
-        "name": "x_code",
-        "type": "char",
-        "label": "Short Code"
-      }
-    },
+
+    { "model": { "name": "x_stock_location", "description": "Stock Locations" } },
+    { "field": { "model": "x_stock_location", "name": "x_name", "type": "char", "label": "Location Name", "required": true } },
+    { "field": { "model": "x_stock_location", "name": "x_code", "type": "char", "label": "Short Code" } },
     {
       "field": {
         "model": "x_stock_location",
@@ -91,46 +73,166 @@
         ]
       }
     },
+    { "field": { "model": "x_stock_location", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
+    { "field": { "model": "x_stock_location", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
+    { "recName": { "model": "x_stock_location", "field": "x_name" } },
+
+    { "model": { "name": "x_stock_settings", "description": "Inventory Settings" } },
+    { "field": { "model": "x_stock_settings", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true, "unique": true, "defaultExpr": "company.id" } },
     {
       "field": {
-        "model": "x_stock_location",
+        "model": "x_stock_settings",
+        "name": "x_cost_method",
+        "type": "selection",
+        "label": "Costing Method",
+        "required": true,
+        "default": "avco",
+        "selection": [["avco", "Average Cost (AVCO)"]]
+      }
+    },
+    { "field": { "model": "x_stock_settings", "name": "x_method_locked", "type": "boolean", "label": "Method Locked", "default": false, "readonly": true } },
+    { "field": { "model": "x_stock_settings", "name": "x_inventory_account_id", "type": "many2one", "comodel": "x_account", "label": "Inventory Account (1130)" } },
+    { "field": { "model": "x_stock_settings", "name": "x_grir_account_id", "type": "many2one", "comodel": "x_account", "label": "GR/IR Account (2110)" } },
+    { "field": { "model": "x_stock_settings", "name": "x_cogs_account_id", "type": "many2one", "comodel": "x_account", "label": "COGS Account (5100)" } },
+    { "field": { "model": "x_stock_settings", "name": "x_price_variance_account_id", "type": "many2one", "comodel": "x_account", "label": "Price Variance Account (5110)" } },
+    { "field": { "model": "x_stock_settings", "name": "x_adjustment_account_id", "type": "many2one", "comodel": "x_account", "label": "Adjustment Account (5120)" } },
+    { "field": { "model": "x_stock_settings", "name": "x_stock_journal_id", "type": "many2one", "comodel": "x_journal", "label": "Stock Journal" } },
+    { "field": { "model": "x_stock_settings", "name": "x_wh_stock_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Default Stock Location" } },
+    { "field": { "model": "x_stock_settings", "name": "x_customer_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Customer Location" } },
+    { "field": { "model": "x_stock_settings", "name": "x_vendor_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Vendor Location" } },
+    { "field": { "model": "x_stock_settings", "name": "x_adjustment_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Adjustment Location" } },
+    {
+      "expressions": {
+        "model": "x_stock_settings",
+        "constraints": [
+          {
+            "name": "x_stock_settings_avco_only",
+            "expression": "x_cost_method == 'avco'",
+            "fields": ["x_cost_method"],
+            "message": "Only Average Cost (AVCO) is supported."
+          }
+        ]
+      }
+    },
+
+    { "model": { "name": "x_stock_lot", "description": "Lots / Serial Numbers" } },
+    { "field": { "model": "x_stock_lot", "name": "x_name", "type": "char", "label": "Lot / Serial Number", "required": true } },
+    { "field": { "model": "x_stock_lot", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
+    { "field": { "model": "x_stock_lot", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true, "defaultExpr": "company.id" } },
+    {
+      "field": {
+        "model": "x_stock_lot",
+        "name": "x_lot_key",
+        "type": "char",
+        "label": "Lot Key",
+        "unique": true,
+        "store": true,
+        "readonly": true,
+        "depends": ["x_company_id", "x_product_id", "x_name"],
+        "computeExpr": "x_company_id + ':' + x_product_id + ':' + x_name"
+      }
+    },
+    { "recName": { "model": "x_stock_lot", "field": "x_name" } },
+
+    { "model": { "name": "x_stock_quant", "description": "Stock On Hand (AVCO)" } },
+    { "field": { "model": "x_stock_quant", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
+    { "field": { "model": "x_stock_quant", "name": "x_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Location", "required": true } },
+    {
+      "field": {
+        "model": "x_stock_quant",
         "name": "x_company_id",
         "type": "many2one",
         "comodel": "res.company",
         "label": "Company",
-        "defaultExpr": "company.id"
+        "store": true,
+        "readonly": true,
+        "depends": ["x_location_id.x_company_id"],
+        "computeExpr": "x_location_id.x_company_id"
       }
     },
     {
       "field": {
-        "model": "x_stock_location",
-        "name": "x_active",
-        "type": "boolean",
-        "label": "Active",
-        "default": true
+        "model": "x_stock_quant",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "required": true,
+        "default": "active",
+        "selection": [["active", "Active"]]
       }
     },
+    { "field": { "model": "x_stock_quant", "name": "x_qty", "type": "float", "label": "Quantity", "digits": [16, 4], "default": 0, "readonly": true } },
+    { "field": { "model": "x_stock_quant", "name": "x_value", "type": "float", "label": "Total Value", "digits": [16, 2], "default": 0, "readonly": true } },
     {
-      "recName": {
-        "model": "x_stock_location",
-        "field": "x_name"
-      }
-    },
-    {
-      "model": {
-        "name": "x_stock_picking",
-        "description": "Transfers"
+      "field": {
+        "model": "x_stock_quant",
+        "name": "x_avg_cost",
+        "type": "float",
+        "label": "Average Cost (AVCO)",
+        "digits": [16, 4],
+        "readonly": true,
+        "computeExpr": "x_qty > 0 ? float_round(x_value / x_qty, 0.0001) : 0"
       }
     },
     {
       "field": {
-        "model": "x_stock_picking",
-        "name": "x_name",
+        "model": "x_stock_quant",
+        "name": "x_balance_key",
         "type": "char",
-        "label": "Reference",
-        "defaultExpr": "sequence_next('th_inventory.wh_in')"
+        "label": "Balance Key",
+        "unique": true,
+        "store": true,
+        "readonly": true,
+        "depends": ["x_product_id", "x_location_id"],
+        "computeExpr": "x_product_id + ':' + x_location_id"
       }
     },
+
+    { "model": { "name": "x_stock_lot_quant", "description": "Lot / Serial On Hand" } },
+    { "field": { "model": "x_stock_lot_quant", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
+    { "field": { "model": "x_stock_lot_quant", "name": "x_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Location", "required": true } },
+    { "field": { "model": "x_stock_lot_quant", "name": "x_lot_id", "type": "many2one", "comodel": "x_stock_lot", "label": "Lot / Serial", "required": true } },
+    {
+      "field": {
+        "model": "x_stock_lot_quant",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "store": true,
+        "readonly": true,
+        "depends": ["x_location_id.x_company_id"],
+        "computeExpr": "x_location_id.x_company_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_lot_quant",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "required": true,
+        "default": "active",
+        "selection": [["active", "Active"]]
+      }
+    },
+    { "field": { "model": "x_stock_lot_quant", "name": "x_qty", "type": "float", "label": "Quantity", "digits": [16, 4], "default": 0, "readonly": true } },
+    {
+      "field": {
+        "model": "x_stock_lot_quant",
+        "name": "x_balance_key",
+        "type": "char",
+        "label": "Lot Balance Key",
+        "unique": true,
+        "store": true,
+        "readonly": true,
+        "depends": ["x_product_id", "x_location_id", "x_lot_id"],
+        "computeExpr": "x_product_id + ':' + x_location_id + ':' + x_lot_id"
+      }
+    },
+
+    { "model": { "name": "x_stock_picking", "description": "Transfers" } },
+    { "field": { "model": "x_stock_picking", "name": "x_name", "type": "char", "label": "Reference", "defaultExpr": "sequence_next('th_inventory.wh_in')" } },
     {
       "field": {
         "model": "x_stock_picking",
@@ -142,56 +244,21 @@
         "selection": [
           ["incoming", "Receipt (WH/IN)"],
           ["outgoing", "Delivery (WH/OUT)"],
-          ["internal", "Internal Transfer"]
+          ["internal", "Internal Transfer"],
+          ["adjustment", "Inventory Adjustment"],
+          ["return_in", "Customer Return"],
+          ["return_out", "Vendor Return"]
         ]
       }
     },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_partner_id",
-        "type": "many2one",
-        "comodel": "res.partner",
-        "label": "Contact"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_location_id",
-        "type": "many2one",
-        "comodel": "x_stock_location",
-        "label": "Source Location",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_location_dest_id",
-        "type": "many2one",
-        "comodel": "x_stock_location",
-        "label": "Destination Location",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_scheduled_date",
-        "type": "date",
-        "label": "Scheduled Date",
-        "defaultExpr": "today"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_origin",
-        "type": "char",
-        "label": "Source Document"
-      }
-    },
+    { "field": { "model": "x_stock_picking", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Contact" } },
+    { "field": { "model": "x_stock_picking", "name": "x_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Source Location", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_stock_picking", "name": "x_location_dest_id", "type": "many2one", "comodel": "x_stock_location", "label": "Destination Location", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_stock_picking", "name": "x_scheduled_date", "type": "date", "label": "Scheduled Date", "defaultExpr": "today" } },
+    { "field": { "model": "x_stock_picking", "name": "x_origin", "type": "char", "label": "Source Document" } },
+    { "field": { "model": "x_stock_picking", "name": "x_reason", "type": "char", "label": "Adjustment Reason" } },
+    { "field": { "model": "x_stock_picking", "name": "x_origin_picking_id", "type": "many2one", "comodel": "x_stock_picking", "label": "Original Transfer", "readonly": true } },
+    { "field": { "model": "x_stock_picking", "name": "x_gl_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "readonly": true } },
     {
       "field": {
         "model": "x_stock_picking",
@@ -208,119 +275,49 @@
         ]
       }
     },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_picking",
-        "name": "x_note",
-        "type": "text",
-        "label": "Notes"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_stock_picking",
-        "field": "x_name"
-      }
-    },
-    {
-      "model": {
-        "name": "x_stock_move",
-        "description": "Stock Moves"
-      }
-    },
+    { "field": { "model": "x_stock_picking", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
+    { "field": { "model": "x_stock_picking", "name": "x_note", "type": "text", "label": "Notes" } },
+    { "recName": { "model": "x_stock_picking", "field": "x_name" } },
+
+    { "model": { "name": "x_stock_move", "description": "Stock Moves" } },
+    { "field": { "model": "x_stock_move", "name": "x_name", "type": "char", "label": "Description", "required": true } },
+    { "field": { "model": "x_stock_move", "name": "x_picking_id", "type": "many2one", "comodel": "x_stock_picking", "label": "Transfer", "ondelete": "cascade", "checkCompany": true } },
+    { "field": { "model": "x_stock_move", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
+    { "field": { "model": "x_stock_move", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "Unit of Measure" } },
+    { "field": { "model": "x_stock_move", "name": "x_lot_id", "type": "many2one", "comodel": "x_stock_lot", "label": "Lot / Serial", "checkCompany": true } },
+    { "field": { "model": "x_stock_move", "name": "x_origin_move_id", "type": "many2one", "comodel": "x_stock_move", "label": "Original Move", "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner" } },
+    { "field": { "model": "x_stock_move", "name": "x_qty", "type": "float", "label": "Quantity", "digits": [16, 4], "required": true, "default": 1 } },
+    { "field": { "model": "x_stock_move", "name": "x_price_unit", "type": "float", "label": "Unit Price / Cost", "digits": [16, 4], "default": 0 } },
+    { "field": { "model": "x_stock_move", "name": "x_value", "type": "float", "label": "Move Value", "digits": [16, 2], "default": 0, "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_unit_cost", "type": "float", "label": "Applied Unit Cost", "digits": [16, 4], "default": 0, "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "From", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_stock_move", "name": "x_location_dest_id", "type": "many2one", "comodel": "x_stock_location", "label": "To", "required": true, "checkCompany": true } },
+    { "field": { "model": "x_stock_move", "name": "x_date", "type": "date", "label": "Date", "defaultExpr": "today" } },
+    { "field": { "model": "x_stock_move", "name": "x_posted_date", "type": "date", "label": "Posted Date", "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_late_entry_warning", "type": "boolean", "label": "Late Entry (>3 Working Days)", "default": false, "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
     {
       "field": {
         "model": "x_stock_move",
-        "name": "x_name",
-        "type": "char",
-        "label": "Description",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_picking_id",
-        "type": "many2one",
-        "comodel": "x_stock_picking",
-        "label": "Transfer",
-        "ondelete": "cascade"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_product_sku",
-        "type": "char",
-        "label": "Product / SKU",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_partner_id",
-        "type": "many2one",
-        "comodel": "res.partner",
-        "label": "Partner"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_qty",
+        "name": "x_qty_in",
         "type": "float",
-        "label": "Quantity",
-        "required": true,
-        "default": 1
+        "label": "Qty In",
+        "digits": [16, 4],
+        "computeExpr": "x_location_dest_id.x_usage == 'internal' && x_location_id.x_usage != 'internal' ? x_qty : 0"
       }
     },
     {
       "field": {
         "model": "x_stock_move",
-        "name": "x_uom",
-        "type": "char",
-        "label": "Unit of Measure",
-        "default": "Unit"
+        "name": "x_qty_out",
+        "type": "float",
+        "label": "Qty Out",
+        "digits": [16, 4],
+        "computeExpr": "x_location_id.x_usage == 'internal' && x_location_dest_id.x_usage != 'internal' ? x_qty : 0"
       }
     },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_location_id",
-        "type": "many2one",
-        "comodel": "x_stock_location",
-        "label": "From"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_location_dest_id",
-        "type": "many2one",
-        "comodel": "x_stock_location",
-        "label": "To"
-      }
-    },
-    {
-      "field": {
-        "model": "x_stock_move",
-        "name": "x_date",
-        "type": "date",
-        "label": "Date",
-        "defaultExpr": "today"
-      }
-    },
+    { "field": { "model": "x_stock_move", "name": "x_qty_balance", "type": "float", "label": "Running Balance", "digits": [16, 4], "default": 0, "readonly": true } },
     {
       "field": {
         "model": "x_stock_move",
@@ -337,215 +334,168 @@
         ]
       }
     },
+    { "field": { "model": "x_stock_move", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
+    { "recName": { "model": "x_stock_move", "field": "x_name" } },
+    {
+      "expressions": {
+        "model": "x_stock_move",
+        "onchange": {
+          "x_product_id": "[['x_name', x_product_id.x_name], ['x_uom_id', x_product_id.x_uom_id]]"
+        },
+        "constraints": [
+          {
+            "name": "x_stock_move_qty_positive",
+            "expression": "x_qty > 0",
+            "fields": ["x_qty"],
+            "message": "Stock move quantity must be greater than zero."
+          },
+          {
+            "name": "x_stock_move_price_nonnegative",
+            "expression": "x_price_unit >= 0",
+            "fields": ["x_price_unit"],
+            "message": "Stock move unit price/cost cannot be negative."
+          }
+        ]
+      }
+    },
+
+    { "field": { "model": "x_stock_picking", "name": "x_move_ids", "type": "one2many", "comodel": "x_stock_move", "inverseName": "x_picking_id", "label": "Stock Moves" } },
+    { "field": { "model": "x_move", "name": "x_auto_post_inventory", "type": "boolean", "label": "Auto-Post Inventory Entry", "default": false } },
+
+    { "model": { "name": "x_stock_reorder_rule", "description": "Reordering Rules" } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_location_id", "type": "many2one", "comodel": "x_stock_location", "label": "Location", "required": true } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true, "defaultExpr": "company.id" } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_min_qty", "type": "float", "label": "Min Qty", "digits": [16, 4], "default": 0 } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_max_qty", "type": "float", "label": "Max Qty", "digits": [16, 4], "default": 0 } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_on_hand_qty", "type": "float", "label": "On Hand", "digits": [16, 4], "default": 0, "readonly": true } },
+    { "field": { "model": "x_stock_reorder_rule", "name": "x_incoming_qty", "type": "float", "label": "Incoming", "digits": [16, 4], "default": 0, "readonly": true } },
     {
       "field": {
-        "model": "x_stock_move",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_stock_move",
-        "field": "x_name"
+        "model": "x_stock_reorder_rule",
+        "name": "x_suggested_qty",
+        "type": "float",
+        "label": "To Order",
+        "digits": [16, 4],
+        "readonly": true,
+        "computeExpr": "(x_on_hand_qty + x_incoming_qty) < x_min_qty && x_max_qty > (x_on_hand_qty + x_incoming_qty) ? x_max_qty - (x_on_hand_qty + x_incoming_qty) : 0"
       }
     },
     {
       "field": {
-        "model": "x_stock_picking",
-        "name": "x_move_ids",
-        "type": "one2many",
-        "comodel": "x_stock_move",
-        "inverseName": "x_picking_id",
-        "label": "Stock Moves"
+        "model": "x_stock_reorder_rule",
+        "name": "x_rule_key",
+        "type": "char",
+        "label": "Rule Key",
+        "unique": true,
+        "store": true,
+        "readonly": true,
+        "depends": ["x_product_id", "x_location_id"],
+        "computeExpr": "x_product_id + ':' + x_location_id"
       }
     },
+
     {
       "record": {
-        "id": "access_location_user",
-        "model": "ir.model.access",
+        "id": "lifecycle_stock_quant",
+        "model": "ir.lifecycle",
         "values": {
-          "name": "x_stock_location inventory user",
-          "model_name": "x_stock_location",
-          "group_id": { "$ref": "group_inventory_user" },
-          "perm_read": true,
-          "perm_write": false,
-          "perm_create": false,
-          "perm_unlink": false
+          "model": "x_stock_quant",
+          "state_field": "x_state",
+          "initial_state": "active",
+          "engine_fields": ["x_qty", "x_value"],
+          "locks": [{ "states": ["active"], "writable": [], "unlink": false }]
         }
       }
     },
     {
       "record": {
-        "id": "access_location_manager",
-        "model": "ir.model.access",
+        "id": "lifecycle_stock_lot_quant",
+        "model": "ir.lifecycle",
         "values": {
-          "name": "x_stock_location inventory manager",
-          "model_name": "x_stock_location",
-          "group_id": { "$ref": "group_inventory_manager" },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
+          "model": "x_stock_lot_quant",
+          "state_field": "x_state",
+          "initial_state": "active",
+          "engine_fields": ["x_qty"],
+          "locks": [{ "states": ["active"], "writable": [], "unlink": false }]
         }
       }
     },
     {
       "record": {
-        "id": "access_location_system",
-        "model": "ir.model.access",
+        "id": "lifecycle_stock_move",
+        "model": "ir.lifecycle",
         "values": {
-          "name": "x_stock_location system",
-          "model_name": "x_stock_location",
-          "group_id": {
-            "$search": {
-              "model": "res.groups",
-              "domain": [["code", "=", "base.group_system"]]
-            }
-          },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
+          "model": "x_stock_move",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "transition_only": ["x_state"],
+          "engine_fields": ["x_value", "x_unit_cost", "x_qty_balance"],
+          "locks": [
+            { "states": ["done"], "writable": ["x_active", "x_late_entry_warning"], "unlink": false },
+            { "states": ["cancel"], "writable": ["x_active"], "unlink": false }
+          ]
         }
       }
     },
     {
       "record": {
-        "id": "access_picking_user",
-        "model": "ir.model.access",
+        "id": "lifecycle_stock_picking",
+        "model": "ir.lifecycle",
         "values": {
-          "name": "x_stock_picking inventory user",
-          "model_name": "x_stock_picking",
-          "group_id": { "$ref": "group_inventory_user" },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": false
+          "model": "x_stock_picking",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "transition_only": ["x_state"],
+          "locks": [
+            { "states": ["done"], "writable": ["x_gl_move_id"], "unlink": false, "frozen_children": ["x_move_ids"] },
+            { "states": ["cancel"], "writable": [], "unlink": false, "frozen_children": ["x_move_ids"] }
+          ]
         }
       }
     },
-    {
-      "record": {
-        "id": "access_picking_manager",
-        "model": "ir.model.access",
-        "values": {
-          "name": "x_stock_picking inventory manager",
-          "model_name": "x_stock_picking",
-          "group_id": { "$ref": "group_inventory_manager" },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "access_picking_system",
-        "model": "ir.model.access",
-        "values": {
-          "name": "x_stock_picking system",
-          "model_name": "x_stock_picking",
-          "group_id": {
-            "$search": {
-              "model": "res.groups",
-              "domain": [["code", "=", "base.group_system"]]
-            }
-          },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "access_move_user",
-        "model": "ir.model.access",
-        "values": {
-          "name": "x_stock_move inventory user",
-          "model_name": "x_stock_move",
-          "group_id": { "$ref": "group_inventory_user" },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": false
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "access_move_manager",
-        "model": "ir.model.access",
-        "values": {
-          "name": "x_stock_move inventory manager",
-          "model_name": "x_stock_move",
-          "group_id": { "$ref": "group_inventory_manager" },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "access_move_system",
-        "model": "ir.model.access",
-        "values": {
-          "name": "x_stock_move system",
-          "model_name": "x_stock_move",
-          "group_id": {
-            "$search": {
-              "model": "res.groups",
-              "domain": [["code", "=", "base.group_system"]]
-            }
-          },
-          "perm_read": true,
-          "perm_write": true,
-          "perm_create": true,
-          "perm_unlink": true
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_location_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "Stock Location company isolation",
-          "model_name": "x_stock_location",
-          "domain_force": "[['x_company_id', 'in', companyIds]]"
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_picking_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "Stock Picking company isolation",
-          "model_name": "x_stock_picking",
-          "domain_force": "[['x_company_id', 'in', companyIds]]"
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_move_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "Stock Move company isolation",
-          "model_name": "x_stock_move",
-          "domain_force": "[['x_company_id', 'in', companyIds]]"
-        }
-      }
-    },
+
+    { "record": { "id": "access_location_user", "model": "ir.model.access", "values": { "name": "x_stock_location inventory user", "model_name": "x_stock_location", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_location_manager", "model": "ir.model.access", "values": { "name": "x_stock_location inventory manager", "model_name": "x_stock_location", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_location_system", "model": "ir.model.access", "values": { "name": "x_stock_location system", "model_name": "x_stock_location", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_settings_user", "model": "ir.model.access", "values": { "name": "x_stock_settings inventory user", "model_name": "x_stock_settings", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_settings_manager", "model": "ir.model.access", "values": { "name": "x_stock_settings inventory manager", "model_name": "x_stock_settings", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_settings_system", "model": "ir.model.access", "values": { "name": "x_stock_settings system", "model_name": "x_stock_settings", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_lot_user", "model": "ir.model.access", "values": { "name": "x_stock_lot inventory user", "model_name": "x_stock_lot", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_lot_manager", "model": "ir.model.access", "values": { "name": "x_stock_lot inventory manager", "model_name": "x_stock_lot", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_lot_system", "model": "ir.model.access", "values": { "name": "x_stock_lot system", "model_name": "x_stock_lot", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_quant_user", "model": "ir.model.access", "values": { "name": "x_stock_quant inventory user", "model_name": "x_stock_quant", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_quant_manager", "model": "ir.model.access", "values": { "name": "x_stock_quant inventory manager", "model_name": "x_stock_quant", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_quant_system", "model": "ir.model.access", "values": { "name": "x_stock_quant system", "model_name": "x_stock_quant", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_lot_quant_user", "model": "ir.model.access", "values": { "name": "x_stock_lot_quant inventory user", "model_name": "x_stock_lot_quant", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_lot_quant_manager", "model": "ir.model.access", "values": { "name": "x_stock_lot_quant inventory manager", "model_name": "x_stock_lot_quant", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_lot_quant_system", "model": "ir.model.access", "values": { "name": "x_stock_lot_quant system", "model_name": "x_stock_lot_quant", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_picking_user", "model": "ir.model.access", "values": { "name": "x_stock_picking inventory user", "model_name": "x_stock_picking", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_picking_manager", "model": "ir.model.access", "values": { "name": "x_stock_picking inventory manager", "model_name": "x_stock_picking", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_picking_system", "model": "ir.model.access", "values": { "name": "x_stock_picking system", "model_name": "x_stock_picking", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_move_user", "model": "ir.model.access", "values": { "name": "x_stock_move inventory user", "model_name": "x_stock_move", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
+    { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_stock_move inventory manager", "model_name": "x_stock_move", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_system", "model": "ir.model.access", "values": { "name": "x_stock_move system", "model_name": "x_stock_move", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_reorder_manager", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory manager", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_reorder_system", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule system", "model_name": "x_stock_reorder_rule", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+
+    { "record": { "id": "rule_location_company", "model": "ir.rule", "values": { "name": "Stock Location company isolation", "model_name": "x_stock_location", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_settings_company", "model": "ir.rule", "values": { "name": "Stock Settings company isolation", "model_name": "x_stock_settings", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_lot_company", "model": "ir.rule", "values": { "name": "Stock Lot company isolation", "model_name": "x_stock_lot", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_quant_company", "model": "ir.rule", "values": { "name": "Stock Quant company isolation", "model_name": "x_stock_quant", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_lot_quant_company", "model": "ir.rule", "values": { "name": "Stock Lot Quant company isolation", "model_name": "x_stock_lot_quant", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_picking_company", "model": "ir.rule", "values": { "name": "Stock Picking company isolation", "model_name": "x_stock_picking", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_move_company", "model": "ir.rule", "values": { "name": "Stock Move company isolation", "model_name": "x_stock_move", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+    { "record": { "id": "rule_reorder_company", "model": "ir.rule", "values": { "name": "Stock Reorder Rule company isolation", "model_name": "x_stock_reorder_rule", "domain_force": "[['x_company_id', 'in', companyIds]]" } } },
+
     {
       "record": {
         "id": "seq_wh_in",
@@ -578,19 +528,14 @@
         }
       }
     },
+
     {
       "record": {
         "id": "loc_wh_stock",
         "model": "x_stock_location",
         "perCompany": true,
         "noupdate": true,
-        "values": {
-          "x_name": "WH/Stock",
-          "x_code": "WH/Stock",
-          "x_usage": "internal",
-          "x_company_id": { "$param": "company" },
-          "x_active": true
-        }
+        "values": { "x_name": "WH/Stock", "x_code": "WH/Stock", "x_usage": "internal", "x_company_id": { "$param": "company" }, "x_active": true }
       }
     },
     {
@@ -599,13 +544,7 @@
         "model": "x_stock_location",
         "perCompany": true,
         "noupdate": true,
-        "values": {
-          "x_name": "Customers",
-          "x_code": "CUST",
-          "x_usage": "customer",
-          "x_company_id": { "$param": "company" },
-          "x_active": true
-        }
+        "values": { "x_name": "Customers", "x_code": "CUST", "x_usage": "customer", "x_company_id": { "$param": "company" }, "x_active": true }
       }
     },
     {
@@ -614,143 +553,415 @@
         "model": "x_stock_location",
         "perCompany": true,
         "noupdate": true,
+        "values": { "x_name": "Vendors", "x_code": "VEND", "x_usage": "supplier", "x_company_id": { "$param": "company" }, "x_active": true }
+      }
+    },
+    {
+      "record": {
+        "id": "loc_inventory",
+        "model": "x_stock_location",
+        "perCompany": true,
+        "noupdate": true,
+        "values": { "x_name": "Inventory Adjustment", "x_code": "ADJ", "x_usage": "inventory", "x_company_id": { "$param": "company" }, "x_active": true }
+      }
+    },
+    {
+      "record": {
+        "id": "stock_settings_default",
+        "model": "x_stock_settings",
+        "perCompany": true,
+        "noupdate": true,
         "values": {
-          "x_name": "Vendors",
-          "x_code": "VEND",
-          "x_usage": "supplier",
           "x_company_id": { "$param": "company" },
-          "x_active": true
+          "x_cost_method": "avco",
+          "x_method_locked": false,
+          "x_wh_stock_location_id": { "$ref": "loc_wh_stock" },
+          "x_customer_location_id": { "$ref": "loc_customers" },
+          "x_vendor_location_id": { "$ref": "loc_vendors" },
+          "x_adjustment_location_id": { "$ref": "loc_inventory" }
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "transition_picking_confirm",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "confirm",
+          "from": ["draft"],
+          "to": "assigned",
+          "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"],
+          "checks": [
+            { "expr": "x_move_ids.count() > 0", "message": "Add at least one stock move before confirming." }
+          ]
         }
       }
     },
     {
       "record": {
+        "id": "transition_picking_validate",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "validate",
+          "from": ["draft", "assigned"],
+          "to": "done",
+          "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"],
+          "guard": "x_picking_type != 'adjustment'",
+          "checks": [
+            { "expr": "x_move_ids.count() > 0", "message": "Add at least one stock move before validating." }
+          ],
+          "effects": [
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_quant",
+              "entries": [
+                {
+                  "when": "line.x_location_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_id.id" },
+                  "deltas": {
+                    "x_qty": "-line.x_qty",
+                    "x_value": "balance.x_qty <= 0 ? 0 : (balance.x_qty == line.x_qty ? -balance.x_value : -float_round((balance.x_value / balance.x_qty) * line.x_qty, 0.01))"
+                  }
+                }
+              ],
+              "into": {
+                "x_value": "abs(delta.x_value)",
+                "x_unit_cost": "line.x_qty > 0 ? float_round(abs(delta.x_value) / line.x_qty, 0.0001) : 0",
+                "x_qty_balance": "balance.x_qty + delta.x_qty"
+              },
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_quant",
+              "entries": [
+                {
+                  "when": "line.x_location_dest_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_dest_id.id" },
+                  "deltas": {
+                    "x_qty": "line.x_qty",
+                    "x_value": "line.x_location_id.x_usage == 'internal' ? line.x_value : float_round(line.x_qty * line.x_price_unit, 0.01)"
+                  }
+                }
+              ],
+              "into": {
+                "x_value": "line.x_location_id.x_usage == 'internal' ? line.x_value : delta.x_value",
+                "x_unit_cost": "line.x_qty > 0 ? float_round((line.x_location_id.x_usage == 'internal' ? line.x_value : delta.x_value) / line.x_qty, 0.0001) : 0",
+                "x_qty_balance": "balance.x_qty + delta.x_qty"
+              },
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_lot_quant",
+              "entries": [
+                {
+                  "when": "line.x_lot_id != null && line.x_location_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_id.id", "x_lot_id": "line.x_lot_id.id" },
+                  "deltas": { "x_qty": "-line.x_qty" }
+                }
+              ],
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient lot/serial stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_lot_quant",
+              "entries": [
+                {
+                  "when": "line.x_lot_id != null && line.x_location_dest_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_dest_id.id", "x_lot_id": "line.x_lot_id.id" },
+                  "deltas": { "x_qty": "line.x_qty" }
+                }
+              ],
+              "checks": [
+                { "expr": "line.x_product_id.x_tracking != 'serial' || (line.x_qty == 1 && balance.x_qty <= 1)", "message": "Serial-tracked product must have qty 1 and unique serial balance <= 1." }
+              ]
+            },
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": { "x_state": "'done'", "x_posted_date": "today" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_picking_validate_adjustment",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "validate_adjustment",
+          "from": ["draft", "assigned"],
+          "to": "done",
+          "groups": ["th_inventory.manager", "base.group_system"],
+          "guard": "x_picking_type == 'adjustment'",
+          "checks": [
+            { "expr": "x_move_ids.count() > 0", "message": "Add at least one stock move before validating." },
+            { "expr": "x_reason != null && x_reason != ''", "message": "Adjustment reason is required." },
+            { "expr": "x_location_id.x_usage == 'inventory' || x_location_dest_id.x_usage == 'inventory'", "message": "Inventory adjustment must use an inventory-usage counterpart location." }
+          ],
+          "effects": [
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_quant",
+              "entries": [
+                {
+                  "when": "line.x_location_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_id.id" },
+                  "deltas": {
+                    "x_qty": "-line.x_qty",
+                    "x_value": "balance.x_qty <= 0 ? 0 : (balance.x_qty == line.x_qty ? -balance.x_value : -float_round((balance.x_value / balance.x_qty) * line.x_qty, 0.01))"
+                  }
+                }
+              ],
+              "into": {
+                "x_value": "abs(delta.x_value)",
+                "x_unit_cost": "line.x_qty > 0 ? float_round(abs(delta.x_value) / line.x_qty, 0.0001) : 0",
+                "x_qty_balance": "balance.x_qty + delta.x_qty"
+              },
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_quant",
+              "entries": [
+                {
+                  "when": "line.x_location_dest_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_dest_id.id" },
+                  "deltas": {
+                    "x_qty": "line.x_qty",
+                    "x_value": "float_round(line.x_qty * line.x_price_unit, 0.01)"
+                  }
+                }
+              ],
+              "into": {
+                "x_value": "delta.x_value",
+                "x_unit_cost": "line.x_qty > 0 ? float_round(delta.x_value / line.x_qty, 0.0001) : 0",
+                "x_qty_balance": "balance.x_qty + delta.x_qty"
+              },
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_lot_quant",
+              "entries": [
+                {
+                  "when": "line.x_lot_id != null && line.x_location_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_id.id", "x_lot_id": "line.x_lot_id.id" },
+                  "deltas": { "x_qty": "-line.x_qty" }
+                }
+              ],
+              "checks": [
+                { "expr": "balance.x_qty >= 0", "message": "Insufficient lot/serial stock: negative stock is not allowed." }
+              ]
+            },
+            {
+              "type": "balance",
+              "from": "x_move_ids",
+              "target": "x_stock_lot_quant",
+              "entries": [
+                {
+                  "when": "line.x_lot_id != null && line.x_location_dest_id.x_usage == 'internal'",
+                  "key": { "x_product_id": "line.x_product_id.id", "x_location_id": "line.x_location_dest_id.id", "x_lot_id": "line.x_lot_id.id" },
+                  "deltas": { "x_qty": "line.x_qty" }
+                }
+              ],
+              "checks": [
+                { "expr": "line.x_product_id.x_tracking != 'serial' || (line.x_qty == 1 && balance.x_qty <= 1)", "message": "Serial-tracked product must have qty 1 and unique serial balance <= 1." }
+              ]
+            },
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": { "x_state": "'done'", "x_posted_date": "today" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_picking_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_stock_picking",
+          "key": "cancel",
+          "from": ["draft", "assigned"],
+          "to": "cancel",
+          "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"],
+          "effects": [
+            {
+              "type": "child_set",
+              "field": "x_move_ids",
+              "values": { "x_state": "'cancel'" }
+            }
+          ]
+        }
+      }
+    },
+
+    {
+      "record": {
         "id": "action_picking_confirm",
         "model": "ir.actions.server",
-        "values": {
-          "key": "th_inventory.picking_confirm",
-          "name": "Confirm Transfer",
-          "model_name": "x_stock_picking",
-          "type": "update_record",
-          "values_json": {
-            "$jsonText": {
-              "x_state": "'assigned'"
-            }
-          }
-        }
+        "values": { "key": "th_inventory.picking_confirm", "name": "Confirm Transfer", "model_name": "x_stock_picking", "type": "transition", "transition": "confirm" }
       }
     },
     {
       "record": {
         "id": "action_picking_validate",
         "model": "ir.actions.server",
-        "values": {
-          "key": "th_inventory.picking_validate",
-          "name": "Validate Transfer",
-          "model_name": "x_stock_picking",
-          "type": "update_record",
-          "values_json": {
-            "$jsonText": {
-              "x_state": "'done'"
-            }
-          }
-        }
+        "values": { "key": "th_inventory.picking_validate", "name": "Validate Transfer", "model_name": "x_stock_picking", "type": "transition", "transition": "validate" }
+      }
+    },
+    {
+      "record": {
+        "id": "action_picking_validate_adjustment",
+        "model": "ir.actions.server",
+        "values": { "key": "th_inventory.picking_validate_adjustment", "name": "Validate Adjustment", "model_name": "x_stock_picking", "type": "transition", "transition": "validate_adjustment" }
       }
     },
     {
       "record": {
         "id": "action_picking_cancel",
         "model": "ir.actions.server",
+        "values": { "key": "th_inventory.picking_cancel", "name": "Cancel Transfer", "model_name": "x_stock_picking", "type": "transition", "transition": "cancel" }
+      }
+    },
+    {
+      "record": {
+        "id": "action_picking_return",
+        "model": "ir.actions.server",
         "values": {
-          "key": "th_inventory.picking_cancel",
-          "name": "Cancel Transfer",
+          "key": "th_inventory.picking_return",
+          "name": "Create Return",
           "model_name": "x_stock_picking",
-          "type": "update_record",
-          "values_json": {
-            "$jsonText": {
-              "x_state": "'cancel'"
-            }
-          }
+          "type": "script",
+          "code": "const rows = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_picking_type', 'x_partner_id', 'x_location_id', 'x_location_dest_id', 'x_company_id', 'x_state'] });\nfor (const r of rows) {\n  if (r.x_state !== 'done') raise('Only done transfers can be returned');\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.id]], { fields: ['x_name', 'x_product_id', 'x_uom_id', 'x_lot_id', 'x_qty', 'x_unit_cost', 'x_price_unit', 'x_location_id', 'x_location_dest_id', 'x_partner_id', 'x_company_id'] });\n  const rtype = r.x_picking_type === 'incoming' ? 'return_out' : 'return_in';\n  const pids = env.model('x_stock_picking').create({\n    x_picking_type: rtype,\n    x_partner_id: r.x_partner_id || false,\n    x_location_id: r.x_location_dest_id,\n    x_location_dest_id: r.x_location_id,\n    x_origin: 'Return of ' + r.x_name,\n    x_origin_picking_id: r.id,\n    x_company_id: r.x_company_id\n  });\n  for (const m of moves) {\n    env.model('x_stock_move').create({\n      x_picking_id: pids[0],\n      x_name: 'Return: ' + m.x_name,\n      x_product_id: m.x_product_id,\n      x_uom_id: m.x_uom_id || false,\n      x_lot_id: m.x_lot_id || false,\n      x_partner_id: m.x_partner_id || false,\n      x_qty: m.x_qty,\n      x_price_unit: m.x_unit_cost || m.x_price_unit || 0,\n      x_location_id: m.x_location_dest_id,\n      x_location_dest_id: m.x_location_id,\n      x_origin_move_id: m.id,\n      x_company_id: m.x_company_id\n    });\n  }\n}"
         }
       }
     },
     {
       "record": {
-        "id": "button_picking_confirm",
-        "model": "ir.button",
+        "id": "action_adjustment_post_gl",
+        "model": "ir.actions.server",
         "values": {
-          "name": "Confirm",
+          "key": "th_inventory.adjustment_post_gl",
+          "name": "Post Inventory Adjustment GL (5120)",
           "model_name": "x_stock_picking",
-          "action": "th_inventory.picking_confirm",
-          "guard": "x_state == 'draft'"
+          "type": "script",
+          "code": "const rows = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_picking_type', 'x_scheduled_date', 'x_company_id', 'x_state', 'x_gl_move_id', 'x_reason'] });\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_picking_type !== 'adjustment' || r.x_gl_move_id) continue;\n  const [settings] = env.model('x_stock_settings').search([['x_company_id', '=', r.x_company_id]], { fields: ['x_inventory_account_id', 'x_adjustment_account_id', 'x_stock_journal_id'], limit: 1 });\n  let invAccId = settings && settings.x_inventory_account_id ? settings.x_inventory_account_id : false;\n  let adjAccId = settings && settings.x_adjustment_account_id ? settings.x_adjustment_account_id : false;\n  let journalId = settings && settings.x_stock_journal_id ? settings.x_stock_journal_id : false;\n  if (!invAccId) { const [a] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) invAccId = a.id; }\n  if (!adjAccId) { const [a] = env.model('x_account').search([['x_code', '=', '5120'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) adjAccId = a.id; }\n  if (!journalId) { const [j] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (j) journalId = j.id; }\n  if (!invAccId || !adjAccId || !journalId) continue;\n  const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!currencyId) continue;\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.id]], { fields: ['x_name', 'x_value', 'x_location_id', 'x_location_dest_id'] });\n  const locIds = [];\n  for (const m of moves) { if (m.x_location_id) locIds.push(m.x_location_id); if (m.x_location_dest_id) locIds.push(m.x_location_dest_id); }\n  const locs = locIds.length ? env.model('x_stock_location').search([['id', 'in', locIds]], { fields: ['id', 'x_usage'] }) : [];\n  const usageById = {};\n  for (const l of locs) usageById[l.id] = l.x_usage;\n  let gain = 0;\n  let loss = 0;\n  for (const m of moves) {\n    const val = Number(m.x_value || 0);\n    if (val <= 0) continue;\n    if (usageById[m.x_location_dest_id] === 'internal' && usageById[m.x_location_id] === 'inventory') gain += val;\n    else if (usageById[m.x_location_id] === 'internal' && usageById[m.x_location_dest_id] === 'inventory') loss += val;\n  }\n  gain = Math.round(gain * 100) / 100;\n  loss = Math.round(loss * 100) / 100;\n  if (gain <= 0 && loss <= 0) continue;\n  const mids = env.model('x_move').create({\n    x_journal_id: journalId,\n    x_date: r.x_scheduled_date,\n    x_ref: (r.x_name || 'ADJ') + (r.x_reason ? ': ' + r.x_reason : ''),\n    x_currency_id: currencyId,\n    x_company_currency_id: currencyId,\n    x_company_id: r.x_company_id\n  });\n  const moveId = mids[0];\n  if (gain > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Gain', x_debit: gain, x_credit: 0, x_amount_currency: gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: 0, x_credit: gain, x_amount_currency: -gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  if (loss > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: loss, x_credit: 0, x_amount_currency: loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Loss', x_debit: 0, x_credit: loss, x_amount_currency: -loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_stock_picking').write([r.id], { x_gl_move_id: moveId });\n}"
         }
       }
     },
     {
       "record": {
-        "id": "button_picking_validate",
-        "model": "ir.button",
+        "id": "action_move_done_hook",
+        "model": "ir.actions.server",
         "values": {
-          "name": "Validate",
-          "model_name": "x_stock_picking",
-          "action": "th_inventory.picking_validate",
-          "guard": "x_state in ['draft', 'assigned']"
+          "key": "th_inventory.move_done_hook",
+          "name": "Lock Cost Method & Check RD VAT 89 Late Entry",
+          "model_name": "x_stock_move",
+          "type": "script",
+          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date && !m.x_late_entry_warning) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    let workDays = 0;\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n    if (workDays > 3) {\n      env.model('x_stock_move').write([m.id], { x_late_entry_warning: true });\n      env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n    }\n  }\n}"
         }
       }
     },
     {
       "record": {
-        "id": "button_picking_cancel",
-        "model": "ir.button",
+        "id": "action_reorder_refresh",
+        "model": "ir.actions.server",
         "values": {
-          "name": "Cancel",
+          "key": "th_inventory.reorder_refresh",
+          "name": "Refresh Reorder Quantities",
+          "model_name": "x_stock_reorder_rule",
+          "type": "script",
+          "code": "const rules = env.model('x_stock_reorder_rule').search([['id', 'in', records.ids]], { fields: ['x_product_id', 'x_location_id'] });\nfor (const rule of rules) {\n  const [q] = env.model('x_stock_quant').search([['x_product_id', '=', rule.x_product_id], ['x_location_id', '=', rule.x_location_id]], { fields: ['x_qty'], limit: 1 });\n  const onHand = q ? Number(q.x_qty || 0) : 0;\n  const openMoves = env.model('x_stock_move').search([['x_product_id', '=', rule.x_product_id], ['x_location_dest_id', '=', rule.x_location_id], ['x_state', 'in', ['draft', 'assigned']]], { fields: ['x_qty'] });\n  let incoming = 0;\n  for (const m of openMoves) incoming += Number(m.x_qty || 0);\n  env.model('x_stock_reorder_rule').write([rule.id], { x_on_hand_qty: onHand, x_incoming_qty: incoming });\n}"
+        }
+      }
+    },
+
+    {
+      "record": {
+        "id": "auto_adjustment_post_gl",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_inventory.adjustment_post_gl",
+          "name": "Post GL 5120 on Adjustment Done",
           "model_name": "x_stock_picking",
-          "action": "th_inventory.picking_cancel",
-          "guard": "x_state in ['draft', 'assigned']"
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_state", "=", "done"], ["x_picking_type", "=", "adjustment"], ["x_gl_move_id", "=", false]] },
+          "action": "th_inventory.adjustment_post_gl"
         }
       }
     },
     {
-      "menu": {
-        "id": "inventory",
-        "name": "Inventory",
-        "sequence": 30,
-        "groups": ["th_inventory.user", "th_inventory.manager"]
+      "record": {
+        "id": "auto_inventory_move_post",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_inventory.inventory_move_post",
+          "name": "Post Inventory Journal Entry",
+          "model_name": "x_move",
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_auto_post_inventory", "=", true], ["x_state", "=", "draft"]] },
+          "action": "th_accounting.move_post"
+        }
       }
     },
     {
-      "menu": {
-        "id": "transfers",
-        "name": "Transfers",
-        "parent": "inventory",
-        "model": "x_stock_picking",
-        "sequence": 10,
-        "groups": ["th_inventory.user", "th_inventory.manager"],
-        "viewTypes": ["list", "form", "kanban"]
+      "record": {
+        "id": "auto_move_done_hook",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_inventory.move_done_hook",
+          "name": "Lock Cost Method & Check RD VAT 89 on Move Done",
+          "model_name": "x_stock_move",
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_state", "=", "done"]] },
+          "action": "th_inventory.move_done_hook"
+        }
       }
     },
-    {
-      "menu": {
-        "id": "stock_moves",
-        "name": "Stock Moves",
-        "parent": "inventory",
-        "model": "x_stock_move",
-        "sequence": 20,
-        "groups": ["th_inventory.user", "th_inventory.manager"],
-        "viewTypes": ["list", "form"]
-      }
-    },
-    {
-      "menu": {
-        "id": "locations",
-        "name": "Locations",
-        "parent": "inventory",
-        "model": "x_stock_location",
-        "sequence": 30,
-        "groups": ["th_inventory.manager"],
-        "viewTypes": ["list", "form"]
-      }
-    },
+
+    { "record": { "id": "button_picking_confirm", "model": "ir.button", "values": { "name": "Confirm", "model_name": "x_stock_picking", "action": "th_inventory.picking_confirm", "guard": "x_state == 'draft'" } } },
+    { "record": { "id": "button_picking_validate", "model": "ir.button", "values": { "name": "Validate", "model_name": "x_stock_picking", "action": "th_inventory.picking_validate", "guard": "x_state in ['draft', 'assigned'] and x_picking_type != 'adjustment'" } } },
+    { "record": { "id": "button_picking_validate_adjustment", "model": "ir.button", "values": { "name": "Validate Adjustment", "model_name": "x_stock_picking", "action": "th_inventory.picking_validate_adjustment", "guard": "x_state in ['draft', 'assigned'] and x_picking_type == 'adjustment'" } } },
+    { "record": { "id": "button_picking_cancel", "model": "ir.button", "values": { "name": "Cancel", "model_name": "x_stock_picking", "action": "th_inventory.picking_cancel", "guard": "x_state in ['draft', 'assigned']" } } },
+    { "record": { "id": "button_picking_return", "model": "ir.button", "values": { "name": "Return", "model_name": "x_stock_picking", "action": "th_inventory.picking_return", "guard": "x_state == 'done' and x_picking_type in ['incoming', 'outgoing']" } } },
+    { "record": { "id": "button_reorder_refresh", "model": "ir.button", "values": { "name": "Refresh Quantities", "model_name": "x_stock_reorder_rule", "action": "th_inventory.reorder_refresh" } } },
+
+    { "menu": { "id": "inventory", "name": "Inventory", "sequence": 30, "groups": ["th_inventory.user", "th_inventory.manager"] } },
+    { "menu": { "id": "transfers", "name": "Transfers", "parent": "inventory", "model": "x_stock_picking", "sequence": 10, "groups": ["th_inventory.user", "th_inventory.manager"], "viewTypes": ["list", "form", "kanban"] } },
+    { "menu": { "id": "stock_moves", "name": "Stock Moves", "parent": "inventory", "model": "x_stock_move", "sequence": 20, "groups": ["th_inventory.user", "th_inventory.manager"], "viewTypes": ["list", "form"] } },
+    { "menu": { "id": "stock_quants", "name": "Stock On Hand", "parent": "inventory", "model": "x_stock_quant", "sequence": 25, "groups": ["th_inventory.user", "th_inventory.manager"], "viewTypes": ["list", "form"] } },
+    { "menu": { "id": "stock_lots", "name": "Lots / Serials", "parent": "inventory", "model": "x_stock_lot", "sequence": 28, "groups": ["th_inventory.user", "th_inventory.manager"], "viewTypes": ["list", "form"] } },
+    { "menu": { "id": "reorder_rules", "name": "Reordering Rules", "parent": "inventory", "model": "x_stock_reorder_rule", "sequence": 29, "groups": ["th_inventory.user", "th_inventory.manager"], "viewTypes": ["list", "form"] } },
+    { "menu": { "id": "locations", "name": "Locations", "parent": "inventory", "model": "x_stock_location", "sequence": 30, "groups": ["th_inventory.manager"], "viewTypes": ["list", "form"] } },
+    { "menu": { "id": "stock_settings", "name": "Settings", "parent": "inventory", "model": "x_stock_settings", "sequence": 40, "groups": ["th_inventory.manager"], "viewTypes": ["list", "form"] } },
+
     {
       "view": {
         "id": "picking_list",
@@ -792,24 +1003,14 @@
                     { "tag": "field", "attrs": { "name": "x_location_id" } },
                     { "tag": "field", "attrs": { "name": "x_location_dest_id" } },
                     { "tag": "field", "attrs": { "name": "x_origin" } },
+                    { "tag": "field", "attrs": { "name": "x_reason" } },
+                    { "tag": "field", "attrs": { "name": "x_gl_move_id" } },
                     { "tag": "field", "attrs": { "name": "x_state" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } }
                   ]
                 },
-                {
-                  "tag": "group",
-                  "attrs": { "string": "Stock Moves" },
-                  "children": [
-                    { "tag": "field", "attrs": { "name": "x_move_ids" } }
-                  ]
-                },
-                {
-                  "tag": "group",
-                  "attrs": { "string": "Notes" },
-                  "children": [
-                    { "tag": "field", "attrs": { "name": "x_note" } }
-                  ]
-                }
+                { "tag": "group", "attrs": { "string": "Stock Moves" }, "children": [{ "tag": "field", "attrs": { "name": "x_move_ids" } }] },
+                { "tag": "group", "attrs": { "string": "Notes" }, "children": [{ "tag": "field", "attrs": { "name": "x_note" } }] }
               ]
             }
           ]
@@ -843,13 +1044,13 @@
           "children": [
             { "tag": "field", "attrs": { "name": "x_date" } },
             { "tag": "field", "attrs": { "name": "x_picking_id" } },
-            { "tag": "field", "attrs": { "name": "x_product_sku" } },
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_partner_id" } },
-            { "tag": "field", "attrs": { "name": "x_qty" } },
-            { "tag": "field", "attrs": { "name": "x_uom" } },
-            { "tag": "field", "attrs": { "name": "x_location_id" } },
-            { "tag": "field", "attrs": { "name": "x_location_dest_id" } },
+            { "tag": "field", "attrs": { "name": "x_product_id" } },
+            { "tag": "field", "attrs": { "name": "x_lot_id" } },
+            { "tag": "field", "attrs": { "name": "x_qty_in" } },
+            { "tag": "field", "attrs": { "name": "x_qty_out" } },
+            { "tag": "field", "attrs": { "name": "x_qty_balance" } },
+            { "tag": "field", "attrs": { "name": "x_unit_cost" } },
+            { "tag": "field", "attrs": { "name": "x_value" } },
             { "tag": "field", "attrs": { "name": "x_state" } }
           ]
         }
@@ -871,14 +1072,153 @@
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
                     { "tag": "field", "attrs": { "name": "x_picking_id" } },
-                    { "tag": "field", "attrs": { "name": "x_product_sku" } },
-                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_product_id" } },
+                    { "tag": "field", "attrs": { "name": "x_uom_id" } },
+                    { "tag": "field", "attrs": { "name": "x_lot_id" } },
                     { "tag": "field", "attrs": { "name": "x_qty" } },
-                    { "tag": "field", "attrs": { "name": "x_uom" } },
+                    { "tag": "field", "attrs": { "name": "x_price_unit" } },
+                    { "tag": "field", "attrs": { "name": "x_unit_cost" } },
+                    { "tag": "field", "attrs": { "name": "x_value" } },
                     { "tag": "field", "attrs": { "name": "x_location_id" } },
                     { "tag": "field", "attrs": { "name": "x_location_dest_id" } },
                     { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_posted_date" } },
+                    { "tag": "field", "attrs": { "name": "x_late_entry_warning" } },
                     { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "quant_list",
+        "model": "x_stock_quant",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_product_id" } },
+            { "tag": "field", "attrs": { "name": "x_location_id" } },
+            { "tag": "field", "attrs": { "name": "x_qty" } },
+            { "tag": "field", "attrs": { "name": "x_avg_cost" } },
+            { "tag": "field", "attrs": { "name": "x_value" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "quant_form",
+        "model": "x_stock_quant",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_product_id" } },
+                    { "tag": "field", "attrs": { "name": "x_location_id" } },
+                    { "tag": "field", "attrs": { "name": "x_qty" } },
+                    { "tag": "field", "attrs": { "name": "x_avg_cost" } },
+                    { "tag": "field", "attrs": { "name": "x_value" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "lot_list",
+        "model": "x_stock_lot",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_product_id" } },
+            { "tag": "field", "attrs": { "name": "x_company_id" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "lot_form",
+        "model": "x_stock_lot",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_product_id" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "reorder_list",
+        "model": "x_stock_reorder_rule",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_product_id" } },
+            { "tag": "field", "attrs": { "name": "x_location_id" } },
+            { "tag": "field", "attrs": { "name": "x_min_qty" } },
+            { "tag": "field", "attrs": { "name": "x_max_qty" } },
+            { "tag": "field", "attrs": { "name": "x_on_hand_qty" } },
+            { "tag": "field", "attrs": { "name": "x_incoming_qty" } },
+            { "tag": "field", "attrs": { "name": "x_suggested_qty" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "reorder_form",
+        "model": "x_stock_reorder_rule",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_product_id" } },
+                    { "tag": "field", "attrs": { "name": "x_location_id" } },
+                    { "tag": "field", "attrs": { "name": "x_min_qty" } },
+                    { "tag": "field", "attrs": { "name": "x_max_qty" } },
+                    { "tag": "field", "attrs": { "name": "x_on_hand_qty" } },
+                    { "tag": "field", "attrs": { "name": "x_incoming_qty" } },
+                    { "tag": "field", "attrs": { "name": "x_suggested_qty" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } }
                   ]
                 }
@@ -923,6 +1263,56 @@
                     { "tag": "field", "attrs": { "name": "x_usage" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } },
                     { "tag": "field", "attrs": { "name": "x_active" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "settings_list",
+        "model": "x_stock_settings",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_company_id" } },
+            { "tag": "field", "attrs": { "name": "x_cost_method" } },
+            { "tag": "field", "attrs": { "name": "x_method_locked" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "settings_form",
+        "model": "x_stock_settings",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_company_id" } },
+                    { "tag": "field", "attrs": { "name": "x_cost_method" } },
+                    { "tag": "field", "attrs": { "name": "x_method_locked" } },
+                    { "tag": "field", "attrs": { "name": "x_stock_journal_id" } },
+                    { "tag": "field", "attrs": { "name": "x_inventory_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_grir_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_cogs_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_price_variance_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_adjustment_account_id" } },
+                    { "tag": "field", "attrs": { "name": "x_wh_stock_location_id" } },
+                    { "tag": "field", "attrs": { "name": "x_customer_location_id" } },
+                    { "tag": "field", "attrs": { "name": "x_vendor_location_id" } },
+                    { "tag": "field", "attrs": { "name": "x_adjustment_location_id" } }
                   ]
                 }
               ]
