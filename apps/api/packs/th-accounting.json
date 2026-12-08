@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -444,12 +444,15 @@
     { "record": { "id": "acc_input_vat", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1140", "x_name": "Input VAT 7%", "x_type": "asset", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_wht_asset", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "1150", "x_name": "Withholding Tax Receivable", "x_type": "asset", "x_reconcile": true, "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_ap", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2100", "x_name": "Accounts Payable", "x_type": "liability", "x_reconcile": true, "x_partner_required": true, "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_grir", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2110", "x_name": "Goods Received Not Invoiced", "x_type": "liability", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_output_vat", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2150", "x_name": "Output VAT 7%", "x_type": "liability", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_wht_payable", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "2160", "x_name": "Withholding Tax Payable", "x_type": "liability", "x_reconcile": true, "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_capital", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "3100", "x_name": "Share Capital", "x_type": "equity", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_retained", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "3200", "x_name": "Retained Earnings", "x_type": "equity", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_revenue", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "4100", "x_name": "Sales Revenue", "x_type": "income", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_cogs", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5100", "x_name": "Cost of Goods Sold", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_price_variance", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5110", "x_name": "Purchase Price Variance", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
+    { "record": { "id": "acc_stock_adjustment", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5120", "x_name": "Inventory Adjustment", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
     { "record": { "id": "acc_expense", "model": "x_account", "perCompany": true, "noupdate": true, "values": { "x_code": "5200", "x_name": "Operating Expenses", "x_type": "expense", "x_company_id": { "$param": "company" } } } },
 
     { "record": { "id": "journal_sale", "model": "x_journal", "perCompany": true, "noupdate": true, "values": { "x_name": "Customer Invoices", "x_code": "SAL", "x_type": "sale", "x_default_account_id": { "$ref": "acc_revenue" }, "x_sequence_code": "th_accounting.inv", "x_company_id": { "$param": "company" } } } },
