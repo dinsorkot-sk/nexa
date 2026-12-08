@@ -1,12 +1,17 @@
 {
   "name": "th_sales",
   "version": "1.3.0",
-  "freshFrom": "1.1.0",
+  "freshFrom": "1.3.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
   "modules": [
     "base"
   ],
+  "requires": {
+    "packs": [
+      { "name": "th_product", "minVersion": "1.0.0" }
+    ]
+  },
   "params": {
     "company": {
       "model": "res.company",
