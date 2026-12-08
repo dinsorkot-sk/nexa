@@ -41,8 +41,10 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [thbId] = (await su.model('res.currency').search([['name', '=', 'THB']], { limit: 1 })).ids;
     if (thbId) {
       await su.model('res.company').browse(companyId!).write({ currency_id: thbId });
-      currencyId = thbId;
     }
+    // POs use the company currency: GL is posted in it without conversion
+    const [compRow] = await su.model('res.company').browse(companyId!).read(['currency_id']);
+    currencyId = oneId(compRow?.currency_id);
 
     const freshEnv = async () => handle.env({ uid: 1 });
     for (const name of ['th_accounting', 'th_product', 'th_inventory', 'th_purchasing'] as const) {
@@ -211,5 +213,141 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(q2?.x_qty).toBeCloseTo(10, 4);
     expect(q2?.x_value).toBeCloseTo(1000, 2);
     expect(q2?.x_avg_cost).toBeCloseTo(100, 4);
+  });
+
+  async function receiveOrder(name: string, qty: number, price: number, tax: number) {
+    const [poId] = (await buyerEnv.model('x_purchase_order').create({
+      x_name: name,
+      x_partner_id: vendorId,
+      x_user_id: buyerId,
+      x_currency_id: currencyId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: productId,
+          x_name: 'Bridge Widget',
+          x_product_sku: 'BRG-WDG',
+          x_qty: qty,
+          x_price_unit: price,
+          x_tax_rate: tax,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+    await new ServerActionService(buyerEnv).run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [poId!] });
+    const [po] = await buyerEnv.model('x_purchase_order').browse(poId!).read(['x_receipt_id']);
+    const recId = oneId(po?.x_receipt_id);
+    const [rec] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_picking_id']);
+    const pickId = oneId(rec?.x_picking_id);
+    await new ServerActionService(buyerEnv).run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [recId] });
+    return { poId: poId!, recId, pickId };
+  }
+
+  it('posts input VAT 1140 and gross AP 2100 for a bill with 7% VAT (exact amounts)', async () => {
+    const { poId } = await receiveOrder('PO-BR-VAT', 10, 500, 7);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+
+    const [billDone] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_state', 'x_gl_move_id', 'x_amount_total']);
+    expect(billDone?.x_state).toBe('posted');
+    expect(billDone?.x_amount_total).toBeCloseTo(5350, 2);
+
+    const billGl = oneId(billDone?.x_gl_move_id);
+    const bg = await glLinesByCode(billGl);
+    expect(bg.count).toBe(3);
+    expect(bg.byCode['2110']?.x_debit).toBeCloseTo(5000, 2);
+    expect(bg.byCode['1140']?.x_debit).toBeCloseTo(350, 2);
+    expect(bg.byCode['1140']?.x_credit).toBeCloseTo(0, 2);
+    expect(bg.byCode['2100']?.x_credit).toBeCloseTo(5350, 2);
+    expect(bg.byCode['2100']?.x_debit).toBeCloseTo(0, 2);
+    expect(bg.byCode['5110']).toBeUndefined();
+  });
+
+  it('rejects a bill whose cumulative billed qty exceeds the received qty (across posted bills)', async () => {
+    const { poId } = await receiveOrder('PO-BR-CUM', 10, 100, 0);
+    const [poLine] = (await buyerEnv.model('x_purchase_order_line').search([['x_order_id', '=', poId]])).ids;
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billA = oneId(poBill?.x_bill_id);
+    const [lineA] = (await buyerEnv.model('x_purchase_bill_line').search([['x_bill_id', '=', billA]])).ids;
+    await buyerEnv.model('x_purchase_bill_line').browse(lineA!).write({ x_qty: 6 });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billA] });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billA] });
+
+    // Second bill for the same PO line: 6 already posted + 5 = 11 > 10 received
+    const [billB] = (await buyerEnv.model('x_purchase_bill').create({
+      x_name: 'VB-CUM-002',
+      x_order_id: poId,
+      x_partner_id: vendorId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_order_line_id: poLine, x_name: 'Bridge Widget', x_qty: 5, x_price_unit: 100, x_tax_rate: 0, x_company_id: companyId },
+      }],
+    })).ids;
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billB!] });
+    const [mismatch] = await buyerEnv.model('x_purchase_bill').browse(billB!).read(['x_match_status', 'x_match_note']);
+    expect(mismatch?.x_match_status).toBe('mismatch');
+    expect(String(mismatch?.x_match_note ?? '')).toMatch(/cumulative billed qty/i);
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billB!] }))
+      .rejects.toThrow(/cumulative billed qty/i);
+  });
+
+  it('rejects a purchase order that is not in the company currency', async () => {
+    let [otherId] = (await su.model('res.currency').search([['id', '!=', currencyId]], { limit: 1 })).ids;
+    if (!otherId) [otherId] = (await su.model('res.currency').create({ name: 'EUR' })).ids;
+    const [poId] = (await buyerEnv.model('x_purchase_order').create({
+      x_name: 'PO-BR-USD',
+      x_partner_id: vendorId,
+      x_user_id: buyerId,
+      x_currency_id: otherId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: productId, x_name: 'Bridge Widget', x_product_sku: 'BRG-WDG', x_qty: 1, x_price_unit: 10, x_tax_rate: 0, x_company_id: companyId },
+      }],
+    })).ids;
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.po_send', { model: 'x_purchase_order', ids: [poId!] }))
+      .rejects.toThrow(/company currency/i);
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [poId!] }))
+      .rejects.toThrow(/company currency/i);
+    const [po] = await buyerEnv.model('x_purchase_order').browse(poId!).read(['x_state']);
+    expect(po?.x_state).toBe('draft');
+  });
+
+  it('does not post a second GL entry when a receipt or bill GL link is cleared and re-posted', async () => {
+    const { poId, recId, pickId } = await receiveOrder('PO-BR-REPOST', 4, 100, 0);
+    const [recDone] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
+    const recGl = oneId(recDone?.x_gl_move_id);
+    expect(recGl).toBeGreaterThan(0);
+
+    await buyerEnv.model('x_purchase_receipt').browse(recId).write({ x_gl_move_id: false });
+    await new ServerActionService(buyerEnv).run('th_purchasing.receipt_post', { model: 'x_purchase_receipt', ids: [recId] });
+    const grnMoves = await su.model('x_move').searchRead([['x_stock_picking_id', '=', pickId]], ['id']);
+    expect(grnMoves.length).toBe(1);
+    const [recAgain] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
+    expect(oneId(recAgain?.x_gl_move_id)).toBe(recGl);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+    const [billDone] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_name', 'x_gl_move_id']);
+    const billGl = oneId(billDone?.x_gl_move_id);
+    expect(billGl).toBeGreaterThan(0);
+
+    await buyerEnv.model('x_purchase_bill').browse(billId).write({ x_gl_move_id: false });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_gl_post', { model: 'x_purchase_bill', ids: [billId] });
+    const billMoves = await su.model('x_move').searchRead([['x_ref', '=', `BILL ${String(billDone?.x_name)}`]], ['id']);
+    expect(billMoves.length).toBe(1);
+    const [billAgain] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_gl_move_id']);
+    expect(oneId(billAgain?.x_gl_move_id)).toBe(billGl);
   });
 });

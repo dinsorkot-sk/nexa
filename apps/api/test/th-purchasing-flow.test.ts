@@ -44,6 +44,10 @@ beforeAll(async () => {
   [companyId] = (await su.model('res.company').search([], { limit: 1 })).ids;
   [thbId] = (await su.model('res.currency').search([['name', '=', 'THB']], { limit: 1 })).ids;
   if (thbId) await su.model('res.company').browse(companyId).write({ currency_id: thbId });
+  // POs use the company currency (GL is posted in it without conversion)
+  const [compRow] = await su.model('res.company').browse(companyId).read(['currency_id']);
+  const compCur = compRow?.currency_id;
+  thbId = Number(Array.isArray(compCur) ? compCur[0] : compCur);
   await auth.provisionPassword(TENANT, 'admin', ADMIN_PASS);
 
   const login = await post('auth/login', { tenant: TENANT, login: 'admin', password: ADMIN_PASS });
