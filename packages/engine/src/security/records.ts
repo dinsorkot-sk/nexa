@@ -51,6 +51,18 @@ export function isReferenceModel(env: EnvImpl, model: string): boolean {
   return REFERENCE.has(model) || /^res\.(currency|country)(\.|$)/.test(model) || env.registry.models.get(model)?.def.referenceData === true;
 }
 
+/** Shared master data that no elevated automation may touch: one write would change every company's records. */
+const SHARED_MASTER = new Set(['res.partner']);
+
+/**
+ * Models an automation's `elevated_models` may never name (define time) and an elevated run never reaches
+ * (run time): protected security/mail models, reference data (rates, countries, languages, precisions) and
+ * shared partner master data.
+ */
+export function isElevationBlocked(env: EnvImpl, model: string): boolean {
+  return isProtectedModel(model) || SHARED_MASTER.has(model) || isReferenceModel(env, model);
+}
+
 function syncable(env: EnvImpl, model: string): boolean {
   const meta = env.registry.models.get(model);
   return !!meta && !meta.def.abstract && !meta.def.transient && !!meta.table && !isProtectedModel(model);

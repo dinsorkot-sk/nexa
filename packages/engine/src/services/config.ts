@@ -522,6 +522,7 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
         ...(typeof d.reportFormat === 'string' ? { report_format: d.reportFormat } : {}),
         ...(typeof d.method === 'string' ? { method: d.method } : {}),
         ...(Array.isArray(d.args) && d.args.length ? { args_json: JSON.stringify(d.args) } : {}),
+        ...(d.automationOnly === true ? { automation_only: true } : {}),
       });
       created += 1;
     }

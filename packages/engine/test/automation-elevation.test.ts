@@ -125,7 +125,9 @@ describe('automation elevation (run_as system)', () => {
       action: 'el.foreign_entry', runAs: 'system', elevatedModels: ['el.ledger'] });
     try {
       const id = await order();
-      await expect(alice.model('el.order').browse(id).write({ note: 'company' })).rejects.toThrow();
+      const err = await alice.model('el.order').browse(id).write({ note: 'company' }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AccessError);
+      expect((err as Error).message).toMatch(/Record rules forbid create on some 'el.ledger' records/);
       expect((await readOrder(id)).note).toBe('plain');
       expect(await tenant.env({ uid: 1 }).model('el.ledger').searchCount([['company_id', '=', companyB]])).toBe(0);
     } finally {
