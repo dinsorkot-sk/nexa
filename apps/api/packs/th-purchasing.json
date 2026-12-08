@@ -1,6 +1,6 @@
 {
   "name": "th_purchasing",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "freshFrom": "1.0.0",
   "title": "Thailand Purchasing",
   "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, and role-based access.",
@@ -314,6 +314,591 @@
       }
     },
     {
+      "model": {
+        "name": "x_purchase_receipt",
+        "description": "Purchase Receipts"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_name",
+        "type": "char",
+        "label": "Receipt Reference",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_order_id",
+        "type": "many2one",
+        "comodel": "x_purchase_order",
+        "label": "Purchase Order",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "comodel": "res.partner",
+        "label": "Vendor",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_date_received",
+        "type": "date",
+        "label": "Receipt Date"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "required": true,
+        "default": "draft",
+        "selection": [
+          ["draft", "Draft"],
+          ["done", "Received"],
+          ["cancel", "Cancelled"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_receipt",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_receipt_line",
+        "description": "Purchase Receipt Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_receipt_id",
+        "type": "many2one",
+        "comodel": "x_purchase_receipt",
+        "label": "Receipt",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_order_line_id",
+        "type": "many2one",
+        "comodel": "x_purchase_order_line",
+        "label": "Purchase Order Line",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_product_sku",
+        "type": "char",
+        "label": "Product / SKU"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_qty_ordered",
+        "type": "float",
+        "label": "Ordered Qty",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_qty_received",
+        "type": "float",
+        "label": "Received Qty",
+        "required": true,
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_receipt_line",
+        "field": "x_name"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "comodel": "x_purchase_receipt_line",
+        "inverseName": "x_receipt_id",
+        "label": "Receipt Lines"
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_bill",
+        "description": "Vendor Bills"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_name",
+        "type": "char",
+        "label": "Bill Reference",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_order_id",
+        "type": "many2one",
+        "comodel": "x_purchase_order",
+        "label": "Purchase Order",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_receipt_id",
+        "type": "many2one",
+        "comodel": "x_purchase_receipt",
+        "label": "Goods Receipt",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "comodel": "res.partner",
+        "label": "Vendor",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_date_bill",
+        "type": "date",
+        "label": "Bill Date"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "required": true,
+        "default": "draft",
+        "selection": [
+          ["draft", "Draft"],
+          ["posted", "Posted"],
+          ["cancel", "Cancelled"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_match_status",
+        "type": "selection",
+        "label": "3-Way Match",
+        "default": "pending",
+        "selection": [
+          ["pending", "Pending"],
+          ["matched", "Matched"],
+          ["mismatch", "Mismatch"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_match_note",
+        "type": "text",
+        "label": "Match Notes"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_bill",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_bill_line",
+        "description": "Vendor Bill Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_bill_id",
+        "type": "many2one",
+        "comodel": "x_purchase_bill",
+        "label": "Vendor Bill",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_order_line_id",
+        "type": "many2one",
+        "comodel": "x_purchase_order_line",
+        "label": "Purchase Order Line",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_product_sku",
+        "type": "char",
+        "label": "Product / SKU"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_qty",
+        "type": "float",
+        "label": "Billed Qty",
+        "required": true,
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_price_unit",
+        "type": "float",
+        "label": "Unit Price",
+        "required": true,
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_tax_rate",
+        "type": "float",
+        "label": "VAT Rate (%)",
+        "default": 7
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_subtotal",
+        "type": "float",
+        "label": "Subtotal",
+        "store": true,
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_tax_amount",
+        "type": "float",
+        "label": "Tax",
+        "store": true,
+        "computeExpr": "round((x_qty or 0) * (x_price_unit or 0) * (x_tax_rate or 0) / 100, 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_total",
+        "type": "float",
+        "label": "Total",
+        "store": true,
+        "computeExpr": "round((x_subtotal or 0) + (x_tax_amount or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_purchase_bill_line",
+        "field": "x_name"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "comodel": "x_purchase_bill_line",
+        "inverseName": "x_bill_id",
+        "label": "Bill Lines"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_amount_untaxed",
+        "type": "float",
+        "label": "Untaxed Amount",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_subtotal'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_amount_tax",
+        "type": "float",
+        "label": "VAT (7%)",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_tax_amount'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_amount_total",
+        "type": "float",
+        "label": "Total",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round((x_amount_untaxed or 0) + (x_amount_tax or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_receipt_id",
+        "type": "many2one",
+        "comodel": "x_purchase_receipt",
+        "label": "Goods Receipt",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_bill_id",
+        "type": "many2one",
+        "comodel": "x_purchase_bill",
+        "label": "Vendor Bill",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_purchase_order",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_purchase_order",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["purchase", "done"],
+              "writable": ["x_receipt_id", "x_bill_id"],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_po_send",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_order",
+          "key": "send",
+          "name": "Send RFQ",
+          "from": ["draft"],
+          "to": "sent",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_po_confirm",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_order",
+          "key": "confirm",
+          "name": "Confirm Purchase Order",
+          "from": ["draft", "sent"],
+          "to": "purchase",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_po_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_order",
+          "key": "cancel",
+          "name": "Cancel Purchase Order",
+          "from": ["draft", "sent", "purchase"],
+          "to": "cancel",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_purchase_receipt",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_purchase_receipt",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["done", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_receipt_validate",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_receipt",
+          "key": "validate",
+          "name": "Validate Receipt",
+          "from": ["draft"],
+          "to": "done",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_purchase_bill",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_purchase_bill",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["posted", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_bill_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_bill",
+          "key": "post",
+          "name": "Post Vendor Bill",
+          "from": ["draft"],
+          "to": "posted",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
       "record": {
         "id": "access_po_user",
         "model": "ir.model.access",
@@ -437,6 +1022,250 @@
     },
     {
       "record": {
+        "id": "access_receipt_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt purchasing user",
+          "model_name": "x_purchase_receipt",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_receipt_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt purchasing manager",
+          "model_name": "x_purchase_receipt",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_receipt_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt system",
+          "model_name": "x_purchase_receipt",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_receipt_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt_line purchasing user",
+          "model_name": "x_purchase_receipt_line",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_receipt_line_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt_line purchasing manager",
+          "model_name": "x_purchase_receipt_line",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_receipt_line_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_receipt_line system",
+          "model_name": "x_purchase_receipt_line",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill purchasing user",
+          "model_name": "x_purchase_bill",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill purchasing manager",
+          "model_name": "x_purchase_bill",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill system",
+          "model_name": "x_purchase_bill",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill_line purchasing user",
+          "model_name": "x_purchase_bill_line",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_line_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill_line purchasing manager",
+          "model_name": "x_purchase_bill_line",
+          "group_id": { "$ref": "group_purchasing_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_bill_line_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_bill_line system",
+          "model_name": "x_purchase_bill_line",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_receipt_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Purchase Receipt company isolation",
+          "model_name": "x_purchase_receipt",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_receipt_line_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Purchase Receipt Line company isolation",
+          "model_name": "x_purchase_receipt_line",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_bill_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Vendor Bill company isolation",
+          "model_name": "x_purchase_bill",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_bill_line_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Vendor Bill Line company isolation",
+          "model_name": "x_purchase_bill_line",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "seq_po",
         "model": "ir.sequence",
         "perCompany": true,
@@ -453,18 +1282,27 @@
     },
     {
       "record": {
+        "id": "action_po_send",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.po_send",
+          "name": "Send RFQ",
+          "model_name": "x_purchase_order",
+          "type": "transition",
+          "transition": "send"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_po_confirm",
         "model": "ir.actions.server",
         "values": {
           "key": "th_purchasing.po_confirm",
           "name": "Confirm Order",
           "model_name": "x_purchase_order",
-          "type": "update_record",
-          "values_json": {
-            "$jsonText": {
-              "x_state": "'purchase'"
-            }
-          }
+          "type": "transition",
+          "transition": "confirm"
         }
       }
     },
@@ -476,12 +1314,20 @@
           "key": "th_purchasing.po_cancel",
           "name": "Cancel Order",
           "model_name": "x_purchase_order",
-          "type": "update_record",
-          "values_json": {
-            "$jsonText": {
-              "x_state": "'cancel'"
-            }
-          }
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_po_send",
+        "model": "ir.button",
+        "values": {
+          "name": "Send RFQ",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.po_send",
+          "guard": "x_state == 'draft'"
         }
       }
     },
@@ -510,6 +1356,183 @@
       }
     },
     {
+      "record": {
+        "id": "action_create_receipt",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.create_receipt",
+          "name": "Receive Products",
+          "model_name": "x_purchase_order",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a receipt');\n  if (r.x_receipt_id) raise('Receipt already created');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_qty'] });\n  const rids = env.model('x_purchase_receipt').create({ x_name: 'REC/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const rid = rids[0];\n  for (const l of lines) {\n    env.model('x_purchase_receipt_line').create({ x_receipt_id: rid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_qty_ordered: l.x_qty, x_qty_received: l.x_qty, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_receipt_id: rid });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_create_receipt",
+        "model": "ir.button",
+        "values": {
+          "name": "Receive Products",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.create_receipt",
+          "guard": "x_state == 'purchase' and not x_receipt_id"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_receipt_validate_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_validate_check",
+          "name": "Validate Receipt Check",
+          "model_name": "x_purchase_receipt",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft receipts can be validated');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.x_order_id]], { fields: ['id', 'x_qty'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', r.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty_ordered', 'x_qty_received'] });\n  for (const rl of recLines) {\n    if (rl.x_qty_received < 0) raise('Received qty cannot be negative for: ' + rl.x_name);\n    if (rl.x_qty_received > rl.x_qty_ordered) raise('Over-receipt: received qty exceeds ordered qty for: ' + rl.x_name);\n    if (rl.x_order_line_id) {\n      for (const pl of poLines) {\n        if (pl.id == rl.x_order_line_id && rl.x_qty_received > pl.x_qty) {\n          raise('Over-receipt: received qty exceeds PO qty for: ' + rl.x_name);\n        }\n      }\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_receipt_validate_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_validate_transition",
+          "name": "Validate Receipt Transition",
+          "model_name": "x_purchase_receipt",
+          "type": "transition",
+          "transition": "validate"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_receipt_validate",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_validate",
+          "name": "Validate Receipt",
+          "model_name": "x_purchase_receipt",
+          "type": "multi",
+          "child_keys": "th_purchasing.receipt_validate_check,th_purchasing.receipt_validate_transition"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_receipt_validate",
+        "model": "ir.button",
+        "values": {
+          "name": "Validate Receipt",
+          "model_name": "x_purchase_receipt",
+          "action": "th_purchasing.receipt_validate",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_create_bill",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.create_bill",
+          "name": "Create Vendor Bill",
+          "model_name": "x_purchase_order",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_bill_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a bill');\n  if (r.x_bill_id) raise('Vendor bill already created');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const bids = env.model('x_purchase_bill').create({ x_name: 'BILL/' + r.x_name, x_order_id: r.id, x_receipt_id: r.x_receipt_id || false, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_match_status: 'pending' });\n  const bid = bids[0];\n  for (const l of lines) {\n    env.model('x_purchase_bill_line').create({ x_bill_id: bid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_tax_rate: l.x_tax_rate, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_bill_id: bid });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_create_bill",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Vendor Bill",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.create_bill",
+          "guard": "x_state == 'purchase' and not x_bill_id"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_check_match",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_check_match",
+          "name": "Check 3-Way Match",
+          "model_name": "x_purchase_bill",
+          "type": "script",
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length == 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    if (!bl.x_order_line_id) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    if (bl.x_qty > poLine.x_qty) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (bl.x_qty > recLine.x_qty_received) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (bl.x_price_unit != poLine.x_price_unit) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (bl.x_tax_rate != poLine.x_tax_rate) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_bill_check_match",
+        "model": "ir.button",
+        "values": {
+          "name": "Check 3-Way Match",
+          "model_name": "x_purchase_bill",
+          "action": "th_purchasing.bill_check_match",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_post_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_post_check",
+          "name": "Post Bill 3-Way Match Check",
+          "model_name": "x_purchase_bill",
+          "type": "script",
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  if (b.x_state != 'draft') raise('Only draft bills can be posted');\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) raise('3-way match failed: no goods receipt linked to PO');\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') raise('3-way match failed: goods receipt must be validated first');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (billLines.length == 0) raise('3-way match failed: bill has no lines');\n  for (const bl of billLines) {\n    if (!bl.x_order_line_id) raise('3-way match failed: bill line missing PO line link');\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) raise('3-way match failed: missing PO or receipt line');\n    if (bl.x_qty > poLine.x_qty) raise('3-way match failed: billed qty exceeds PO ordered qty');\n    if (bl.x_qty > recLine.x_qty_received) raise('3-way match failed: billed qty exceeds received qty');\n    if (bl.x_price_unit != poLine.x_price_unit) raise('3-way match failed: billed unit price differs from PO');\n    if (bl.x_tax_rate != poLine.x_tax_rate) raise('3-way match failed: billed VAT rate differs from PO');\n  }\n  env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_post_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_post_transition",
+          "name": "Post Bill Transition",
+          "model_name": "x_purchase_bill",
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_post",
+          "name": "Post Bill",
+          "model_name": "x_purchase_bill",
+          "type": "multi",
+          "child_keys": "th_purchasing.bill_post_check,th_purchasing.bill_post_transition"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_bill_post",
+        "model": "ir.button",
+        "values": {
+          "name": "Post Bill",
+          "model_name": "x_purchase_bill",
+          "action": "th_purchasing.bill_post",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
       "menu": {
         "id": "purchasing",
         "name": "Purchasing",
@@ -526,6 +1549,28 @@
         "sequence": 10,
         "groups": ["th_purchasing.user", "th_purchasing.manager"],
         "viewTypes": ["list", "form", "pivot"]
+      }
+    },
+    {
+      "menu": {
+        "id": "purchase_receipts",
+        "name": "Receipts",
+        "parent": "purchasing",
+        "model": "x_purchase_receipt",
+        "sequence": 20,
+        "groups": ["th_purchasing.user", "th_purchasing.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
+        "id": "purchase_bills",
+        "name": "Vendor Bills",
+        "parent": "purchasing",
+        "model": "x_purchase_bill",
+        "sequence": 30,
+        "groups": ["th_purchasing.user", "th_purchasing.manager"],
+        "viewTypes": ["list", "form"]
       }
     },
     {
@@ -571,6 +1616,8 @@
                     { "tag": "field", "attrs": { "name": "x_currency_id" } },
                     { "tag": "field", "attrs": { "name": "x_origin" } },
                     { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_receipt_id" } },
+                    { "tag": "field", "attrs": { "name": "x_bill_id" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } }
                   ]
                 },
@@ -614,6 +1661,130 @@
             { "tag": "field", "attrs": { "name": "x_partner_id", "type": "row" } },
             { "tag": "field", "attrs": { "name": "x_state", "type": "col" } },
             { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "receipt_list",
+        "model": "x_purchase_receipt",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_order_id" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date_received" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "receipt_form",
+        "model": "x_purchase_receipt",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_order_id" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date_received" } },
+                    { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Receipt Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "bill_list",
+        "model": "x_purchase_bill",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_order_id" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date_bill" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_match_status" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "bill_form",
+        "model": "x_purchase_bill",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_order_id" } },
+                    { "tag": "field", "attrs": { "name": "x_receipt_id" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date_bill" } },
+                    { "tag": "field", "attrs": { "name": "x_match_status" } },
+                    { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Bill Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Totals" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_tax" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "3-Way Match Notes" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_match_note" } }
+                  ]
+                }
+              ]
+            }
           ]
         }
       }
