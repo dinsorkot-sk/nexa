@@ -47,7 +47,7 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     })).ids;
 
     const freshEnv = async () => handle.env({ uid: 1 });
-    for (const packName of ['th_sales', 'th_crm'] as const) {
+    for (const packName of ['th_product', 'th_sales', 'th_crm'] as const) {
       const pack = await packs.load(packName);
       await packs.apply(handle, freshEnv, pack, { company: companyA! });
     }
