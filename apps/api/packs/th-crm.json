@@ -1,10 +1,11 @@
 {
   "name": "th_crm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "freshFrom": "1.0.0",
   "title": "Thailand CRM",
-  "description": "CRM pipeline stages, leads and opportunities, expected revenue, and win/loss actions.",
+  "description": "CRM pipeline stages, leads and opportunities, lead scoring, activities, expected revenue, win/loss actions, and quotation creation.",
   "modules": ["base"],
+  "requires": { "packs": ["th_sales"] },
   "params": {
     "company": {
       "model": "res.company",
@@ -183,6 +184,253 @@
       }
     },
     {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_type",
+        "type": "selection",
+        "label": "Type",
+        "default": "opportunity",
+        "selection": [
+          ["lead", "Lead"],
+          ["opportunity", "Opportunity"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_email",
+        "type": "char",
+        "label": "Email"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_phone",
+        "type": "char",
+        "label": "Phone"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_source",
+        "type": "selection",
+        "label": "Source",
+        "selection": [
+          ["website", "Website"],
+          ["referral", "Referral"],
+          ["cold_call", "Cold Call"],
+          ["event", "Event"],
+          ["other", "Other"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_score",
+        "type": "integer",
+        "label": "Lead Score",
+        "store": true,
+        "computeExpr": "(x_partner_id ? 25 : 0) + ((x_email or x_phone) ? 20 : 0) + ((x_expected_revenue or 0) > 0 ? 20 : 0) + (x_date_deadline ? 15 : 0) + (x_priority == '3' ? 20 : (x_priority == '2' ? 15 : (x_priority == '1' ? 10 : 0)))"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_weighted_revenue",
+        "type": "float",
+        "label": "Weighted Revenue",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round((x_expected_revenue or 0) * ((x_probability or 0) / 100), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_quotation_id",
+        "type": "many2one",
+        "comodel": "x_sale_order",
+        "label": "Quotation",
+        "readonly": true
+      }
+    },
+    {
+      "expressions": {
+        "model": "x_crm_lead",
+        "constraints": [
+          {
+            "name": "non_negative_revenue",
+            "expression": "(x_expected_revenue or 0) >= 0",
+            "fields": ["x_expected_revenue"],
+            "message": "Expected revenue must be zero or positive"
+          },
+          {
+            "name": "valid_probability",
+            "expression": "(x_probability or 0) >= 0 and (x_probability or 0) <= 100",
+            "fields": ["x_probability"],
+            "message": "Probability must be between 0 and 100"
+          }
+        ]
+      }
+    },
+    {
+      "model": {
+        "name": "x_crm_activity",
+        "description": "CRM Activity"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_lead_id",
+        "type": "many2one",
+        "comodel": "x_crm_lead",
+        "label": "Lead / Opportunity",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_summary",
+        "type": "char",
+        "label": "Summary",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_activity_type",
+        "type": "selection",
+        "label": "Activity Type",
+        "required": true,
+        "default": "todo",
+        "selection": [
+          ["call", "Call"],
+          ["email", "Email"],
+          ["meeting", "Meeting"],
+          ["todo", "To Do"],
+          ["follow_up", "Follow Up"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_date_deadline",
+        "type": "date",
+        "label": "Due Date",
+        "required": true,
+        "defaultExpr": "today"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_user_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Assigned To",
+        "defaultExpr": "user.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "defaultExpr": "'planned'",
+        "selection": [
+          ["planned", "Planned"],
+          ["done", "Done"],
+          ["cancelled", "Cancelled"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_done_date",
+        "type": "date",
+        "label": "Done Date",
+        "readonly": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_note",
+        "type": "text",
+        "label": "Notes"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_company_num",
+        "type": "integer",
+        "label": "Company ID",
+        "store": true,
+        "computeExpr": "x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_activity",
+        "name": "x_lead_company_num",
+        "type": "integer",
+        "label": "Lead Company ID",
+        "store": true,
+        "computeExpr": "x_lead_id.x_company_id.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_crm_activity",
+        "field": "x_summary"
+      }
+    },
+    {
+      "expressions": {
+        "model": "x_crm_activity",
+        "constraints": [
+          {
+            "name": "same_company_lead",
+            "expression": "!x_lead_company_num or !x_company_num or x_company_num == x_lead_company_num",
+            "fields": ["x_company_num", "x_lead_company_num"],
+            "message": "Activity company must match lead company"
+          }
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_activity_ids",
+        "type": "one2many",
+        "comodel": "x_crm_activity",
+        "inverseName": "x_lead_id",
+        "label": "Activities"
+      }
+    },
+    {
       "recName": {
         "model": "x_crm_lead",
         "field": "x_name"
@@ -326,6 +574,95 @@
     },
     {
       "record": {
+        "id": "access_activity_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_activity crm user",
+          "model_name": "x_crm_activity",
+          "group_id": { "$ref": "group_crm_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_activity_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_crm_activity system",
+          "model_name": "x_crm_activity",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_activity_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "CRM activity company",
+          "model_name": "x_crm_activity",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_crm_activity",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_crm_activity",
+          "state_field": "x_state",
+          "initial_state": "planned",
+          "locks": [
+            {
+              "states": ["done", "cancelled"],
+              "writable": [],
+              "unlink": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_activity_done",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_crm_activity",
+          "key": "mark_done",
+          "name": "Mark Done",
+          "from": ["planned"],
+          "to": "done",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_activity_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_crm_activity",
+          "key": "cancel",
+          "name": "Cancel Activity",
+          "from": ["planned"],
+          "to": "cancelled",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_lead_mark_won",
         "model": "ir.actions.server",
         "values": {
@@ -375,6 +712,132 @@
       }
     },
     {
+      "record": {
+        "id": "action_lead_convert_opportunity",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.convert_to_opportunity",
+          "name": "Convert to Opportunity",
+          "model_name": "x_crm_lead",
+          "type": "script",
+          "code": "const rows = env.model('x_crm_lead').search([['id', 'in', records.ids]], { fields: ['x_type'] });\nconst leadIds = rows.filter((r) => r.x_type === 'lead').map((r) => r.id);\nif (leadIds.length) env.model('x_crm_lead').write(leadIds, { x_type: 'opportunity' });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_lead_convert_opportunity",
+        "model": "ir.button",
+        "values": {
+          "name": "Convert to Opportunity",
+          "model_name": "x_crm_lead",
+          "action": "th_crm.convert_to_opportunity",
+          "guard": "x_type == 'lead'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_lead_create_quotation",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.create_quotation",
+          "name": "Create Quotation",
+          "model_name": "x_crm_lead",
+          "type": "script",
+          "code": "const rows = env.model('x_crm_lead').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_partner_id', 'x_company_id', 'x_stage_id', 'x_quotation_id'] });\nconst [lost] = env.model('x_crm_stage').search([['x_name', '=', 'Lost']], { limit: 1 });\nfor (const r of rows) {\n  if (!r.x_partner_id) raise('Select a customer before creating a quotation');\n  if (r.x_quotation_id) raise('Quotation already created');\n  if (lost && r.x_stage_id === lost.id) raise('Cannot create a quotation from a lost opportunity');\n  let currencyId = false;\n  if (r.x_company_id) {\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    if (comp && comp.currency_id) currencyId = comp.currency_id;\n  }\n  const qids = env.model('x_sale_order').create({ x_partner_id: r.x_partner_id, x_company_id: r.x_company_id || false, ...(currencyId ? { x_currency_id: currencyId } : {}), x_note: r.x_name, x_state: 'draft' });\n  env.model('x_crm_lead').write([r.id], { x_quotation_id: qids[0], x_type: 'opportunity' });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_lead_create_quotation",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Quotation",
+          "model_name": "x_crm_lead",
+          "action": "th_crm.create_quotation",
+          "guard": "!x_quotation_id and x_stage_id.x_name != 'Lost'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_activity_set_done_date",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.activity_set_done_date",
+          "name": "Set Activity Done Date",
+          "model_name": "x_crm_activity",
+          "type": "script",
+          "code": "const d = new Date().toISOString().slice(0, 10); env.model('x_crm_activity').write(records.ids, { x_done_date: d });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_activity_done_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.activity_done_transition",
+          "name": "Mark Activity Done Transition",
+          "model_name": "x_crm_activity",
+          "type": "transition",
+          "transition": "mark_done"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_activity_mark_done",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.activity_mark_done",
+          "name": "Mark Done",
+          "model_name": "x_crm_activity",
+          "type": "multi",
+          "child_keys": "th_crm.activity_set_done_date,th_crm.activity_done_transition"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_activity_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_crm.activity_cancel",
+          "name": "Cancel Activity",
+          "model_name": "x_crm_activity",
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_activity_mark_done",
+        "model": "ir.button",
+        "values": {
+          "name": "Mark Done",
+          "model_name": "x_crm_activity",
+          "action": "th_crm.activity_mark_done",
+          "guard": "x_state == 'planned'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_activity_cancel",
+        "model": "ir.button",
+        "values": {
+          "name": "Cancel",
+          "model_name": "x_crm_activity",
+          "action": "th_crm.activity_cancel",
+          "guard": "x_state == 'planned'"
+        }
+      }
+    },
+    {
       "menu": {
         "id": "crm",
         "name": "CRM",
@@ -394,6 +857,17 @@
       }
     },
     {
+      "menu": {
+        "id": "activities",
+        "name": "Activities",
+        "parent": "crm",
+        "model": "x_crm_activity",
+        "sequence": 20,
+        "groups": ["th_crm.user"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
       "view": {
         "id": "lead_kanban",
         "model": "x_crm_lead",
@@ -405,6 +879,7 @@
             { "tag": "field", "attrs": { "name": "x_name" } },
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
+            { "tag": "field", "attrs": { "name": "x_score" } },
             { "tag": "field", "attrs": { "name": "x_priority" } },
             { "tag": "field", "attrs": { "name": "x_stage_id" } }
           ]
@@ -423,8 +898,12 @@
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
             { "tag": "field", "attrs": { "name": "x_probability" } },
+            { "tag": "field", "attrs": { "name": "x_weighted_revenue" } },
+            { "tag": "field", "attrs": { "name": "x_score" } },
+            { "tag": "field", "attrs": { "name": "x_type" } },
             { "tag": "field", "attrs": { "name": "x_stage_id" } },
             { "tag": "field", "attrs": { "name": "x_priority" } },
+            { "tag": "field", "attrs": { "name": "x_quotation_id" } },
             { "tag": "field", "attrs": { "name": "x_user_id" } }
           ]
         }
@@ -451,13 +930,27 @@
                   "tag": "group",
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_type" } },
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_email" } },
+                    { "tag": "field", "attrs": { "name": "x_phone" } },
+                    { "tag": "field", "attrs": { "name": "x_source" } },
                     { "tag": "field", "attrs": { "name": "x_expected_revenue" } },
                     { "tag": "field", "attrs": { "name": "x_probability" } },
+                    { "tag": "field", "attrs": { "name": "x_weighted_revenue" } },
+                    { "tag": "field", "attrs": { "name": "x_score" } },
                     { "tag": "field", "attrs": { "name": "x_priority" } },
                     { "tag": "field", "attrs": { "name": "x_user_id" } },
                     { "tag": "field", "attrs": { "name": "x_date_deadline" } },
+                    { "tag": "field", "attrs": { "name": "x_quotation_id" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Activities" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_activity_ids" } }
                   ]
                 },
                 {
@@ -484,6 +977,66 @@
           "children": [
             { "tag": "field", "attrs": { "name": "x_stage_id", "type": "row" } },
             { "tag": "field", "attrs": { "name": "x_expected_revenue", "type": "measure" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "activity_list",
+        "model": "x_crm_activity",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_lead_id" } },
+            { "tag": "field", "attrs": { "name": "x_activity_type" } },
+            { "tag": "field", "attrs": { "name": "x_summary" } },
+            { "tag": "field", "attrs": { "name": "x_date_deadline" } },
+            { "tag": "field", "attrs": { "name": "x_user_id" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "activity_form",
+        "model": "x_crm_activity",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "header",
+              "children": [
+                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+              ]
+            },
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_lead_id" } },
+                    { "tag": "field", "attrs": { "name": "x_activity_type" } },
+                    { "tag": "field", "attrs": { "name": "x_summary" } },
+                    { "tag": "field", "attrs": { "name": "x_date_deadline" } },
+                    { "tag": "field", "attrs": { "name": "x_user_id" } },
+                    { "tag": "field", "attrs": { "name": "x_done_date" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Notes" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_note" } }
+                  ]
+                }
+              ]
+            }
           ]
         }
       }
