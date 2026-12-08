@@ -11,6 +11,8 @@ export interface IssuePortalToken {
   issuerUid: number;
   recordCreatedAt: string;
   fields: readonly string[];
+  writableFields?: readonly string[];
+  actionKey?: string;
   includeChatter: boolean;
   expiresInDays: number;
 }
@@ -22,6 +24,8 @@ export interface PortalGrant {
   issuerUid: number;
   recordCreatedAt: string;
   fields: string[];
+  writableFields: string[];
+  actionKey: string | null;
   includeChatter: boolean;
 }
 
@@ -47,11 +51,12 @@ export class PortalTokenStore {
     const hash = this.hash(secret);
     const [row] = await this.db.query<InsertedPortalToken>({
       text: `INSERT INTO nx_portal_token
-        (token_hash, model, record_id, issuer_uid, record_created_at, fields, include_chatter, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, now() + ($8::int * interval '1 day'))
+        (token_hash, model, record_id, issuer_uid, record_created_at, fields, writable_fields, action_key, include_chatter, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, now() + ($10::int * interval '1 day'))
         RETURNING id, expires_at`,
       params: [hash, input.model, input.recordId, input.issuerUid, input.recordCreatedAt,
-        JSON.stringify(input.fields), input.includeChatter, input.expiresInDays],
+        JSON.stringify(input.fields), JSON.stringify(input.writableFields ?? []), input.actionKey ?? null,
+        input.includeChatter, input.expiresInDays],
     });
     if (!row) throw new Error('Portal token insert returned no row');
     return { id: row.id, secret, expiresAt: this.isoDate(row.expires_at) };
@@ -62,7 +67,8 @@ export class PortalTokenStore {
     if (!await this.ensureTable(false)) return null;
     const [row] = await this.db.query<PortalTokenRow>({
       text: `SELECT id, model, record_id AS "recordId", issuer_uid AS "issuerUid",
-          record_created_at AS "recordCreatedAt", fields, include_chatter AS "includeChatter", expires_at
+          record_created_at AS "recordCreatedAt", fields, writable_fields AS "writableFields",
+          action_key AS "actionKey", include_chatter AS "includeChatter", expires_at
         FROM nx_portal_token
         WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()`,
       params: [this.hash(secret)],
@@ -70,6 +76,8 @@ export class PortalTokenStore {
     if (!row) return null;
     const fields = typeof row.fields === 'string' ? JSON.parse(row.fields) as unknown : row.fields;
     if (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string')) return null;
+    const rawWritable = typeof row.writableFields === 'string' ? JSON.parse(row.writableFields) as unknown : row.writableFields;
+    const writableFields = Array.isArray(rawWritable) && rawWritable.every((f) => typeof f === 'string') ? rawWritable : [];
     return {
       id: row.id,
       model: row.model,
@@ -77,6 +85,8 @@ export class PortalTokenStore {
       issuerUid: row.issuerUid,
       recordCreatedAt: row.recordCreatedAt,
       fields,
+      writableFields,
+      actionKey: row.actionKey ?? null,
       includeChatter: row.includeChatter,
       expiresAt: this.isoDate(row.expires_at),
     };
@@ -105,26 +115,34 @@ export class PortalTokenStore {
         params: [],
       });
       if (!row?.exists) return false;
-      PortalTokenStore.initialized.set(this.db, Promise.resolve());
-      return true;
     }
 
     let initialization = PortalTokenStore.initialized.get(this.db);
     if (!initialization) {
       initialization = this.db.transaction(async (tx) => {
+        if (createIfMissing) {
+          await tx.query({
+            text: `CREATE TABLE IF NOT EXISTS nx_portal_token (
+              id SERIAL PRIMARY KEY,
+              token_hash CHAR(64) NOT NULL UNIQUE,
+              model TEXT NOT NULL,
+              record_id INTEGER NOT NULL CHECK (record_id > 0),
+              issuer_uid INTEGER NOT NULL CHECK (issuer_uid > 0),
+              record_created_at TEXT NOT NULL,
+              fields JSONB NOT NULL,
+              writable_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
+              action_key TEXT,
+              include_chatter BOOLEAN NOT NULL DEFAULT FALSE,
+              expires_at TIMESTAMPTZ NOT NULL,
+              revoked_at TIMESTAMPTZ
+            )`, params: [],
+          });
+        }
         await tx.query({
-          text: `CREATE TABLE IF NOT EXISTS nx_portal_token (
-            id SERIAL PRIMARY KEY,
-            token_hash CHAR(64) NOT NULL UNIQUE,
-            model TEXT NOT NULL,
-            record_id INTEGER NOT NULL CHECK (record_id > 0),
-            issuer_uid INTEGER NOT NULL CHECK (issuer_uid > 0),
-            record_created_at TEXT NOT NULL,
-            fields JSONB NOT NULL,
-            include_chatter BOOLEAN NOT NULL DEFAULT FALSE,
-            expires_at TIMESTAMPTZ NOT NULL,
-            revoked_at TIMESTAMPTZ
-          )`, params: [],
+          text: `ALTER TABLE nx_portal_token
+            ADD COLUMN IF NOT EXISTS writable_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS action_key TEXT`,
+          params: [],
         });
       }).then(() => undefined);
       PortalTokenStore.initialized.set(this.db, initialization);
