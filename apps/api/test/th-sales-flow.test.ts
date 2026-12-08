@@ -87,12 +87,13 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     })).ids;
     stage = 'setup:user';
     const [salesGroupId] = (await su.model('res.groups').search([['code', '=', 'th_sales.user']], { limit: 1 })).ids;
+    expect(salesGroupId).toBeGreaterThan(0);
     const [salesUserId] = (await su.model('res.users').create({
       name: 'Sales Rep',
       login: 'salesrep@siam.test',
       company_id: companyId,
       company_ids: [companyId],
-      group_ids: salesGroupId ? [{ op: 'set', ids: [salesGroupId] }] : undefined,
+      group_ids: [{ op: 'set', ids: [salesGroupId!] }],
     })).ids;
     const salesEnv = (await app.get(EngineService).tenant(TENANT)).env({ uid: salesUserId, companyIds: [companyId] });
     stage = 'setup:order';
@@ -206,11 +207,22 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     const invoiceId = Array.isArray(soWithInv?.x_invoice_id) ? soWithInv.x_invoice_id[0] as number : soWithInv?.x_invoice_id as number;
     expect(invoiceId).toBeGreaterThan(0);
 
+    // Editing qty on a draft invoice line must recompute line & header totals
+    const [draftInvLineId] = (await salesEnv.model('x_sale_invoice_line').search([['x_invoice_id', '=', invoiceId]])).ids;
+    expect(draftInvLineId).toBeGreaterThan(0);
+    await salesEnv.model('x_sale_invoice_line').browse(draftInvLineId!).write({ x_qty: 3 });
+    const [updatedLine] = await salesEnv.model('x_sale_invoice_line').browse(draftInvLineId!).read(['x_subtotal', 'x_tax_amount', 'x_total']);
+    expect(updatedLine?.x_subtotal).toBeCloseTo(3000, 2);
+    expect(updatedLine?.x_tax_amount).toBeCloseTo(210, 2);
+    expect(updatedLine?.x_total).toBeCloseTo(3210, 2);
+    const [updatedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_amount_total']);
+    expect(updatedInv?.x_amount_total).toBeCloseTo(3210, 2);
+
     await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_state: 'posted' })).rejects.toThrow(/transition/i);
     await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
     const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_state', 'x_amount_total']);
     expect(postedInv?.x_state).toBe('posted');
-    expect(postedInv?.x_amount_total).toBeCloseTo(2140, 2);
+    expect(postedInv?.x_amount_total).toBeCloseTo(3210, 2);
 
     // Posted invoice and its lines must be frozen
     await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_name: 'TAMPERED' })).rejects.toThrow(/lock|read-only|frozen/i);
