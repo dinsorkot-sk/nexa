@@ -136,6 +136,8 @@ async function createServiceTables(driver: SqlDriver): Promise<void> {
   await driver.query({ text: `ALTER TABLE nx_automation ADD COLUMN IF NOT EXISTS last_id BIGINT`, params: [] });
   await driver.query({ text: `ALTER TABLE nx_automation ADD COLUMN IF NOT EXISTS last_error TEXT`, params: [] });
   await driver.query({ text: `ALTER TABLE nx_automation ADD COLUMN IF NOT EXISTS last_value TEXT`, params: [] });
+  await driver.query({ text: `ALTER TABLE nx_automation ADD COLUMN IF NOT EXISTS run_as TEXT NOT NULL DEFAULT 'caller' CHECK (run_as IN ('caller','system'))`, params: [] });
+  await driver.query({ text: `ALTER TABLE nx_automation ADD COLUMN IF NOT EXISTS elevated_models JSONB`, params: [] });
   await driver.query({ text: `CREATE INDEX IF NOT EXISTS nx_automation_model_idx ON nx_automation(model, trigger)`, params: [] });
   await driver.query({ text: `
     CREATE TABLE IF NOT EXISTS nx_button (
