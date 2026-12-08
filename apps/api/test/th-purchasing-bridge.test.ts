@@ -350,4 +350,93 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [billAgain] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_gl_move_id']);
     expect(oneId(billAgain?.x_gl_move_id)).toBe(billGl);
   });
+  it('posts GR/IR once when the receipt transfer is validated from Inventory first (exact amounts)', async () => {
+    const [poId] = (await buyerEnv.model('x_purchase_order').create({
+      x_name: 'PO-BR-INV', x_currency_id: currencyId,
+      x_partner_id: vendorId,
+      x_user_id: buyerId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: productId, x_name: 'Bridge Widget', x_product_sku: 'BRG-WDG', x_qty: 3, x_price_unit: 200, x_tax_rate: 0, x_company_id: companyId },
+      }],
+    })).ids;
+    await new ServerActionService(buyerEnv).run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [poId!] });
+    const [po] = await buyerEnv.model('x_purchase_order').browse(poId!).read(['x_receipt_id']);
+    const recId = oneId(po?.x_receipt_id);
+    const [rec] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_picking_id']);
+    const pickId = oneId(rec?.x_picking_id);
+
+    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] });
+    const [pick] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_state']);
+    expect(pick?.x_state).toBe('done');
+
+    const grn = await su.model('x_move').searchRead([['x_stock_picking_id', '=', pickId]], ['id']);
+    expect(grn.length).toBe(1);
+    const grnLines = await glLinesByCode(Number(grn[0]!.id));
+    expect(grnLines.count).toBe(2);
+    expect(grnLines.byCode['1130']?.x_debit).toBeCloseTo(600, 2);
+    expect(grnLines.byCode['2110']?.x_credit).toBeCloseTo(600, 2);
+    const [recAfter] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
+    expect(oneId(recAfter?.x_gl_move_id)).toBe(grn[0]!.id);
+
+    // X4: the PO cannot be cancelled once its transfer is done
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [poId!] }))
+      .rejects.toThrow(/already done/i);
+
+    // Validating the receipt afterwards must not post a second GRN
+    await new ServerActionService(buyerEnv).run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [recId] });
+    const grnAgain = await su.model('x_move').searchRead([['x_stock_picking_id', '=', pickId]], ['id']);
+    expect(grnAgain.length).toBe(1);
+  });
+
+  it('posts a reversing GR/IR entry when a return of a bridged receipt is validated (exact amounts)', async () => {
+    const { recId, pickId } = await receiveOrder('PO-BR-RET', 4, 100, 0);
+    const [recDone] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_state']);
+    expect(recDone?.x_state).toBe('done');
+
+    await new ServerActionService(buyerEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
+    const returns = await su.model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id', 'x_state']);
+    expect(returns.length).toBe(1);
+    const retId = Number(returns[0]!.id);
+
+    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
+    // fresh env: the su env caches the picking as draft from the earlier read
+    const [retDone] = await handle.env({ uid: 1 }).model('x_stock_picking').searchRead([['id', '=', retId]], ['x_state']);
+    expect(retDone?.x_state).toBe('done');
+
+    const reversal = await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id', 'x_ref']);
+    expect(reversal.length).toBe(1);
+    const rl = await glLinesByCode(Number(reversal[0]!.id));
+    // Reversal is valued at the return's stock value (AVCO of the shared product), so it matches the inventory credit
+    const [retMove] = await su.model('x_stock_move').searchRead([['x_picking_id', '=', retId]], ['x_qty', 'x_value']);
+    expect(Number(retMove?.x_qty)).toBeCloseTo(4, 4);
+    const stockValue = Number(retMove?.x_value);
+    expect(stockValue).toBeGreaterThan(0);
+    expect(rl.byCode['2110']?.x_debit).toBeCloseTo(stockValue, 2);
+    expect(rl.byCode['1130']?.x_credit).toBeCloseTo(stockValue, 2);
+    expect(rl.byCode['1130']?.x_debit).toBeCloseTo(0, 2);
+  });
+
+  it('blocks cancelling a purchase order once its receipt is done, but still cancels a draft one', async () => {
+    const { poId } = await receiveOrder('PO-BR-CAN', 2, 50, 0);
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [poId] }))
+      .rejects.toThrow(/already done/i);
+    const [poKept] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_state']);
+    expect(poKept?.x_state).toBe('purchase');
+
+    const [draftId] = (await buyerEnv.model('x_purchase_order').create({
+      x_name: 'PO-BR-DRAFT-CANCEL', x_currency_id: currencyId,
+      x_partner_id: vendorId,
+      x_user_id: buyerId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: productId, x_name: 'Bridge Widget', x_product_sku: 'BRG-WDG', x_qty: 1, x_price_unit: 10, x_tax_rate: 0, x_company_id: companyId },
+      }],
+    })).ids;
+    await new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [draftId!] });
+    const [draftDone] = await buyerEnv.model('x_purchase_order').browse(draftId!).read(['x_state']);
+    expect(draftDone?.x_state).toBe('cancel');
+  });
 });

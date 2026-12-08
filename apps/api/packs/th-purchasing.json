@@ -914,6 +914,9 @@
           "from": ["draft", "sent", "purchase"],
           "to": "cancel",
           "already": "skip",
+          "checks": [
+            {"expr":"x_receipt_id.x_state != 'done' and x_receipt_id.x_gl_move_id == null","message":"Cannot cancel: the goods receipt or its transfer is already done. / ไม่สามารถยกเลิกได้: ใบรับสินค้าหรือใบโอนสต็อกเสร็จสิ้นแล้ว"}
+          ],
           "effects": []
         }
       }
@@ -1768,6 +1771,81 @@
             ]
           },
           "action": "th_inventory.picking_validate"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_picking_grn_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.picking_grn_post",
+          "name": "Post Receipt Transfer: Stock and GR/IR",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst picks = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_company_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const p of picks) {\n  if (p.x_state !== 'done') continue;\n  const recs = env.model('x_purchase_receipt').search([['x_picking_id', '=', p.id]], { fields: ['id', 'x_name', 'x_gl_move_id', 'x_date_received', 'x_company_id'], limit: 1 });\n  if (recs.length === 0) continue;\n  const r = recs[0];\n  const [existing] = env.model('x_move').search([['x_stock_picking_id', '=', p.id]], { fields: ['id'], limit: 1 });\n  if (existing) {\n    if (!idOf(r.x_gl_move_id)) env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: existing.id });\n    continue;\n  }\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', p.id]], { fields: ['x_value'] });\n  let value = 0;\n  for (const m of moves) value += Number(m.x_value || 0);\n  value = Math.round(value * 100) / 100;\n  if (value <= 0) continue;\n  const companyId = idOf(p.x_company_id) || idOf(r.x_company_id);\n  const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', companyId]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acInv || !acGrir || !jr || !currencyId) raise('Cannot post receipt: account 1130/2110, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีการรับสินค้าได้: ไม่พบบัญชี 1130/2110 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date_received || today, x_ref: 'GRN ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId, x_stock_picking_id: p.id })[0];\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (goods received)', x_debit: value, x_credit: 0, x_amount_currency: value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acGrir.id, x_name: 'Goods Received Not Invoiced', x_debit: 0, x_credit: value, x_amount_currency: -value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: moveId });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_picking_grn_post",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.picking_grn_post",
+          "name": "Post GR/IR when a bridged receipt transfer is validated from Inventory",
+          "model_name": "x_stock_picking",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "done"
+              ]
+            ]
+          },
+          "action": "th_purchasing.picking_grn_post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_return_grn_reverse",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.return_grn_reverse",
+          "name": "Reverse GR/IR for a return of a bridged receipt",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst picks = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_origin_picking_id', 'x_company_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const p of picks) {\n  const originId = idOf(p.x_origin_picking_id);\n  if (p.x_state !== 'done' || !originId) continue;\n  const recs = env.model('x_purchase_receipt').search([['x_picking_id', '=', originId]], { fields: ['id', 'x_name', 'x_company_id'], limit: 1 });\n  if (recs.length === 0) continue;\n  const r = recs[0];\n  const [done] = env.model('x_move').search([['x_stock_picking_id', '=', p.id]], { fields: ['id'], limit: 1 });\n  if (done) continue;\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', p.id]], { fields: ['x_value'] });\n  let value = 0;\n  for (const m of moves) value += Math.abs(Number(m.x_value || 0));\n  value = Math.round(value * 100) / 100;\n  if (value <= 0) continue;\n  const companyId = idOf(p.x_company_id) || idOf(r.x_company_id);\n  const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', companyId]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acInv || !acGrir || !jr || !currencyId) raise('Cannot post return: account 1130/2110, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีการคืนสินค้าได้: ไม่พบบัญชี 1130/2110 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: today, x_ref: 'RETURN GRN ' + p.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId, x_stock_picking_id: p.id })[0];\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acGrir.id, x_name: 'Goods Received Not Invoiced (return)', x_debit: value, x_credit: 0, x_amount_currency: value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (goods returned)', x_debit: 0, x_credit: value, x_amount_currency: -value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_return_grn_reverse",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.return_grn_reverse",
+          "name": "Reverse GR/IR when a return transfer of a bridged receipt is done",
+          "model_name": "x_stock_picking",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "done"
+              ],
+              [
+                "x_origin_picking_id",
+                "!=",
+                false
+              ]
+            ]
+          },
+          "action": "th_purchasing.return_grn_reverse"
         }
       }
     },
