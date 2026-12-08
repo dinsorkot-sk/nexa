@@ -336,4 +336,140 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     const [draftRow] = await salesEnv.model('x_sale_order').browse(draftSo!).read(['x_state']);
     expect(draftRow?.x_state).toBe('cancel');
   });
+  it('delivered qty counts only done stock moves: a hand-added stock line delivers nothing, a service line delivers on validation', async () => {
+    // on hand 3 before this test
+    const [svcTmpl] = (await su.model('x_product_template').create({
+      x_name: 'Bridge Install',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_type: 'service',
+      x_company_id: companyId,
+    })).ids;
+    const [svcId] = (await su.model('x_product').create({
+      x_name: 'Bridge Install',
+      x_sku: 'BRG-SVC',
+      x_template_id: svcTmpl,
+      x_company_id: companyId,
+    })).ids;
+    const [so4] = (await salesEnv.model('x_sale_order').create({
+      x_name: 'QT-BR-004',
+      x_partner_id: partnerId,
+      x_user_id: salesUid,
+      ...(currencyId ? { x_currency_id: currencyId } : {}),
+      x_company_id: companyId,
+      x_line_ids: [
+        { op: 'create', values: { x_product_id: productId, x_name: 'Bridge Widget', x_qty: 2, x_uom_id: uomUnitId, x_price_unit: 250, x_company_id: companyId } },
+        { op: 'create', values: { x_product_id: svcId, x_name: 'Bridge Install', x_qty: 1, x_uom_id: uomUnitId, x_price_unit: 500, x_company_id: companyId } },
+      ],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [so4!] });
+    const [so4Row] = await salesEnv.model('x_sale_order').browse(so4!).read(['x_delivery_id']);
+    const d4 = oneId(so4Row?.x_delivery_id);
+    const lines4 = await salesEnv.model('x_sale_order_line').searchRead([['x_order_id', '=', so4]], ['x_product_id', 'x_qty']);
+    const stockLine = lines4.find((l) => oneId(l.x_product_id) === productId)!;
+    const svcLine = lines4.find((l) => oneId(l.x_product_id) === svcId)!;
+
+    // A stock line added by hand to the draft delivery has no stock move, so it must not count as delivered
+    await salesEnv.model('x_sale_delivery_line').create({
+      x_delivery_id: d4,
+      x_order_line_id: stockLine.id,
+      x_product_id: productId,
+      x_name: 'Hand-added line',
+      x_qty: 1,
+      x_uom_id: uomUnitId,
+      x_company_id: companyId,
+    });
+
+    await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d4] });
+    const [d4Done] = await salesEnv.model('x_sale_delivery').browse(d4).read(['x_state', 'x_gl_move_id']);
+    expect(d4Done?.x_state).toBe('done');
+
+    // COGS only for the stock move: 2 x AVCO 100 = 200
+    const gl4 = oneId(d4Done?.x_gl_move_id);
+    const glLines4 = await su.model('x_move_line').searchRead([['x_move_id', '=', gl4]], ['x_debit', 'x_credit']);
+    expect(glLines4.reduce((sum, l) => sum + Number(l.x_debit ?? 0), 0)).toBeCloseTo(200, 2);
+
+    const [stockRow] = await salesEnv.model('x_sale_order_line').browse(Number(stockLine.id)).read(['x_qty_delivered']);
+    expect(stockRow?.x_qty_delivered).toBeCloseTo(2, 4);
+    const [svcRow] = await salesEnv.model('x_sale_order_line').browse(Number(svcLine.id)).read(['x_qty_delivered']);
+    expect(svcRow?.x_qty_delivered).toBeCloseTo(1, 4);
+  });
+
+  it('invoice line delivered qty is live: 0 before delivery, the delivered qty after', async () => {
+    const so5 = await confirmOrder('QT-BR-005', 1);
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [so5] });
+    const [so5Inv] = await salesEnv.model('x_sale_order').browse(so5).read(['x_invoice_id']);
+    const inv5 = oneId(so5Inv?.x_invoice_id);
+    const [before] = await salesEnv.model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', inv5]], ['x_qty', 'x_qty_delivered']);
+    expect(before?.x_qty).toBeCloseTo(1, 4);
+    expect(before?.x_qty_delivered).toBeCloseTo(0, 4);
+
+    const [so5Row] = await salesEnv.model('x_sale_order').browse(so5).read(['x_delivery_id']);
+    const d5 = oneId(so5Row?.x_delivery_id);
+    await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d5] });
+
+    const [after] = await salesEnv.model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', inv5]], ['x_qty', 'x_qty_delivered']);
+    expect(after?.x_qty).toBeCloseTo(1, 4);
+    expect(after?.x_qty_delivered).toBeCloseTo(1, 4);
+  });
+
+  it('customer return of a sales delivery reverses COGS: Dr 1130 / Cr 5100 at the return stock value', async () => {
+    const [so1Id] = (await su.model('x_sale_order').search([['x_name', '=', 'QT-BR-001']], { limit: 1 })).ids;
+    const [so1Row] = await salesEnv.model('x_sale_order').browse(so1Id!).read(['x_delivery_id']);
+    const d1 = oneId(so1Row?.x_delivery_id);
+    const [d1Row] = await salesEnv.model('x_sale_delivery').browse(d1).read(['x_picking_id']);
+    const pick1 = oneId(d1Row?.x_picking_id);
+
+    await new ServerActionService(salesEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pick1] });
+    const [retId] = (await su.model('x_stock_picking').search(
+      [['x_origin_picking_id', '=', pick1], ['x_picking_type', '=', 'return_in']],
+      { limit: 1 },
+    )).ids;
+    expect(retId).toBeGreaterThan(0);
+    await new ServerActionService(salesEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId!] });
+    const [retRow] = await salesEnv.model('x_stock_picking').browse(retId!).read(['x_state', 'x_name']);
+    expect(retRow?.x_state).toBe('done');
+
+    const retGl = await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id', 'x_ref']);
+    expect(retGl).toHaveLength(1);
+    expect(String(retGl[0]?.x_ref)).toBe(`COGS RETURN ${String(retRow?.x_name)}`);
+    const accounts = await su.model('x_account').searchRead([['x_company_id', '=', companyId]], ['id', 'x_code']);
+    const codeById = new Map(accounts.map((a) => [a.id as number, String(a.x_code)]));
+    const retLines = await su.model('x_move_line').searchRead(
+      [['x_move_id', '=', retGl[0]?.id]],
+      ['x_account_id', 'x_debit', 'x_credit'],
+    );
+    expect(retLines).toHaveLength(2);
+    const retByCode = Object.fromEntries(retLines.map((l) => [codeById.get(oneId(l.x_account_id)), l]));
+    expect(retByCode['1130']?.x_debit).toBeCloseTo(400, 2);
+    expect(retByCode['1130']?.x_credit).toBeCloseTo(0, 2);
+    expect(retByCode['5100']?.x_debit).toBeCloseTo(0, 2);
+    expect(retByCode['5100']?.x_credit).toBeCloseTo(400, 2);
+  });
+
+  it('blocks delivery validation after the sales order is cancelled', async () => {
+    const so6 = await confirmOrder('QT-BR-006', 1);
+    const [so6Row] = await salesEnv.model('x_sale_order').browse(so6).read(['x_delivery_id']);
+    const d6 = oneId(so6Row?.x_delivery_id);
+    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [so6] });
+    const [so6Cancel] = await salesEnv.model('x_sale_order').browse(so6).read(['x_state']);
+    expect(so6Cancel?.x_state).toBe('cancel');
+
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d6] }),
+    ).rejects.toThrow(/sales order is cancelled/i);
+    const [d6Row] = await salesEnv.model('x_sale_delivery').browse(d6).read(['x_state']);
+    expect(d6Row?.x_state).toBe('draft');
+  });
+
+  it('confirms a sales order when the company has two internal stock locations', async () => {
+    await su.model('x_stock_location').create({ x_name: 'Bridge Shelf', x_usage: 'internal', x_company_id: companyId });
+    const so7 = await confirmOrder('QT-BR-007', 1);
+    const [so7Row] = await salesEnv.model('x_sale_order').browse(so7).read(['x_state', 'x_delivery_id']);
+    expect(so7Row?.x_state).toBe('sale');
+    const d7 = oneId(so7Row?.x_delivery_id);
+    expect(d7).toBeGreaterThan(0);
+    const [d7Row] = await salesEnv.model('x_sale_delivery').browse(d7).read(['x_picking_id']);
+    expect(oneId(d7Row?.x_picking_id)).toBeGreaterThan(0);
+  });
 });
