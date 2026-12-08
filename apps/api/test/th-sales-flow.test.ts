@@ -58,6 +58,10 @@ beforeAll(async () => {
   expect(login.status).toBe(200);
   adminToken = login.body.accessToken as string;
 
+  const applyProductRes = await post('packs/th_product/apply', { params: { company: companyId } }, adminToken);
+  if (applyProductRes.status !== 200) throw new Error(`apply th_product failed ${applyProductRes.status}: ${JSON.stringify(applyProductRes.body)}`);
+  expect(applyProductRes.status).toBe(200);
+
   const applyRes = await post('packs/th_sales/apply', { params: { company: companyId } }, adminToken);
   if (applyRes.status !== 200) throw new Error(`apply failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
   expect(applyRes.status).toBe(200);
