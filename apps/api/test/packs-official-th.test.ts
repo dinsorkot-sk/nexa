@@ -33,7 +33,8 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     const companies = await env.model('res.company').search([], { limit: 1, order: 'id' });
     expect(companies.ids.length).toBeGreaterThan(0);
     mainCompanyId = companies.ids[0]!;
-  }, 120_000);
+  // Applies th_accounting + th_product + th_inventory (~140s locally)
+  }, 240_000);
 
   afterAll(async () => {
     await engine?.onApplicationShutdown();
@@ -89,6 +90,8 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       const h2 = await e2.tenant(t2);
       const su = h2.env({ uid: 1 });
       const [cid] = (await su.model('res.company').search([], { limit: 1 })).ids;
+      const [thbId] = (await su.model('res.currency').search([['name', '=', 'THB']], { limit: 1 })).ids;
+      if (thbId) await su.model('res.company').browse(cid!).write({ currency_id: thbId });
       const [gid] = (await su.model('res.groups').search([['code', '=', 'base.group_system']])).ids;
       const [uid] = (await su.model('res.users').create({
         name: 'Admin',
@@ -98,13 +101,17 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
         group_ids: gid !== undefined ? [gid] : [],
       })).ids;
       const adminEnv = async () => e2.env(t2, uid!, [cid!]);
+      for (const dep of ['th_accounting', 'th_product'] as const) {
+        await packs.apply(h2, adminEnv, await packs.load(dep), { company: cid! });
+      }
       const pack = await packs.load('th_inventory');
       const res = await packs.apply(h2, adminEnv, pack, { company: cid! });
       expect(res.pack).toBe('th_inventory');
     } finally {
       await e2.onApplicationShutdown();
     }
-  }, 120_000);
+  // Applies th_accounting + th_product + th_inventory (~140s locally)
+  }, 240_000);
 
   it('supports accounting core: COA, journals, double-entry posting, lock dates, and fiscal years', async () => {
     const env = handle.env({ uid: 1 });
