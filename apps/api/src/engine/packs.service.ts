@@ -200,7 +200,10 @@ const packSchema = z.strictObject({
   description: z.string().max(2000),
   modules: z.array(z.string().max(80)).max(50),
   params: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/), z.strictObject({ model: modelName, label: z.string().max(200) })),
-  requires: z.strictObject({ currency: z.string().regex(/^[A-Z][A-Z0-9]{0,7}$/).optional() }).optional(),
+  requires: z.strictObject({
+    currency: z.string().regex(/^[A-Z][A-Z0-9]{0,7}$/).optional(),
+    packs: z.array(z.string().regex(PACK_NAME)).max(50).optional(),
+  }).optional(),
   steps: z.array(step).max(MAX_STEPS),
 });
 export type StarterPack = z.infer<typeof packSchema>;
@@ -359,6 +362,7 @@ export class PacksService {
   ): Promise<PackResult> {
     let env = await freshEnv();
     await this.checkModules(handle, pack);
+    await this.checkRequiredPacks(env, pack);
     for (const name of Object.keys(params)) if (!Object.hasOwn(pack.params, name)) throw new ValidationError(`Unknown pack parameter '${name}'`);
     for (const [name, spec] of Object.entries(pack.params)) {
       const id = params[name];
@@ -524,6 +528,7 @@ export class PacksService {
   private async preflight(
     handle: TenantHandle, env: Env, pack: StarterPack, params: Record<string, number>, module: string, companyModule?: string,
   ): Promise<void> {
+    await this.checkRequiredPacks(env, pack);
     const models = new Map(handle.registry.models);
     const registry = new ModelRegistry(async () => []);
     registry.swap(models);
@@ -696,6 +701,19 @@ export class PacksService {
     const installed = new Set((await ModuleService.for(handle).list()).filter((m) => m.state !== 'uninstalled').map((m) => m.name));
     const missing = pack.modules.filter((m) => !installed.has(m));
     if (missing.length) throw new ValidationError(`Starter pack '${pack.name}' needs the modules: ${missing.join(', ')}`);
+  }
+
+  private async checkRequiredPacks(env: Env, pack: StarterPack): Promise<void> {
+    const required = pack.requires?.packs;
+    if (!required?.length) return;
+    const config = new ConfigParameterService(env);
+    const missing: string[] = [];
+    for (const dep of required) {
+      if ((await config.get(`pack.${dep}.version`)) === null) missing.push(dep);
+    }
+    if (missing.length) {
+      throw new ValidationError(`Starter pack '${pack.name}' requires the pack(s): ${missing.join(', ')}`);
+    }
   }
 
   /** `id` = a record of this pack (company scope first), `module.name` = any external id. */
