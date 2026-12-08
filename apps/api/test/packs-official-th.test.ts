@@ -6,6 +6,7 @@ import { PacksService } from '../src/engine/packs.service';
 
 const OFFICIAL_TH_PACKS = [
   'th_accounting',
+  'th_product',
   'th_sales',
   'th_crm',
   'th_purchasing',
@@ -39,7 +40,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     vi.unstubAllEnvs();
   });
 
-  it('PacksService.list() finds all 5 official Thai packs', async () => {
+  it('PacksService.list() finds all 6 official Thai packs', async () => {
     const listed = await packs.list();
     const names = listed.map((p) => p.name);
     for (const expected of OFFICIAL_TH_PACKS) {
@@ -47,7 +48,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     }
   });
 
-  it('applies all 5 official Thai packs cleanly to a fresh tenant', async () => {
+  it('applies all 6 official Thai packs cleanly to a fresh tenant', async () => {
     const freshEnv = async () => handle.env({ uid: 1 });
 
     for (const name of OFFICIAL_TH_PACKS) {
@@ -57,10 +58,11 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       expect(result.created.models).toBeGreaterThan(0);
       expect(result.created.fields).toBeGreaterThan(0);
       expect(result.created.records).toBeGreaterThan(0);
-      expect(result.created.menus).toBeGreaterThan(0);
+      if (name === 'th_product') expect(result.created.menus).toBe(0);
+      else expect(result.created.menus).toBeGreaterThan(0);
       expect(result.created.views).toBeGreaterThan(0);
     }
-  // 754 total steps across the 5 packs (~192s locally, ~246s on loaded CI runners) because each schema step reloads the registry.
+  // Across the 6 official Thai packs (~190s+ locally, ~246s+ on loaded CI runners) because each schema step reloads the registry.
   }, 480_000);
 
   it('re-applies an official Thai pack idempotently', async () => {
