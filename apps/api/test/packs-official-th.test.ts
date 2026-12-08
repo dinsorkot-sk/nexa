@@ -4,13 +4,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EngineService } from '../src/engine/engine.service';
 import { PacksService } from '../src/engine/packs.service';
 
+// Dependency order: th_purchasing requires th_inventory >= 2.0.0 and th_accounting >= 1.1.0
 const OFFICIAL_TH_PACKS = [
   'th_accounting',
   'th_product',
+  'th_inventory',
   'th_sales',
   'th_crm',
   'th_purchasing',
-  'th_inventory',
 ] as const;
 
 describe('Official Thai starter packs', { timeout: 120_000 }, () => {
