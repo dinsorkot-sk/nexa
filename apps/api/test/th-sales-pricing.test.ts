@@ -59,10 +59,15 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     [companyB] = (await base.model('res.company').create({ name: 'Pricing company B' })).ids;
     const packs = new PacksService();
     const productPack = await packs.load('th_product');
+    const accountingPack = await packs.load('th_accounting');
+    const inventoryPack = await packs.load('th_inventory');
     const pack = await packs.load('th_sales');
     const fresh = async () => root([companyA!, companyB!]);
-    await packs.apply(handle, fresh, productPack, { company: companyA! });
-    await packs.apply(handle, fresh, productPack, { company: companyB! });
+    for (const company of [companyA!, companyB!]) {
+      await packs.apply(handle, fresh, accountingPack, { company });
+      await packs.apply(handle, fresh, productPack, { company });
+      await packs.apply(handle, fresh, inventoryPack, { company });
+    }
     await packs.apply(handle, fresh, pack, { company: companyA! });
     await packs.apply(handle, fresh, pack, { company: companyB! });
     [partner] = (await base.model('res.partner').create({ name: 'Pricing buyer' })).ids;
@@ -73,7 +78,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     kgA = uoms.find((u) => u.x_name === 'kg')!.id as number;
     [vat7A] = (await base.model('x_tax').search([['x_company_id', '=', companyA], ['x_amount', '=', 7]])).ids;
     [vat7B] = (await base.model('x_tax').search([['x_company_id', '=', companyB], ['x_amount', '=', 7]])).ids;
-  }, 120_000);
+  }, 360_000);
 
   afterAll(async () => {
     await engine?.onApplicationShutdown();
