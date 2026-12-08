@@ -7,10 +7,10 @@ import { PacksService } from '../src/engine/packs.service';
 const OFFICIAL_TH_PACKS = [
   'th_accounting',
   'th_product',
+  'th_inventory',
   'th_sales',
   'th_crm',
   'th_purchasing',
-  'th_inventory',
 ] as const;
 
 describe('Official Thai starter packs', { timeout: 120_000 }, () => {
