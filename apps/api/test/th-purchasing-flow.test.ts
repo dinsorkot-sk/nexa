@@ -63,12 +63,15 @@ afterAll(async () => {
 describe('th_purchasing V06-T3 E2E purchase flow', () => {
   it('runs RFQ -> PO -> receipt -> bill with 3-way match enforcement', async () => {
     const [vendorId] = (await su.model('res.partner').create({ name: 'Lanna Supply Co.', email: 'vendor@lanna.test' })).ids;
+    const [purchGroupId] = (await su.model('res.groups').search([['code', '=', 'th_purchasing.user']], { limit: 1 })).ids;
     const [buyerId] = (await su.model('res.users').create({
       name: 'Buyer One',
       login: 'buyer@lanna.test',
       company_id: companyId,
       company_ids: [companyId],
+      group_ids: purchGroupId ? [{ op: 'set', ids: [purchGroupId] }] : undefined,
     })).ids;
+    const buyerEnv = (await app.get(EngineService).tenant(TENANT)).env({ uid: buyerId, companyIds: [companyId] });
 
     const [poId] = (await su.model('x_purchase_order').create({
       x_name: 'PO-2026-001',
@@ -96,51 +99,83 @@ describe('th_purchasing V06-T3 E2E purchase flow', () => {
     expect(draftPo?.x_amount_tax).toBeCloseTo(350, 2);
     expect(draftPo?.x_amount_total).toBeCloseTo(5350, 2);
 
-    const actions = new ServerActionService(su);
+    const actions = new ServerActionService(buyerEnv);
     await actions.run('th_purchasing.po_send', { model: 'x_purchase_order', ids: [poId] });
-    const [sentPo] = await su.model('x_purchase_order').browse(poId).read(['x_state']);
+    const [sentPo] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_state']);
     expect(sentPo?.x_state).toBe('sent');
 
     await actions.run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [poId] });
-    const [confirmedPo] = await su.model('x_purchase_order').browse(poId).read(['x_state']);
+    const [confirmedPo] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_state']);
     expect(confirmedPo?.x_state).toBe('purchase');
 
     // 2. Create Receipt (draft) & verify bill cannot post before receipt is validated
     await actions.run('th_purchasing.create_receipt', { model: 'x_purchase_order', ids: [poId] });
-    const [poWithRec] = await su.model('x_purchase_order').browse(poId).read(['x_receipt_id']);
+    const [poWithRec] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_receipt_id']);
     const receiptId = Array.isArray(poWithRec?.x_receipt_id) ? poWithRec.x_receipt_id[0] as number : poWithRec?.x_receipt_id as number;
     expect(receiptId).toBeGreaterThan(0);
 
+    // Direct x_state write on receipt must be rejected
+    await expect(buyerEnv.model('x_purchase_receipt').browse(receiptId).write({ x_state: 'done' })).rejects.toThrow(/transition/i);
+
     await actions.run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
-    const [poWithBill] = await su.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const [poWithBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
     const billId = Array.isArray(poWithBill?.x_bill_id) ? poWithBill.x_bill_id[0] as number : poWithBill?.x_bill_id as number;
     expect(billId).toBeGreaterThan(0);
 
+    // Direct x_state write on bill must be rejected
+    await expect(buyerEnv.model('x_purchase_bill').browse(billId).write({ x_state: 'posted' })).rejects.toThrow(/transition/i);
+
     await expect(actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] })).rejects.toThrow(/validated/i);
 
-    // 3. Validate Receipt
+    // 3. Over-receipt must be rejected, then validate with ordered qty
+    const [recLineId] = (await buyerEnv.model('x_purchase_receipt_line').search([['x_receipt_id', '=', receiptId]])).ids;
+    await buyerEnv.model('x_purchase_receipt_line').browse(recLineId!).write({ x_qty_received: 15 });
+    await expect(actions.run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [receiptId] })).rejects.toThrow(/over-receipt/i);
+    await buyerEnv.model('x_purchase_receipt_line').browse(recLineId!).write({ x_qty_received: 10 });
+
     await actions.run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [receiptId] });
-    const [doneRec] = await su.model('x_purchase_receipt').browse(receiptId).read(['x_state']);
+    const [doneRec] = await buyerEnv.model('x_purchase_receipt').browse(receiptId).read(['x_state']);
     expect(doneRec?.x_state).toBe('done');
+    await expect(buyerEnv.model('x_purchase_receipt_line').browse(recLineId!).write({ x_qty_received: 99 })).rejects.toThrow(/lock|frozen|read-only/i);
 
-    // 4. 3-way match discrepancy check (over-billed qty)
-    const [billLineId] = (await su.model('x_purchase_bill_line').search([['x_bill_id', '=', billId]])).ids;
+    // 4. 3-way match discrepancy checks: qty, price, and VAT rate
+    const [billLineId] = (await buyerEnv.model('x_purchase_bill_line').search([['x_bill_id', '=', billId]])).ids;
     expect(billLineId).toBeGreaterThan(0);
-    await su.model('x_purchase_bill_line').browse(billLineId!).write({ x_qty: 12 });
 
+    // 4a. Over-billed qty
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_qty: 12 });
     await actions.run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
-    const [mismatchBill] = await su.model('x_purchase_bill').browse(billId).read(['x_match_status', 'x_match_note']);
-    expect(mismatchBill?.x_match_status).toBe('mismatch');
-    expect(String(mismatchBill?.x_match_note ?? '')).toMatch(/qty/i);
-
+    const [qtyMismatch] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_match_status', 'x_match_note']);
+    expect(qtyMismatch?.x_match_status).toBe('mismatch');
+    expect(String(qtyMismatch?.x_match_note ?? '')).toMatch(/qty/i);
     await expect(actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] })).rejects.toThrow(/3-way match/i);
 
-    // 5. Fix qty to match receipt/PO and post bill
-    await su.model('x_purchase_bill_line').browse(billLineId!).write({ x_qty: 10 });
+    // 4b. Price mismatch
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_qty: 10, x_price_unit: 550 });
+    await actions.run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
+    const [priceMismatch] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_match_status', 'x_match_note']);
+    expect(priceMismatch?.x_match_status).toBe('mismatch');
+    expect(String(priceMismatch?.x_match_note ?? '')).toMatch(/price/i);
+    await expect(actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] })).rejects.toThrow(/3-way match/i);
+
+    // 4c. VAT rate mismatch
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_price_unit: 500, x_tax_rate: 10 });
+    await actions.run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
+    const [vatMismatch] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_match_status', 'x_match_note']);
+    expect(vatMismatch?.x_match_status).toBe('mismatch');
+    expect(String(vatMismatch?.x_match_note ?? '')).toMatch(/vat/i);
+    await expect(actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] })).rejects.toThrow(/3-way match/i);
+
+    // 5. Fix VAT rate to match PO/receipt, post bill, and verify posted freeze
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_tax_rate: 7 });
     await actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
-    const [postedBill] = await su.model('x_purchase_bill').browse(billId).read(['x_state', 'x_match_status', 'x_amount_total']);
+    const [postedBill] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_state', 'x_match_status', 'x_amount_total']);
     expect(postedBill?.x_state).toBe('posted');
     expect(postedBill?.x_match_status).toBe('matched');
     expect(postedBill?.x_amount_total).toBeCloseTo(5350, 2);
+
+    await expect(buyerEnv.model('x_purchase_bill').browse(billId).write({ x_name: 'TAMPERED' })).rejects.toThrow(/lock|frozen|read-only/i);
+    await expect(buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_qty: 99 })).rejects.toThrow(/lock|frozen|read-only/i);
+    await expect(buyerEnv.model('x_purchase_bill_line').browse(billLineId!).unlink()).rejects.toThrow(/lock|frozen|read-only/i);
   }, 60_000);
 });
