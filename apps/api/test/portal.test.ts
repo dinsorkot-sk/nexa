@@ -144,6 +144,21 @@ describe('single-record portal links', () => {
     expect((await publicRead(fresh.body.token as string)).status).toBe(404);
   }, 30_000);
 
+  it('enforces writableFields and actionKey on portal/act', async () => {
+    const readOnly = await share();
+    expect(readOnly.status).toBe(201);
+    expect((await post('portal/act', { values: { email: 'x@example.test' } }, readOnly.body.token as string)).status).toBe(404);
+
+    const writable = await share({ writableFields: ['email'] });
+    expect(writable.status).toBe(201);
+    const token = writable.body.token as string;
+    expect((await post('portal/act', { values: { name: 'Hacked' } }, token)).status).toBe(401);
+
+    const ok = await post('portal/act', { values: { email: 'updated@example.test' } }, token);
+    expect(ok.status).toBe(200);
+    expect((ok.body.values as Record<string, unknown>).email).toBe('updated@example.test');
+  });
+
   it('invalidates a link when its record is deleted', async () => {
     const issued = await share();
     const token = issued.body.token as string;
