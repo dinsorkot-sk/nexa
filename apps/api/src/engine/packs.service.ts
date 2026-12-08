@@ -191,6 +191,15 @@ const step = z.union([
   z.strictObject({ view: viewStep }),
   z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
+const requiredPack = z.union([
+  z.string().regex(PACK_NAME),
+  z.strictObject({ name: z.string().regex(PACK_NAME), minVersion: packVersion.optional() }),
+]);
+type RequiredPackSpec = { name: string; minVersion?: string };
+function requiredPackSpec(entry: z.infer<typeof requiredPack>): RequiredPackSpec {
+  return typeof entry === 'string' ? { name: entry } : entry;
+}
+
 const packSchema = z.strictObject({
   name: z.string().regex(PACK_NAME).refine((name) => !COMPANY_SUFFIX.test(name), { message: "Pack name cannot end with the reserved company suffix _c<number>" }),
   version: packVersion,
@@ -200,9 +209,15 @@ const packSchema = z.strictObject({
   description: z.string().max(2000),
   modules: z.array(z.string().max(80)).max(50),
   params: z.record(z.string().regex(/^[a-z][a-z0-9_]*$/), z.strictObject({ model: modelName, label: z.string().max(200) })),
-  requires: z.strictObject({ currency: z.string().regex(/^[A-Z][A-Z0-9]{0,7}$/).optional() }).optional(),
+  requires: z.strictObject({
+    currency: z.string().regex(/^[A-Z][A-Z0-9]{0,7}$/).optional(),
+    packs: z.array(requiredPack).max(50).optional(),
+  }).optional(),
   steps: z.array(step).max(MAX_STEPS),
-});
+}).refine(
+  (pack) => !(pack.requires?.packs ?? []).some((dep) => requiredPackSpec(dep).name === pack.name),
+  { message: 'Starter pack cannot require itself', path: ['requires', 'packs'] },
+);
 export type StarterPack = z.infer<typeof packSchema>;
 
 export const applyPackRequest = z.strictObject({
@@ -359,6 +374,7 @@ export class PacksService {
   ): Promise<PackResult> {
     let env = await freshEnv();
     await this.checkModules(handle, pack);
+    await this.checkRequiredPacks(env, pack);
     for (const name of Object.keys(params)) if (!Object.hasOwn(pack.params, name)) throw new ValidationError(`Unknown pack parameter '${name}'`);
     for (const [name, spec] of Object.entries(pack.params)) {
       const id = params[name];
@@ -524,6 +540,7 @@ export class PacksService {
   private async preflight(
     handle: TenantHandle, env: Env, pack: StarterPack, params: Record<string, number>, module: string, companyModule?: string,
   ): Promise<void> {
+    await this.checkRequiredPacks(env, pack);
     const models = new Map(handle.registry.models);
     const registry = new ModelRegistry(async () => []);
     registry.swap(models);
@@ -696,6 +713,38 @@ export class PacksService {
     const installed = new Set((await ModuleService.for(handle).list()).filter((m) => m.state !== 'uninstalled').map((m) => m.name));
     const missing = pack.modules.filter((m) => !installed.has(m));
     if (missing.length) throw new ValidationError(`Starter pack '${pack.name}' needs the modules: ${missing.join(', ')}`);
+  }
+
+  private async checkRequiredPacks(env: Env, pack: StarterPack): Promise<void> {
+    const required = pack.requires?.packs;
+    if (!required?.length) return;
+    const config = new ConfigParameterService(env);
+    const missing: RequiredPackSpec[] = [];
+    const outdated: { name: string; minVersion: string; installed: string }[] = [];
+    for (const raw of required) {
+      const spec = requiredPackSpec(raw);
+      const installed = await config.get(`pack.${spec.name}.version`);
+      if (installed === null) missing.push(spec);
+      else if (spec.minVersion && compareVersions(installed, spec.minVersion) < 0) {
+        outdated.push({ name: spec.name, minVersion: spec.minVersion, installed });
+      }
+    }
+    if (missing.length) {
+      const label = missing.map((d) => (d.minVersion ? `${d.name} >= ${d.minVersion}` : d.name)).join(', ');
+      const applyFirst = missing.map((d) => d.name).join(', ');
+      throw new ValidationError(
+        `ต้องติดตั้ง pack ที่จำเป็น (${label}) ก่อนติดตั้ง '${pack.name}': กรุณา apply ${applyFirst} ก่อน / ` +
+        `Starter pack '${pack.name}' requires ${label}; apply ${applyFirst} first`,
+      );
+    }
+    if (outdated.length) {
+      const label = outdated.map((d) => `${d.name} >= ${d.minVersion} (installed ${d.installed})`).join(', ');
+      const applyFirst = outdated.map((d) => d.name).join(', ');
+      throw new ValidationError(
+        `pack ที่จำเป็น (${label}) มีรุ่นต่ำกว่าที่ '${pack.name}' ต้องการ: กรุณา apply ${applyFirst} รุ่นใหม่กว่าก่อน / ` +
+        `Starter pack '${pack.name}' requires ${label}; apply ${applyFirst} first`,
+      );
+    }
   }
 
   /** `id` = a record of this pack (company scope first), `module.name` = any external id. */
