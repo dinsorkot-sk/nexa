@@ -2,7 +2,7 @@ import { ValidationError, type Domain, type Env } from '../contracts/index.js';
 import { setRecordHooks, type EnvImpl, type RecordHooks } from '../orm/env.js';
 import { assertSystem, ensureServiceTables, requireKey, tenantDriver } from './common.js';
 import { ServerActionService, lockActionReferences } from './actions.js';
-import { isProtectedModel } from '../security/records.js';
+import { isElevationBlocked } from '../security/records.js';
 
 /** Odoo base_automation triggers. */
 export type AutomationTrigger = 'on_create' | 'on_write' | 'on_create_or_write' | 'on_unlink' | 'on_change_fields' | 'on_time';
@@ -98,8 +98,10 @@ export class AutomationRuleService {
     if (runAs === 'system' && !elevated.length) throw new ValidationError("run_as 'system' needs elevated_models");
     if (runAs === 'caller' && elevated.length) throw new ValidationError("elevated_models needs run_as 'system'");
     for (const name of elevated) {
+      if (isElevationBlocked(this.env as EnvImpl, name)) {
+        throw new ValidationError(`Model '${name}' cannot be elevated: it is protected, reference or shared master data`);
+      }
       if (!registry.models.has(name)) throw new ValidationError(`Elevated model '${name}' is not installed`);
-      if (isProtectedModel(name)) throw new ValidationError(`Model '${name}' cannot be elevated`);
     }
     await ensureServiceTables(this.env);
     await tenantDriver(this.env).query({
