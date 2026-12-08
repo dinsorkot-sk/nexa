@@ -2089,7 +2089,8 @@
         "name": "x_picking_id",
         "type": "many2one",
         "label": "Stock Transfer",
-        "comodel": "x_stock_picking"
+        "comodel": "x_stock_picking",
+        "readonly": true
       }
     },
     {
@@ -2098,16 +2099,8 @@
         "name": "x_gl_move_id",
         "type": "many2one",
         "label": "COGS Journal Entry",
-        "comodel": "x_move"
-      }
-    },
-    {
-      "field": {
-        "model": "x_sale_order_line",
-        "name": "x_qty_delivered",
-        "type": "float",
-        "label": "Delivered Quantity",
-        "defaultExpr": "0"
+        "comodel": "x_move",
+        "readonly": true
       }
     },
     {
@@ -2189,6 +2182,53 @@
         "label": "Company",
         "defaultExpr": "company.id",
         "comodel": "res.company"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_move_id",
+        "type": "many2one",
+        "label": "Stock Move",
+        "comodel": "x_stock_move",
+        "readonly": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_qty_done",
+        "type": "float",
+        "label": "Delivered Quantity",
+        "computeExpr": "x_move_id != null ? (x_move_id.x_state == 'done' ? (x_move_id.x_qty || 0) : 0) : (x_delivery_id.x_state == 'done' ? (x_qty || 0) : 0)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_over_qty",
+        "type": "float",
+        "label": "Over-Delivered Quantity",
+        "computeExpr": "x_order_line_id == null ? 0 : (x_qty > x_order_line_id.x_qty ? x_qty - x_order_line_id.x_qty : 0)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_delivery_line_ids",
+        "type": "one2many",
+        "label": "Delivery Lines",
+        "inverseName": "x_order_line_id",
+        "comodel": "x_sale_delivery_line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_qty_delivered",
+        "type": "float",
+        "label": "Delivered Quantity",
+        "computeExpr": "x_delivery_line_ids.sum('x_qty_done')"
       }
     },
     {
@@ -2558,6 +2598,9 @@
           ],
           "to": "cancel",
           "already": "skip",
+          "checks": [
+            { "expr": "x_delivery_id.x_state != 'done'", "message": "Cannot cancel: the delivery is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบส่งของเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" }
+          ],
           "effects": []
         }
       }
@@ -2610,6 +2653,9 @@
           ],
           "to": "done",
           "already": "skip",
+          "checks": [
+            { "expr": "x_line_ids.sum('x_over_qty') <= 0", "message": "Delivered quantity exceeds the ordered quantity. / จำนวนที่ส่งเกินจำนวนที่สั่ง" }
+          ],
           "effects": []
         }
       }
@@ -2851,7 +2897,7 @@
           "name": "Create Delivery",
           "model_name": "x_sale_order",
           "type": "script",
-          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_delivery_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating a delivery');\n  if (r.x_delivery_id) raise('Delivery already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_uom_id'] });\n  const stock = [];\n  for (const l of lines) {\n    if (!l.x_product_id) continue;\n    const [p] = env.model('x_product').search([['id', '=', l.x_product_id]], { fields: ['x_template_id'], limit: 1 });\n    const [t] = p && p.x_template_id ? env.model('x_product_template').search([['id', '=', p.x_template_id]], { fields: ['x_type'], limit: 1 }) : [];\n    if (t && t.x_type === 'product') stock.push(l);\n  }\n  let pickId = false;\n  let locOut = false;\n  let locCust = false;\n  if (stock.length > 0) {\n    const [locIn] = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'internal']], { limit: 1 });\n    const [cust] = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'customer']], { limit: 1 });\n    if (!locIn || !cust) raise('Cannot create delivery: stock or customer location is missing for this company. / ไม่สามารถสร้างใบส่งของได้: ไม่พบสถานที่เก็บสต็อกหรือลูกค้าสำหรับบริษัทนี้');\n    locOut = locIn.id;\n    locCust = cust.id;\n    pickId = env.model('x_stock_picking').create({ x_name: 'PICK/' + r.x_name, x_picking_type: 'outgoing', x_partner_id: r.x_partner_id, x_location_id: locOut, x_location_dest_id: locCust, x_origin: r.x_name, x_company_id: r.x_company_id })[0];\n  }\n  const dids = env.model('x_sale_delivery').create({ x_name: 'DO/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_picking_id: pickId });\n  const did = dids[0];\n  for (const l of lines) {\n    env.model('x_sale_delivery_line').create({ x_delivery_id: did, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_uom_id: l.x_uom_id || false, x_company_id: r.x_company_id });\n  }\n  for (const l of stock) env.model('x_stock_move').create({ x_picking_id: pickId, x_name: l.x_name, x_product_id: l.x_product_id, x_uom_id: l.x_uom_id || false, x_qty: l.x_qty, x_location_id: locOut, x_location_dest_id: locCust, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id });\n  env.model('x_sale_order').write([r.id], { x_delivery_id: did });\n}"
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_delivery_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating a delivery');\n  if (r.x_delivery_id) raise('Delivery already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_uom_id'] });\n  const stock = [];\n  for (const l of lines) {\n    if (!l.x_product_id) continue;\n    const [p] = env.model('x_product').search([['id', '=', l.x_product_id]], { fields: ['x_template_id'], limit: 1 });\n    const [t] = p && p.x_template_id ? env.model('x_product_template').search([['id', '=', p.x_template_id]], { fields: ['x_type'], limit: 1 }) : [];\n    if (t && t.x_type === 'product') stock.push(l);\n  }\n  const stockIds = [];\n  for (const s of stock) stockIds.push(s.id);\n  let pickId = false;\n  let locOut = false;\n  let locCust = false;\n  if (stock.length > 0) {\n    const locIns = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'internal']], { fields: ['id'] });\n    const custs = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'customer']], { fields: ['id'], limit: 1 });\n    if (locIns.length !== 1 || custs.length !== 1) raise('Cannot create delivery: this company needs exactly one internal stock location and one customer location. / ไม่สามารถสร้างใบส่งของได้: บริษัทนี้ต้องมีสถานที่เก็บสต็อกภายในหนึ่งแห่งและสถานที่ลูกค้าหนึ่งแห่ง');\n    locOut = locIns[0].id;\n    locCust = custs[0].id;\n    pickId = env.model('x_stock_picking').create({ x_name: 'PICK/' + r.x_name, x_picking_type: 'outgoing', x_partner_id: r.x_partner_id, x_location_id: locOut, x_location_dest_id: locCust, x_origin: r.x_name, x_company_id: r.x_company_id })[0];\n  }\n  const did = env.model('x_sale_delivery').create({ x_name: 'DO/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_picking_id: pickId })[0];\n  for (const l of lines) {\n    let moveId = false;\n    if (stockIds.indexOf(l.id) >= 0) {\n      moveId = env.model('x_stock_move').create({ x_picking_id: pickId, x_name: l.x_name, x_product_id: l.x_product_id, x_uom_id: l.x_uom_id || false, x_qty: l.x_qty, x_location_id: locOut, x_location_dest_id: locCust, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id })[0];\n    }\n    env.model('x_sale_delivery_line').create({ x_delivery_id: did, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_uom_id: l.x_uom_id || false, x_company_id: r.x_company_id, x_move_id: moveId });\n  }\n  env.model('x_sale_order').write([r.id], { x_delivery_id: did });\n}"
         }
       }
     },
@@ -2864,7 +2910,7 @@
           "name": "Post Delivery: Stock, COGS and Delivered Qty",
           "model_name": "x_sale_delivery",
           "type": "script",
-          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_picking_id', 'x_company_id', 'x_gl_move_id', 'x_date'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_gl_move_id) continue;\n  let cogs = 0;\n  if (r.x_picking_id) {\n    env.model('x_stock_picking').write([r.x_picking_id], { x_validate_requested: true });\n    const [pk] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n    if (!pk || pk.x_state !== 'done') raise('Stock transfer was not validated. / ไม่สามารถตรวจสอบใบโอนสต็อกได้');\n    const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.x_picking_id]], { fields: ['x_value'] });\n    for (const m of moves) cogs += Number(m.x_value || 0);\n  }\n  cogs = Math.round(cogs * 100) / 100;\n  if (cogs > 0) {\n    const [acCogs] = env.model('x_account').search([['x_code', '=', '5100'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n    if (!acCogs || !acInv || !jr || !currencyId) raise('Cannot post COGS: account 5100/1130, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีต้นทุนขายได้: ไม่พบบัญชี 5100/1130 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n    const mids = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date || today, x_ref: 'COGS ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    const moveId = mids[0];\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acCogs.id, x_name: 'Cost of Goods Sold', x_debit: cogs, x_credit: 0, x_amount_currency: cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (COGS relief)', x_debit: 0, x_credit: cogs, x_amount_currency: -cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n    env.model('x_sale_delivery').write([r.id], { x_gl_move_id: moveId });\n  }\n}"
+          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_picking_id', 'x_company_id', 'x_gl_move_id', 'x_date'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_gl_move_id) continue;\n  let cogs = 0;\n  if (r.x_picking_id) {\n    const [pk] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n    if (pk && pk.x_state !== 'done') {\n      env.model('x_stock_picking').write([r.x_picking_id], { x_validate_requested: true });\n      const [pk2] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n      if (!pk2 || pk2.x_state !== 'done') raise('Stock transfer was not validated. / ไม่สามารถตรวจสอบใบโอนสต็อกได้');\n    }\n    const [posted] = env.model('x_move').search([['x_stock_picking_id', '=', r.x_picking_id]], { fields: ['id'], limit: 1 });\n    if (posted) continue;\n    const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.x_picking_id]], { fields: ['x_value'] });\n    for (const m of moves) cogs += Number(m.x_value || 0);\n  }\n  cogs = Math.round(cogs * 100) / 100;\n  if (cogs > 0) {\n    const [acCogs] = env.model('x_account').search([['x_code', '=', '5100'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n    if (!acCogs || !acInv || !jr || !currencyId) raise('Cannot post COGS: account 5100/1130, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีต้นทุนขายได้: ไม่พบบัญชี 5100/1130 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n    const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date || today, x_ref: 'COGS ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id, x_stock_picking_id: r.x_picking_id || false })[0];\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acCogs.id, x_name: 'Cost of Goods Sold', x_debit: cogs, x_credit: 0, x_amount_currency: cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (COGS relief)', x_debit: 0, x_credit: cogs, x_amount_currency: -cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n    env.model('x_sale_delivery').write([r.id], { x_gl_move_id: moveId });\n  }\n}"
         }
       }
     },
@@ -2887,7 +2933,7 @@
         "id": "automation_picking_validate_request",
         "model": "ir.automation",
         "values": {
-          "key": "th_inventory.picking_validate",
+          "key": "th_sales.picking_validate_request",
           "name": "Validate outgoing transfer requested by sales delivery",
           "model_name": "x_stock_picking",
           "trigger": "on_write",
@@ -2907,6 +2953,33 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "sale"], ["x_delivery_id", "=", false]] },
           "action": "th_sales.create_delivery"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_delivery_line_sync",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.delivery_line_sync",
+          "name": "Sync delivery line quantity to stock move",
+          "model_name": "x_sale_delivery_line",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_delivery_line').search([['id', 'in', records.ids]], { fields: ['x_qty', 'x_move_id'] });\nfor (const l of rows) {\n  if (l.x_move_id) env.model('x_stock_move').write([l.x_move_id], { x_qty: l.x_qty });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_delivery_line_sync",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_sales.delivery_line_sync",
+          "name": "Keep stock move quantity equal to delivery line quantity",
+          "model_name": "x_sale_delivery_line",
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_delivery_id", "!=", false]] },
+          "action": "th_sales.delivery_line_sync"
         }
       }
     },
@@ -2932,7 +3005,7 @@
           "name": "Create Invoice",
           "model_name": "x_sale_order",
           "type": "script",
-          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_tax_price_include'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_price_include: l.x_tax_price_include || false, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_tax_price_include', 'x_qty_delivered'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_price_include: l.x_tax_price_include || false, x_qty_delivered: l.x_qty_delivered || 0, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
         }
       }
     },
