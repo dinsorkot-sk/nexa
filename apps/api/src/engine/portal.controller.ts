@@ -1,7 +1,7 @@
 import {
   Body, Controller, Header, Headers, HttpCode, Inject, NotFoundException, Post, UnauthorizedException,
 } from '@nestjs/common';
-import { AccessError, MailThreadService, MissingRecordError, ValidationError, userSecurity } from '@nexa/engine';
+import { AccessError, MailThreadService, MissingRecordError, ServerActionService, ValidationError, userSecurity } from '@nexa/engine';
 import { z } from 'zod';
 import { AuthService } from './auth.service';
 import { EngineService } from './engine.service';
@@ -14,8 +14,13 @@ const issueRequest = z.strictObject({
   model: z.string().max(120).regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/),
   recordId: positiveId,
   fields: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)).min(1).max(25),
+  writableFields: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)).max(10).optional(),
+  actionKey: z.string().max(120).regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/).optional(),
   includeChatter: z.boolean().default(false),
   expiresInDays: z.number().int().min(1).max(30).default(7),
+});
+const actRequest = z.strictObject({
+  values: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/), z.unknown()).optional(),
 });
 const linkRequest = z.strictObject({ id: positiveId });
 const portableTypes = new Set(['char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection']);
@@ -73,6 +78,43 @@ export class PortalController {
       }
       throw error;
     }
+  }
+
+  @Post('act')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Header('Referrer-Policy', 'no-referrer')
+  async act(@Body() body: unknown, @Headers('authorization') authorization?: string) {
+    const match = credential.exec(authorization ?? '');
+    if (!match || !this.engine.config.tenants.has(match[1])) throw new NotFoundException('Portal link unavailable');
+    const [, tenant, secret] = match;
+    const store = new PortalTokenStore((await this.engine.tenant(tenant)).driver);
+    const link = await store.find(secret);
+    if (!link) throw new NotFoundException('Portal link unavailable');
+    const request = actRequest.parse(body ?? {});
+    if (!link.actionKey && !link.writableFields.length) {
+      throw new NotFoundException('Portal link unavailable');
+    }
+    const allowedWrite = new Set(link.writableFields);
+    const writeValues: Record<string, unknown> = {};
+    if (request.values) {
+      for (const [key, val] of Object.entries(request.values)) {
+        if (!allowedWrite.has(key)) throw new UnauthorizedException(`Field '${key}' is not writable via this portal link`);
+        writeValues[key] = val;
+      }
+    }
+    const env = await this.engine.env(tenant, link.issuerUid);
+    return env.transaction(async (tx) => {
+      await this.document(tenant, link.issuerUid, link);
+      if (Object.keys(writeValues).length > 0) {
+        await tx.model(link.model).browse(link.recordId).write(writeValues);
+      }
+      if (link.actionKey) {
+        await new ServerActionService(tx).run(link.actionKey, { model: link.model, ids: [link.recordId] });
+      }
+      const { values, messages } = await this.document(tenant, link.issuerUid, link);
+      return { model: link.model, id: link.recordId, values, messages };
+    });
   }
 
   private async session(caller: Caller) {

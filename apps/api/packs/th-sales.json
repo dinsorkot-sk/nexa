@@ -1,10 +1,12 @@
 {
   "name": "th_sales",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "freshFrom": "1.1.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
-  "modules": ["base"],
+  "modules": [
+    "base"
+  ],
   "params": {
     "company": {
       "model": "res.company",
@@ -23,7 +25,18 @@
             {
               "op": "set",
               "ids": [
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
+                {
+                  "$search": {
+                    "model": "res.groups",
+                    "domain": [
+                      [
+                        "code",
+                        "=",
+                        "base.group_user"
+                      ]
+                    ]
+                  }
+                }
               ]
             }
           ]
@@ -40,7 +53,11 @@
           "implied_ids": [
             {
               "op": "set",
-              "ids": [{ "$ref": "group_sales_user" }]
+              "ids": [
+                {
+                  "$ref": "group_sales_user"
+                }
+              ]
             }
           ]
         }
@@ -52,134 +69,565 @@
         "description": "Units of Measure"
       }
     },
-    { "field": { "model": "x_uom", "name": "x_name", "type": "char", "label": "Unit of Measure", "required": true } },
+    {
+      "field": {
+        "model": "x_uom",
+        "name": "x_name",
+        "type": "char",
+        "label": "Unit of Measure",
+        "required": true
+      }
+    },
     {
       "field": {
         "model": "x_uom",
         "name": "x_category",
         "type": "selection",
         "label": "Category",
-        "selection": [["unit", "Unit"], ["weight", "Weight"], ["volume", "Volume"], ["length", "Length"], ["time", "Time"]],
+        "selection": [
+          [
+            "unit",
+            "Unit"
+          ],
+          [
+            "weight",
+            "Weight"
+          ],
+          [
+            "volume",
+            "Volume"
+          ],
+          [
+            "length",
+            "Length"
+          ],
+          [
+            "time",
+            "Time"
+          ]
+        ],
         "default": "unit",
         "required": true
       }
     },
-    { "field": { "model": "x_uom", "name": "x_factor", "type": "float", "label": "Ratio to Base", "default": 1 } },
-    { "field": { "model": "x_uom", "name": "x_rounding", "type": "float", "label": "Rounding Precision", "default": 0.01 } },
-    { "field": { "model": "x_uom", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
-    { "field": { "model": "x_uom", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "recName": { "model": "x_uom", "field": "x_name" } },
-
+    {
+      "field": {
+        "model": "x_uom",
+        "name": "x_factor",
+        "type": "float",
+        "label": "Ratio to Base",
+        "default": 1
+      }
+    },
+    {
+      "field": {
+        "model": "x_uom",
+        "name": "x_rounding",
+        "type": "float",
+        "label": "Rounding Precision",
+        "default": 0.01
+      }
+    },
+    {
+      "field": {
+        "model": "x_uom",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "Active",
+        "default": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_uom",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_uom",
+        "field": "x_name"
+      }
+    },
     {
       "model": {
         "name": "x_tax",
         "description": "Taxes"
       }
     },
-    { "field": { "model": "x_tax", "name": "x_name", "type": "char", "label": "Tax Name", "required": true } },
+    {
+      "field": {
+        "model": "x_tax",
+        "name": "x_name",
+        "type": "char",
+        "label": "Tax Name",
+        "required": true
+      }
+    },
     {
       "field": {
         "model": "x_tax",
         "name": "x_type_tax_use",
         "type": "selection",
         "label": "Tax Scope",
-        "selection": [["sale", "Sales"], ["purchase", "Purchases"], ["none", "None"]],
+        "selection": [
+          [
+            "sale",
+            "Sales"
+          ],
+          [
+            "purchase",
+            "Purchases"
+          ],
+          [
+            "none",
+            "None"
+          ]
+        ],
         "default": "sale",
         "required": true
       }
     },
-    { "field": { "model": "x_tax", "name": "x_amount", "type": "float", "label": "Rate (%)", "required": true, "default": 7 } },
-    { "field": { "model": "x_tax", "name": "x_price_include", "type": "boolean", "label": "Included in Price", "default": false } },
-    { "field": { "model": "x_tax", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
-    { "field": { "model": "x_tax", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "recName": { "model": "x_tax", "field": "x_name" } },
-
+    {
+      "field": {
+        "model": "x_tax",
+        "name": "x_amount",
+        "type": "float",
+        "label": "Rate (%)",
+        "required": true,
+        "default": 7
+      }
+    },
+    {
+      "field": {
+        "model": "x_tax",
+        "name": "x_price_include",
+        "type": "boolean",
+        "label": "Included in Price",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_tax",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "Active",
+        "default": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_tax",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_tax",
+        "field": "x_name"
+      }
+    },
     {
       "model": {
         "name": "x_product_template",
         "description": "Products"
       }
     },
-    { "field": { "model": "x_product_template", "name": "x_name", "type": "char", "label": "Product Name", "required": true } },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_name",
+        "type": "char",
+        "label": "Product Name",
+        "required": true
+      }
+    },
     {
       "field": {
         "model": "x_product_template",
         "name": "x_type",
         "type": "selection",
         "label": "Product Type",
-        "selection": [["product", "Storable Product"], ["consu", "Consumable"], ["service", "Service"]],
+        "selection": [
+          [
+            "product",
+            "Storable Product"
+          ],
+          [
+            "consu",
+            "Consumable"
+          ],
+          [
+            "service",
+            "Service"
+          ]
+        ],
         "default": "product",
         "required": true
       }
     },
-    { "field": { "model": "x_product_template", "name": "x_list_price", "type": "float", "label": "Sales Price", "default": 0 } },
-    { "field": { "model": "x_product_template", "name": "x_standard_price", "type": "float", "label": "Cost", "default": 0 } },
-    { "field": { "model": "x_product_template", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "Unit of Measure" } },
-    { "field": { "model": "x_product_template", "name": "x_tax_id", "type": "many2one", "comodel": "x_tax", "label": "Customer Tax" } },
-    { "field": { "model": "x_product_template", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
-    { "field": { "model": "x_product_template", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "recName": { "model": "x_product_template", "field": "x_name" } },
-
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_list_price",
+        "type": "float",
+        "label": "Sales Price",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_standard_price",
+        "type": "float",
+        "label": "Cost",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_uom_id",
+        "type": "many2one",
+        "comodel": "x_uom",
+        "label": "Unit of Measure"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_tax_id",
+        "type": "many2one",
+        "comodel": "x_tax",
+        "label": "Customer Tax"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "Active",
+        "default": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_product_template",
+        "field": "x_name"
+      }
+    },
     {
       "model": {
         "name": "x_product",
         "description": "Product Variants"
       }
     },
-    { "field": { "model": "x_product", "name": "x_template_id", "type": "many2one", "comodel": "x_product_template", "label": "Template", "ondelete": "cascade" } },
-    { "field": { "model": "x_product", "name": "x_name", "type": "char", "label": "Variant Name", "required": true } },
-    { "field": { "model": "x_product", "name": "x_sku", "type": "char", "label": "Internal Reference (SKU)" } },
-    { "field": { "model": "x_product", "name": "x_variant_attrs", "type": "char", "label": "Variant Attributes" } },
-    { "field": { "model": "x_product", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "Unit of Measure" } },
-    { "field": { "model": "x_product", "name": "x_tax_id", "type": "many2one", "comodel": "x_tax", "label": "Customer Tax" } },
-    { "field": { "model": "x_product", "name": "x_list_price", "type": "float", "label": "Base Price", "default": 0 } },
-    { "field": { "model": "x_product", "name": "x_price_extra", "type": "float", "label": "Variant Price Extra", "default": 0 } },
-    { "field": { "model": "x_product", "name": "x_effective_price", "type": "float", "label": "Effective Price", "store": true, "computeExpr": "round((x_template_id.x_list_price or x_list_price or 0) + (x_price_extra or 0), 2)" } },
-    { "field": { "model": "x_product", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
-    { "field": { "model": "x_product", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "recName": { "model": "x_product", "field": "x_name" } },
-    { "field": { "model": "x_product_template", "name": "x_variant_ids", "type": "one2many", "comodel": "x_product", "inverseName": "x_template_id", "label": "Variants" } },
-
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_template_id",
+        "type": "many2one",
+        "comodel": "x_product_template",
+        "label": "Template",
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_name",
+        "type": "char",
+        "label": "Variant Name",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_sku",
+        "type": "char",
+        "label": "Internal Reference (SKU)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_variant_attrs",
+        "type": "char",
+        "label": "Variant Attributes"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_uom_id",
+        "type": "many2one",
+        "comodel": "x_uom",
+        "label": "Unit of Measure"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_tax_id",
+        "type": "many2one",
+        "comodel": "x_tax",
+        "label": "Customer Tax"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_list_price",
+        "type": "float",
+        "label": "Base Price",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_price_extra",
+        "type": "float",
+        "label": "Variant Price Extra",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_effective_price",
+        "type": "float",
+        "label": "Effective Price",
+        "store": true,
+        "computeExpr": "round((x_template_id.x_list_price or x_list_price or 0) + (x_price_extra or 0), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "Active",
+        "default": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_product",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_product",
+        "field": "x_name"
+      }
+    },
+    {
+      "field": {
+        "model": "x_product_template",
+        "name": "x_variant_ids",
+        "type": "one2many",
+        "comodel": "x_product",
+        "inverseName": "x_template_id",
+        "label": "Variants"
+      }
+    },
     {
       "model": {
         "name": "x_pricelist",
         "description": "Pricelists"
       }
     },
-    { "field": { "model": "x_pricelist", "name": "x_name", "type": "char", "label": "Pricelist Name", "required": true } },
-    { "field": { "model": "x_pricelist", "name": "x_currency_id", "type": "many2one", "comodel": "res.currency", "label": "Currency", "defaultExpr": "company.currency_id" } },
-    { "field": { "model": "x_pricelist", "name": "x_discount_percent", "type": "float", "label": "Default Discount (%)", "default": 0 } },
-    { "field": { "model": "x_pricelist", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
-    { "field": { "model": "x_pricelist", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "recName": { "model": "x_pricelist", "field": "x_name" } },
-
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_name",
+        "type": "char",
+        "label": "Pricelist Name",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_currency_id",
+        "type": "many2one",
+        "comodel": "res.currency",
+        "label": "Currency",
+        "defaultExpr": "company.currency_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_discount_percent",
+        "type": "float",
+        "label": "Default Discount (%)",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_active",
+        "type": "boolean",
+        "label": "Active",
+        "default": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_pricelist",
+        "field": "x_name"
+      }
+    },
     {
       "model": {
         "name": "x_pricelist_item",
         "description": "Pricelist Rules"
       }
     },
-    { "field": { "model": "x_pricelist_item", "name": "x_pricelist_id", "type": "many2one", "comodel": "x_pricelist", "label": "Pricelist", "required": true, "ondelete": "cascade" } },
-    { "field": { "model": "x_pricelist_item", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product Variant" } },
-    { "field": { "model": "x_pricelist_item", "name": "x_product_tmpl_id", "type": "many2one", "comodel": "x_product_template", "label": "Product Template" } },
-    { "field": { "model": "x_pricelist_item", "name": "x_sequence", "type": "integer", "label": "Priority", "default": 10 } },
-    { "field": { "model": "x_pricelist_item", "name": "x_min_qty", "type": "float", "label": "Min. Quantity", "default": 1 } },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_pricelist_id",
+        "type": "many2one",
+        "comodel": "x_pricelist",
+        "label": "Pricelist",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "x_product",
+        "label": "Product Variant"
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_product_tmpl_id",
+        "type": "many2one",
+        "comodel": "x_product_template",
+        "label": "Product Template"
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_sequence",
+        "type": "integer",
+        "label": "Priority",
+        "default": 10
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_min_qty",
+        "type": "float",
+        "label": "Min. Quantity",
+        "default": 1
+      }
+    },
     {
       "field": {
         "model": "x_pricelist_item",
         "name": "x_compute_price",
         "type": "selection",
         "label": "Compute Method",
-        "selection": [["fixed", "Fixed Price"], ["percentage", "Discount (%)"]],
+        "selection": [
+          [
+            "fixed",
+            "Fixed Price"
+          ],
+          [
+            "percentage",
+            "Discount (%)"
+          ]
+        ],
         "default": "fixed",
         "required": true
       }
     },
-    { "field": { "model": "x_pricelist_item", "name": "x_fixed_price", "type": "float", "label": "Fixed Price", "default": 0 } },
-    { "field": { "model": "x_pricelist_item", "name": "x_percent_discount", "type": "float", "label": "Discount (%)", "default": 0 } },
-    { "field": { "model": "x_pricelist_item", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "field": { "model": "x_pricelist", "name": "x_item_ids", "type": "one2many", "comodel": "x_pricelist_item", "inverseName": "x_pricelist_id", "label": "Rules" } },
-
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_fixed_price",
+        "type": "float",
+        "label": "Fixed Price",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_percent_discount",
+        "type": "float",
+        "label": "Discount (%)",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist_item",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_pricelist",
+        "name": "x_item_ids",
+        "type": "one2many",
+        "comodel": "x_pricelist_item",
+        "inverseName": "x_pricelist_id",
+        "label": "Rules"
+      }
+    },
     {
       "model": {
         "name": "x_sale_order",
@@ -228,11 +676,26 @@
         "label": "Status",
         "defaultExpr": "'draft'",
         "selection": [
-          ["draft", "Quotation"],
-          ["sent", "Quotation Sent"],
-          ["sale", "Sales Order"],
-          ["done", "Locked"],
-          ["cancel", "Cancelled"]
+          [
+            "draft",
+            "Quotation"
+          ],
+          [
+            "sent",
+            "Quotation Sent"
+          ],
+          [
+            "sale",
+            "Sales Order"
+          ],
+          [
+            "done",
+            "Locked"
+          ],
+          [
+            "cancel",
+            "Cancelled"
+          ]
         ]
       }
     },
@@ -302,28 +765,213 @@
         "required": false
       }
     },
-    { "field": { "model": "x_sale_order_line", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "UoM" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_tax_id", "type": "many2one", "comodel": "x_tax", "label": "Tax" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_tax_rate", "type": "float", "label": "Tax % Snapshot", "default": 0 } },
-    { "field": { "model": "x_sale_order_line", "name": "x_tax_price_include", "type": "boolean", "label": "Tax Included Snapshot", "default": false } },
-    { "field": { "model": "x_sale_order_line", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_price_manual", "type": "boolean", "label": "Manual Price", "default": false } },
-    { "field": { "model": "x_sale_order_line", "name": "x_discount_manual", "type": "boolean", "label": "Manual Discount", "default": false } },
-    { "field": { "model": "x_sale_order_line", "name": "x_product_tax_auto", "type": "boolean", "label": "Product Tax Default", "default": false } },
-    { "field": { "model": "x_sale_order_line", "name": "x_synced", "type": "boolean", "label": "Price Synced", "default": false } },
-    { "field": { "model": "x_sale_order_line", "name": "x_synced_product_id", "type": "integer", "label": "Synced Product", "default": 0 } },
-    { "field": { "model": "x_sale_order_line", "name": "x_synced_tax_id", "type": "integer", "label": "Synced Tax", "default": 0 } },
-    { "field": { "model": "x_sale_order_line", "name": "x_synced_price", "type": "float", "label": "Synced Price", "default": 0 } },
-    { "field": { "model": "x_sale_order_line", "name": "x_synced_discount", "type": "float", "label": "Synced Discount", "default": 0 } },
-    { "field": { "model": "x_sale_order_line", "name": "x_company_key", "type": "integer", "label": "Company Key", "store": true, "computeExpr": "x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_order_company_key", "type": "integer", "label": "Order Company Key", "store": true, "computeExpr": "x_order_id.x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_pricelist_company_key", "type": "integer", "label": "Pricelist Company Key", "store": true, "computeExpr": "x_order_id.x_pricelist_id.x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_product_company_key", "type": "integer", "label": "Product Company Key", "store": true, "computeExpr": "x_product_id.x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_tax_company_key", "type": "integer", "label": "Tax Company Key", "store": true, "computeExpr": "x_tax_id.x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_uom_company_key", "type": "integer", "label": "UoM Company Key", "store": true, "computeExpr": "x_uom_id.x_company_id.id" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_product_uom_category_key", "type": "char", "label": "Product UoM Category Key", "store": true, "computeExpr": "x_product_id.x_uom_id.x_category" } },
-    { "field": { "model": "x_sale_order_line", "name": "x_line_uom_category_key", "type": "char", "label": "Line UoM Category Key", "store": true, "computeExpr": "x_uom_id.x_category" } },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "x_product",
+        "label": "Product"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_uom_id",
+        "type": "many2one",
+        "comodel": "x_uom",
+        "label": "UoM"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_tax_id",
+        "type": "many2one",
+        "comodel": "x_tax",
+        "label": "Tax"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_tax_rate",
+        "type": "float",
+        "label": "Tax % Snapshot",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_tax_price_include",
+        "type": "boolean",
+        "label": "Tax Included Snapshot",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_price_manual",
+        "type": "boolean",
+        "label": "Manual Price",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_discount_manual",
+        "type": "boolean",
+        "label": "Manual Discount",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_product_tax_auto",
+        "type": "boolean",
+        "label": "Product Tax Default",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_synced",
+        "type": "boolean",
+        "label": "Price Synced",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_synced_product_id",
+        "type": "integer",
+        "label": "Synced Product",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_synced_tax_id",
+        "type": "integer",
+        "label": "Synced Tax",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_synced_price",
+        "type": "float",
+        "label": "Synced Price",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_synced_discount",
+        "type": "float",
+        "label": "Synced Discount",
+        "default": 0
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_company_key",
+        "type": "integer",
+        "label": "Company Key",
+        "store": true,
+        "computeExpr": "x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_order_company_key",
+        "type": "integer",
+        "label": "Order Company Key",
+        "store": true,
+        "computeExpr": "x_order_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_pricelist_company_key",
+        "type": "integer",
+        "label": "Pricelist Company Key",
+        "store": true,
+        "computeExpr": "x_order_id.x_pricelist_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_product_company_key",
+        "type": "integer",
+        "label": "Product Company Key",
+        "store": true,
+        "computeExpr": "x_product_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_tax_company_key",
+        "type": "integer",
+        "label": "Tax Company Key",
+        "store": true,
+        "computeExpr": "x_tax_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_uom_company_key",
+        "type": "integer",
+        "label": "UoM Company Key",
+        "store": true,
+        "computeExpr": "x_uom_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_product_uom_category_key",
+        "type": "char",
+        "label": "Product UoM Category Key",
+        "store": true,
+        "computeExpr": "x_product_id.x_uom_id.x_category"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order_line",
+        "name": "x_line_uom_category_key",
+        "type": "char",
+        "label": "Line UoM Category Key",
+        "store": true,
+        "computeExpr": "x_uom_id.x_category"
+      }
+    },
     {
       "field": {
         "model": "x_sale_order_line",
@@ -396,7 +1044,10 @@
         "model": "x_sale_order",
         "name": "x_amount_untaxed",
         "type": "float",
-        "digits": [16, 2],
+        "digits": [
+          16,
+          2
+        ],
         "label": "Untaxed Amount",
         "aggregator": "sum",
         "store": true,
@@ -408,7 +1059,10 @@
         "model": "x_sale_order",
         "name": "x_amount_tax",
         "type": "float",
-        "digits": [16, 2],
+        "digits": [
+          16,
+          2
+        ],
         "label": "Taxes",
         "aggregator": "sum",
         "store": true,
@@ -420,7 +1074,10 @@
         "model": "x_sale_order",
         "name": "x_amount_total",
         "type": "float",
-        "digits": [16, 2],
+        "digits": [
+          16,
+          2
+        ],
         "label": "Total",
         "aggregator": "sum",
         "store": true,
@@ -435,12 +1092,60 @@
           "x_tax_id": "[['x_tax_rate', x_tax_id != null ? x_tax_id.x_amount : 0], ['x_tax_price_include', x_tax_id != null ? x_tax_id.x_price_include : false]]"
         },
         "constraints": [
-          { "name": "x_line_company", "expression": "x_company_key == x_order_company_key", "fields": ["x_company_key", "x_order_company_key"], "message": "Sales order line must belong to the order company" },
-          { "name": "x_pricelist_company", "expression": "not x_pricelist_company_key or x_pricelist_company_key == x_order_company_key", "fields": ["x_pricelist_company_key", "x_order_company_key"], "message": "Pricelist must belong to the order company" },
-          { "name": "x_product_company", "expression": "not x_product_company_key or x_product_company_key == x_order_company_key", "fields": ["x_product_company_key", "x_order_company_key"], "message": "Product must belong to the order company" },
-          { "name": "x_tax_company", "expression": "not x_tax_company_key or x_tax_company_key == x_order_company_key", "fields": ["x_tax_company_key", "x_order_company_key"], "message": "Tax must belong to the order company" },
-          { "name": "x_uom_company", "expression": "not x_uom_company_key or x_uom_company_key == x_order_company_key", "fields": ["x_uom_company_key", "x_order_company_key"], "message": "Unit of measure must belong to the order company" },
-          { "name": "x_uom_category", "expression": "not x_product_uom_category_key or not x_line_uom_category_key or x_product_uom_category_key == x_line_uom_category_key", "fields": ["x_product_uom_category_key", "x_line_uom_category_key"], "message": "Product and sales unit must use the same unit category" }
+          {
+            "name": "x_line_company",
+            "expression": "x_company_key == x_order_company_key",
+            "fields": [
+              "x_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Sales order line must belong to the order company"
+          },
+          {
+            "name": "x_pricelist_company",
+            "expression": "not x_pricelist_company_key or x_pricelist_company_key == x_order_company_key",
+            "fields": [
+              "x_pricelist_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Pricelist must belong to the order company"
+          },
+          {
+            "name": "x_product_company",
+            "expression": "not x_product_company_key or x_product_company_key == x_order_company_key",
+            "fields": [
+              "x_product_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Product must belong to the order company"
+          },
+          {
+            "name": "x_tax_company",
+            "expression": "not x_tax_company_key or x_tax_company_key == x_order_company_key",
+            "fields": [
+              "x_tax_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Tax must belong to the order company"
+          },
+          {
+            "name": "x_uom_company",
+            "expression": "not x_uom_company_key or x_uom_company_key == x_order_company_key",
+            "fields": [
+              "x_uom_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Unit of measure must belong to the order company"
+          },
+          {
+            "name": "x_uom_category",
+            "expression": "not x_product_uom_category_key or not x_line_uom_category_key or x_product_uom_category_key == x_line_uom_category_key",
+            "fields": [
+              "x_product_uom_category_key",
+              "x_line_uom_category_key"
+            ],
+            "message": "Product and sales unit must use the same unit category"
+          }
         ]
       }
     },
@@ -477,7 +1182,9 @@
         "values": {
           "name": "x_sale_order sales user",
           "model_name": "x_sale_order",
-          "group_id": { "$ref": "group_sales_user" },
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -492,7 +1199,9 @@
         "values": {
           "name": "x_sale_order sales manager",
           "model_name": "x_sale_order",
-          "group_id": { "$ref": "group_sales_manager" },
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -507,7 +1216,18 @@
         "values": {
           "name": "x_sale_order system",
           "model_name": "x_sale_order",
-          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -522,7 +1242,9 @@
         "values": {
           "name": "x_sale_order_line sales user",
           "model_name": "x_sale_order_line",
-          "group_id": { "$ref": "group_sales_user" },
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -537,7 +1259,9 @@
         "values": {
           "name": "x_sale_order_line sales manager",
           "model_name": "x_sale_order_line",
-          "group_id": { "$ref": "group_sales_manager" },
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -545,38 +1269,499 @@
         }
       }
     },
-    { "record": { "id": "access_uom_user", "model": "ir.model.access", "values": { "name": "x_uom user", "model_name": "x_uom", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_uom_manager", "model": "ir.model.access", "values": { "name": "x_uom manager", "model_name": "x_uom", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-    { "record": { "id": "access_tax_user", "model": "ir.model.access", "values": { "name": "x_tax user", "model_name": "x_tax", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_tax_manager", "model": "ir.model.access", "values": { "name": "x_tax manager", "model_name": "x_tax", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-    { "record": { "id": "access_product_template_user", "model": "ir.model.access", "values": { "name": "x_product_template user", "model_name": "x_product_template", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_product_template_manager", "model": "ir.model.access", "values": { "name": "x_product_template manager", "model_name": "x_product_template", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-    { "record": { "id": "access_product_user", "model": "ir.model.access", "values": { "name": "x_product user", "model_name": "x_product", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_product_manager", "model": "ir.model.access", "values": { "name": "x_product manager", "model_name": "x_product", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-    { "record": { "id": "access_pricelist_user", "model": "ir.model.access", "values": { "name": "x_pricelist user", "model_name": "x_pricelist", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_pricelist_manager", "model": "ir.model.access", "values": { "name": "x_pricelist manager", "model_name": "x_pricelist", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-    { "record": { "id": "access_pricelist_item_user", "model": "ir.model.access", "values": { "name": "x_pricelist_item user", "model_name": "x_pricelist_item", "group_id": { "$ref": "group_sales_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
-    { "record": { "id": "access_pricelist_item_manager", "model": "ir.model.access", "values": { "name": "x_pricelist_item manager", "model_name": "x_pricelist_item", "group_id": { "$ref": "group_sales_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
-
-    { "record": { "id": "rule_uom_company", "model": "ir.rule", "values": { "name": "x_uom company", "model_name": "x_uom", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-    { "record": { "id": "rule_tax_company", "model": "ir.rule", "values": { "name": "x_tax company", "model_name": "x_tax", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-    { "record": { "id": "rule_product_template_company", "model": "ir.rule", "values": { "name": "x_product_template company", "model_name": "x_product_template", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-    { "record": { "id": "rule_product_company", "model": "ir.rule", "values": { "name": "x_product company", "model_name": "x_product", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-    { "record": { "id": "rule_pricelist_company", "model": "ir.rule", "values": { "name": "x_pricelist company", "model_name": "x_pricelist", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-    { "record": { "id": "rule_pricelist_item_company", "model": "ir.rule", "values": { "name": "x_pricelist_item company", "model_name": "x_pricelist_item", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
-
-    { "record": { "id": "uom_units", "model": "x_uom", "perCompany": true, "noupdate": true, "values": { "x_name": "Units", "x_category": "unit", "x_factor": 1, "x_rounding": 1, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "uom_dozen", "model": "x_uom", "perCompany": true, "noupdate": true, "values": { "x_name": "Dozen", "x_category": "unit", "x_factor": 12, "x_rounding": 1, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "uom_box10", "model": "x_uom", "perCompany": true, "noupdate": true, "values": { "x_name": "Box (10)", "x_category": "unit", "x_factor": 10, "x_rounding": 1, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "uom_kg", "model": "x_uom", "perCompany": true, "noupdate": true, "values": { "x_name": "kg", "x_category": "weight", "x_factor": 1, "x_rounding": 0.01, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "uom_hour", "model": "x_uom", "perCompany": true, "noupdate": true, "values": { "x_name": "Hour", "x_category": "time", "x_factor": 1, "x_rounding": 0.25, "x_company_id": { "$param": "company" } } } },
-
-    { "record": { "id": "tax_vat7_sale", "model": "x_tax", "perCompany": true, "noupdate": true, "values": { "x_name": "VAT 7% (Sales)", "x_type_tax_use": "sale", "x_amount": 7, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "tax_vat0_export", "model": "x_tax", "perCompany": true, "noupdate": true, "values": { "x_name": "VAT 0% (Export)", "x_type_tax_use": "sale", "x_amount": 0, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "tax_vat_exempt", "model": "x_tax", "perCompany": true, "noupdate": true, "values": { "x_name": "VAT Exempt", "x_type_tax_use": "sale", "x_amount": 0, "x_company_id": { "$param": "company" } } } },
-
-    { "record": { "id": "pricelist_public", "model": "x_pricelist", "perCompany": true, "noupdate": true, "values": { "x_name": "THB Public Pricelist", "x_discount_percent": 0, "x_company_id": { "$param": "company" } } } },
-    { "record": { "id": "pricelist_vip10", "model": "x_pricelist", "perCompany": true, "noupdate": true, "values": { "x_name": "VIP 10% Pricelist", "x_discount_percent": 10, "x_company_id": { "$param": "company" } } } },
+    {
+      "record": {
+        "id": "access_uom_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_uom user",
+          "model_name": "x_uom",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_uom_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_uom manager",
+          "model_name": "x_uom",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_tax_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_tax user",
+          "model_name": "x_tax",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_tax_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_tax manager",
+          "model_name": "x_tax",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_product_template_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_product_template user",
+          "model_name": "x_product_template",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_product_template_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_product_template manager",
+          "model_name": "x_product_template",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_product_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_product user",
+          "model_name": "x_product",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_product_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_product manager",
+          "model_name": "x_product",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_pricelist_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_pricelist user",
+          "model_name": "x_pricelist",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_pricelist_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_pricelist manager",
+          "model_name": "x_pricelist",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_pricelist_item_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_pricelist_item user",
+          "model_name": "x_pricelist_item",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_pricelist_item_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_pricelist_item manager",
+          "model_name": "x_pricelist_item",
+          "group_id": {
+            "$ref": "group_sales_manager"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_uom_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_uom company",
+          "model_name": "x_uom",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_tax_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_tax company",
+          "model_name": "x_tax",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_product_template_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_product_template company",
+          "model_name": "x_product_template",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_product_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_product company",
+          "model_name": "x_product",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_pricelist_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_pricelist company",
+          "model_name": "x_pricelist",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_pricelist_item_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "x_pricelist_item company",
+          "model_name": "x_pricelist_item",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "uom_units",
+        "model": "x_uom",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "Units",
+          "x_category": "unit",
+          "x_factor": 1,
+          "x_rounding": 1,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "uom_dozen",
+        "model": "x_uom",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "Dozen",
+          "x_category": "unit",
+          "x_factor": 12,
+          "x_rounding": 1,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "uom_box10",
+        "model": "x_uom",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "Box (10)",
+          "x_category": "unit",
+          "x_factor": 10,
+          "x_rounding": 1,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "uom_kg",
+        "model": "x_uom",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "kg",
+          "x_category": "weight",
+          "x_factor": 1,
+          "x_rounding": 0.01,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "uom_hour",
+        "model": "x_uom",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "Hour",
+          "x_category": "time",
+          "x_factor": 1,
+          "x_rounding": 0.25,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "tax_vat7_sale",
+        "model": "x_tax",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "VAT 7% (Sales)",
+          "x_type_tax_use": "sale",
+          "x_amount": 7,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "tax_vat0_export",
+        "model": "x_tax",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "VAT 0% (Export)",
+          "x_type_tax_use": "sale",
+          "x_amount": 0,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "tax_vat_exempt",
+        "model": "x_tax",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "VAT Exempt",
+          "x_type_tax_use": "sale",
+          "x_amount": 0,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "pricelist_public",
+        "model": "x_pricelist",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "THB Public Pricelist",
+          "x_discount_percent": 0,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "pricelist_vip10",
+        "model": "x_pricelist",
+        "perCompany": true,
+        "noupdate": true,
+        "values": {
+          "x_name": "VIP 10% Pricelist",
+          "x_discount_percent": 10,
+          "x_company_id": {
+            "$param": "company"
+          }
+        }
+      }
+    },
     {
       "record": {
         "id": "access_line_system",
@@ -584,7 +1769,18 @@
         "values": {
           "name": "x_sale_order_line system",
           "model_name": "x_sale_order_line",
-          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [
+                [
+                  "code",
+                  "=",
+                  "base.group_system"
+                ]
+              ]
+            }
+          },
           "perm_read": true,
           "perm_write": true,
           "perm_create": true,
@@ -599,8 +1795,27 @@
         "values": {
           "name": "Own sales orders",
           "model_name": "x_sale_order",
-          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
-          "domain_force": { "$jsonText": [["x_user_id", "=", { "$ctx": "uid" }]] }
+          "group_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$ref": "group_sales_user"
+                }
+              ]
+            }
+          ],
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_user_id",
+                "=",
+                {
+                  "$ctx": "uid"
+                }
+              ]
+            ]
+          }
         }
       }
     },
@@ -611,8 +1826,27 @@
         "values": {
           "name": "All sales orders",
           "model_name": "x_sale_order",
-          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
-          "domain_force": "[]"
+          "group_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$ref": "group_sales_manager"
+                }
+              ]
+            }
+          ],
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
         }
       }
     },
@@ -623,7 +1857,17 @@
         "values": {
           "name": "Sales order company",
           "model_name": "x_sale_order",
-          "domain_force": "[['x_company_id', 'in', companyIds]]"
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
         }
       }
     },
@@ -634,8 +1878,27 @@
         "values": {
           "name": "Own sales order lines",
           "model_name": "x_sale_order_line",
-          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
-          "domain_force": { "$jsonText": [["x_order_id.x_user_id", "=", { "$ctx": "uid" }]] }
+          "group_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$ref": "group_sales_user"
+                }
+              ]
+            }
+          ],
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_order_id.x_user_id",
+                "=",
+                {
+                  "$ctx": "uid"
+                }
+              ]
+            ]
+          }
         }
       }
     },
@@ -646,8 +1909,27 @@
         "values": {
           "name": "All sales order lines",
           "model_name": "x_sale_order_line",
-          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
-          "domain_force": "[]"
+          "group_ids": [
+            {
+              "op": "set",
+              "ids": [
+                {
+                  "$ref": "group_sales_manager"
+                }
+              ]
+            }
+          ],
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
         }
       }
     },
@@ -664,21 +1946,31 @@
         }
       }
     },
-    { "record": { "id": "automation_line_create", "model": "ir.automation", "values": { "key": "th_sales.line_create", "name": "Sales line defaults and price", "model_name": "x_sale_order_line", "trigger": "on_create", "action": "th_sales.line_sync" } } },
-    { "record": { "id": "automation_line_change", "model": "ir.automation", "values": { "key": "th_sales.line_change", "name": "Reapply price and tax when product, quantity, UoM, tax, price or discount change", "model_name": "x_sale_order_line", "trigger": "on_change_fields", "trigger_field_names": "x_product_id,x_qty,x_uom_id,x_tax_id,x_price_unit,x_discount", "action": "th_sales.line_sync" } } },
-    { "record": { "id": "lifecycle_sale_order", "model": "ir.lifecycle", "values": { "model": "x_sale_order", "state_field": "x_state", "initial_state": "draft", "locks": [{ "states": ["sale", "done"], "writable": [], "unlink": false, "frozen_children": ["x_line_ids"] }] } } },
     {
       "record": {
-        "id": "transition_order_confirm",
-        "model": "ir.transition",
-        "values": { "model": "x_sale_order", "key": "confirm", "name": "Confirm Sales Order", "from": ["draft", "sent"], "to": "sale", "already": "skip", "effects": [] }
+        "id": "automation_line_create",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_sales.line_create",
+          "name": "Sales line defaults and price",
+          "model_name": "x_sale_order_line",
+          "trigger": "on_create",
+          "action": "th_sales.line_sync"
+        }
       }
     },
     {
       "record": {
-        "id": "transition_order_cancel",
-        "model": "ir.transition",
-        "values": { "model": "x_sale_order", "key": "cancel", "name": "Cancel Sales Order", "from": ["draft", "sent", "sale"], "to": "cancel", "already": "skip", "effects": [] }
+        "id": "automation_line_change",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_sales.line_change",
+          "name": "Reapply price and tax when product, quantity, UoM, tax, price or discount change",
+          "model_name": "x_sale_order_line",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_product_id,x_qty,x_uom_id,x_tax_id,x_price_unit,x_discount",
+          "action": "th_sales.line_sync"
+        }
       }
     },
     {
@@ -736,7 +2028,9 @@
         "id": "sales",
         "name": "Sales",
         "sequence": 20,
-        "groups": ["th_sales.user"]
+        "groups": [
+          "th_sales.user"
+        ]
       }
     },
     {
@@ -746,8 +2040,15 @@
         "parent": "sales",
         "model": "x_sale_order",
         "sequence": 10,
-        "groups": ["th_sales.user"],
-        "viewTypes": ["list", "form", "kanban", "graph"]
+        "groups": [
+          "th_sales.user"
+        ],
+        "viewTypes": [
+          "list",
+          "form",
+          "kanban",
+          "graph"
+        ]
       }
     },
     {
@@ -756,7 +2057,9 @@
         "name": "Products & Pricing",
         "parent": "sales",
         "sequence": 20,
-        "groups": ["th_sales.user"]
+        "groups": [
+          "th_sales.user"
+        ]
       }
     },
     {
@@ -766,8 +2069,13 @@
         "parent": "sales_catalog",
         "model": "x_product_template",
         "sequence": 10,
-        "groups": ["th_sales.user"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.user"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -777,8 +2085,13 @@
         "parent": "sales_catalog",
         "model": "x_product",
         "sequence": 20,
-        "groups": ["th_sales.user"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.user"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -788,8 +2101,13 @@
         "parent": "sales_catalog",
         "model": "x_pricelist",
         "sequence": 30,
-        "groups": ["th_sales.user"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.user"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -799,8 +2117,13 @@
         "parent": "sales_catalog",
         "model": "x_uom",
         "sequence": 40,
-        "groups": ["th_sales.manager"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.manager"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -810,8 +2133,13 @@
         "parent": "sales_catalog",
         "model": "x_tax",
         "sequence": 50,
-        "groups": ["th_sales.manager"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.manager"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -822,12 +2150,42 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_date" } },
-            { "tag": "field", "attrs": { "name": "x_partner_id" } },
-            { "tag": "field", "attrs": { "name": "x_user_id" } },
-            { "tag": "field", "attrs": { "name": "x_amount_total" } },
-            { "tag": "field", "attrs": { "name": "x_state" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_date"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_partner_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_user_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_amount_total"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_state"
+              }
+            }
           ]
         }
       }
@@ -843,7 +2201,13 @@
             {
               "tag": "header",
               "children": [
-                { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
+                {
+                  "tag": "field",
+                  "attrs": {
+                    "name": "x_state",
+                    "widget": "statusbar"
+                  }
+                }
               ]
             },
             {
@@ -852,34 +2216,90 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
-                    { "tag": "field", "attrs": { "name": "x_date" } },
-                    { "tag": "field", "attrs": { "name": "x_user_id" } },
-                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
-                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_partner_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_date"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_user_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_currency_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_company_id"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Order Lines" },
+                  "attrs": {
+                    "string": "Order Lines"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_line_ids"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Totals" },
+                  "attrs": {
+                    "string": "Totals"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
-                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_amount_untaxed"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_amount_total"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Notes" },
+                  "attrs": {
+                    "string": "Notes"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_note" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_note"
+                      }
+                    }
                   ]
                 }
               ]
@@ -895,13 +2315,40 @@
         "type": "kanban",
         "arch": {
           "tag": "kanban",
-          "attrs": { "default_group_by": "x_state" },
+          "attrs": {
+            "default_group_by": "x_state"
+          },
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_partner_id" } },
-            { "tag": "field", "attrs": { "name": "x_amount_total" } },
-            { "tag": "field", "attrs": { "name": "x_date" } },
-            { "tag": "field", "attrs": { "name": "x_state" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_partner_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_amount_total"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_date"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_state"
+              }
+            }
           ]
         }
       }
@@ -913,10 +2360,24 @@
         "type": "graph",
         "arch": {
           "tag": "graph",
-          "attrs": { "type": "bar" },
+          "attrs": {
+            "type": "bar"
+          },
           "children": [
-            { "tag": "field", "attrs": { "name": "x_state", "type": "row" } },
-            { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_state",
+                "type": "row"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_amount_total",
+                "type": "measure"
+              }
+            }
           ]
         }
       }
@@ -929,17 +2390,72 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_product_id" } },
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_qty" } },
-            { "tag": "field", "attrs": { "name": "x_uom_id" } },
-            { "tag": "field", "attrs": { "name": "x_price_unit" } },
-            { "tag": "field", "attrs": { "name": "x_price_manual" } },
-            { "tag": "field", "attrs": { "name": "x_discount" } },
-            { "tag": "field", "attrs": { "name": "x_tax_id" } },
-            { "tag": "field", "attrs": { "name": "x_price_subtotal" } },
-            { "tag": "field", "attrs": { "name": "x_price_tax" } },
-            { "tag": "field", "attrs": { "name": "x_price_total" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_product_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_qty"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_uom_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_unit"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_manual"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_discount"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_tax_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_subtotal"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_tax"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_total"
+              }
+            }
           ]
         }
       }
@@ -952,12 +2468,42 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_type" } },
-            { "tag": "field", "attrs": { "name": "x_uom_id" } },
-            { "tag": "field", "attrs": { "name": "x_list_price" } },
-            { "tag": "field", "attrs": { "name": "x_tax_id" } },
-            { "tag": "field", "attrs": { "name": "x_active" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_type"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_uom_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_list_price"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_tax_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_active"
+              }
+            }
           ]
         }
       }
@@ -976,19 +2522,67 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_type" } },
-                    { "tag": "field", "attrs": { "name": "x_uom_id" } },
-                    { "tag": "field", "attrs": { "name": "x_list_price" } },
-                    { "tag": "field", "attrs": { "name": "x_standard_price" } },
-                    { "tag": "field", "attrs": { "name": "x_tax_id" } },
-                    { "tag": "field", "attrs": { "name": "x_active" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_type"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_uom_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_list_price"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_standard_price"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_tax_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_active"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "notebook",
                   "children": [
-                    { "tag": "page", "attrs": { "string": "Variants" }, "children": [{ "tag": "field", "attrs": { "name": "x_variant_ids" } }] }
+                    {
+                      "tag": "page",
+                      "attrs": {
+                        "string": "Variants"
+                      },
+                      "children": [
+                        {
+                          "tag": "field",
+                          "attrs": {
+                            "name": "x_variant_ids"
+                          }
+                        }
+                      ]
+                    }
                   ]
                 }
               ]
@@ -1005,12 +2599,42 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_sku" } },
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_variant_attrs" } },
-            { "tag": "field", "attrs": { "name": "x_uom_id" } },
-            { "tag": "field", "attrs": { "name": "x_effective_price" } },
-            { "tag": "field", "attrs": { "name": "x_tax_id" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_sku"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_variant_attrs"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_uom_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_effective_price"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_tax_id"
+              }
+            }
           ]
         }
       }
@@ -1029,15 +2653,60 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_template_id" } },
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_sku" } },
-                    { "tag": "field", "attrs": { "name": "x_variant_attrs" } },
-                    { "tag": "field", "attrs": { "name": "x_uom_id" } },
-                    { "tag": "field", "attrs": { "name": "x_tax_id" } },
-                    { "tag": "field", "attrs": { "name": "x_list_price" } },
-                    { "tag": "field", "attrs": { "name": "x_price_extra" } },
-                    { "tag": "field", "attrs": { "name": "x_effective_price" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_template_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_sku"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_variant_attrs"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_uom_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_tax_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_list_price"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_price_extra"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_effective_price"
+                      }
+                    }
                   ]
                 }
               ]
@@ -1054,10 +2723,30 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_currency_id" } },
-            { "tag": "field", "attrs": { "name": "x_discount_percent" } },
-            { "tag": "field", "attrs": { "name": "x_active" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_currency_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_discount_percent"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_active"
+              }
+            }
           ]
         }
       }
@@ -1076,16 +2765,49 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_currency_id" } },
-                    { "tag": "field", "attrs": { "name": "x_discount_percent" } },
-                    { "tag": "field", "attrs": { "name": "x_active" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_currency_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_discount_percent"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_active"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "notebook",
                   "children": [
-                    { "tag": "page", "attrs": { "string": "Rules" }, "children": [{ "tag": "field", "attrs": { "name": "x_item_ids" } }] }
+                    {
+                      "tag": "page",
+                      "attrs": {
+                        "string": "Rules"
+                      },
+                      "children": [
+                        {
+                          "tag": "field",
+                          "attrs": {
+                            "name": "x_item_ids"
+                          }
+                        }
+                      ]
+                    }
                   ]
                 }
               ]
@@ -1102,11 +2824,36 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_product_id" } },
-            { "tag": "field", "attrs": { "name": "x_min_qty" } },
-            { "tag": "field", "attrs": { "name": "x_compute_price" } },
-            { "tag": "field", "attrs": { "name": "x_fixed_price" } },
-            { "tag": "field", "attrs": { "name": "x_percent_discount" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_product_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_min_qty"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_compute_price"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_fixed_price"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_percent_discount"
+              }
+            }
           ]
         }
       }
@@ -1119,11 +2866,36 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_category" } },
-            { "tag": "field", "attrs": { "name": "x_factor" } },
-            { "tag": "field", "attrs": { "name": "x_rounding" } },
-            { "tag": "field", "attrs": { "name": "x_active" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_category"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_factor"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_rounding"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_active"
+              }
+            }
           ]
         }
       }
@@ -1136,12 +2908,772 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_type_tax_use" } },
-            { "tag": "field", "attrs": { "name": "x_amount" } },
-            { "tag": "field", "attrs": { "name": "x_price_include" } },
-            { "tag": "field", "attrs": { "name": "x_active" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_type_tax_use"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_amount"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_price_include"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_active"
+              }
+            }
           ]
+        }
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_delivery",
+        "description": "Sales Delivery"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_name",
+        "type": "char",
+        "label": "Delivery No.",
+        "required": true,
+        "defaultExpr": "'New'"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_order_id",
+        "type": "many2one",
+        "label": "Sales Order",
+        "required": true,
+        "comodel": "x_sale_order"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "label": "Customer",
+        "required": true,
+        "comodel": "res.partner"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_date",
+        "type": "date",
+        "label": "Delivery Date"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "defaultExpr": "'draft'",
+        "selection": [
+          [
+            "draft",
+            "Draft"
+          ],
+          [
+            "done",
+            "Done"
+          ],
+          [
+            "cancel",
+            "Cancelled"
+          ]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_company_id",
+        "type": "many2one",
+        "label": "Company",
+        "defaultExpr": "company.id",
+        "comodel": "res.company"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_sale_delivery",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_delivery_line",
+        "description": "Sales Delivery Line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_delivery_id",
+        "type": "many2one",
+        "label": "Delivery",
+        "required": true,
+        "onDelete": "cascade",
+        "comodel": "x_sale_delivery"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_order_line_id",
+        "type": "many2one",
+        "label": "Order Line",
+        "comodel": "x_sale_order_line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_product_id",
+        "type": "many2one",
+        "label": "Product",
+        "comodel": "x_product"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_qty",
+        "type": "float",
+        "label": "Quantity",
+        "defaultExpr": "1"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_uom_id",
+        "type": "many2one",
+        "label": "UoM",
+        "comodel": "x_uom"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "label": "Company",
+        "defaultExpr": "company.id",
+        "comodel": "res.company"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_delivery",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "label": "Lines",
+        "inverseName": "x_delivery_id",
+        "comodel": "x_sale_delivery_line"
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_invoice",
+        "description": "Sales Invoice"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_name",
+        "type": "char",
+        "label": "Invoice No.",
+        "required": true,
+        "defaultExpr": "'New'"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_order_id",
+        "type": "many2one",
+        "label": "Sales Order",
+        "required": true,
+        "comodel": "x_sale_order"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_partner_id",
+        "type": "many2one",
+        "label": "Customer",
+        "required": true,
+        "comodel": "res.partner"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_date",
+        "type": "date",
+        "label": "Invoice Date"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_state",
+        "type": "selection",
+        "label": "Status",
+        "defaultExpr": "'draft'",
+        "selection": [
+          [
+            "draft",
+            "Draft"
+          ],
+          [
+            "posted",
+            "Posted"
+          ],
+          [
+            "cancel",
+            "Cancelled"
+          ]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_company_id",
+        "type": "many2one",
+        "label": "Company",
+        "defaultExpr": "company.id",
+        "comodel": "res.company"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_untaxed",
+        "type": "float",
+        "label": "Untaxed Amount",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_tax",
+        "type": "float",
+        "label": "Tax Amount",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_total",
+        "type": "float",
+        "label": "Total",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_sale_invoice",
+        "field": "x_name"
+      }
+    },
+    {
+      "model": {
+        "name": "x_sale_invoice_line",
+        "description": "Sales Invoice Line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_invoice_id",
+        "type": "many2one",
+        "label": "Invoice",
+        "required": true,
+        "onDelete": "cascade",
+        "comodel": "x_sale_invoice"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_order_line_id",
+        "type": "many2one",
+        "label": "Order Line",
+        "comodel": "x_sale_order_line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_product_id",
+        "type": "many2one",
+        "label": "Product",
+        "comodel": "x_product"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_name",
+        "type": "char",
+        "label": "Description",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_qty",
+        "type": "float",
+        "label": "Quantity",
+        "defaultExpr": "1"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_price_unit",
+        "type": "float",
+        "label": "Unit Price",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_discount",
+        "type": "float",
+        "label": "Discount (%)",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_tax_rate",
+        "type": "float",
+        "label": "Tax Rate (%)",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_price_include",
+        "type": "boolean",
+        "label": "Price Includes Tax",
+        "defaultExpr": "false"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_subtotal",
+        "type": "float",
+        "label": "Subtotal",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_tax_amount",
+        "type": "float",
+        "label": "Tax",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_total",
+        "type": "float",
+        "label": "Total",
+        "defaultExpr": "0"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice_line",
+        "name": "x_company_id",
+        "type": "many2one",
+        "label": "Company",
+        "defaultExpr": "company.id",
+        "comodel": "res.company"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_line_ids",
+        "type": "one2many",
+        "label": "Lines",
+        "inverseName": "x_invoice_id",
+        "comodel": "x_sale_invoice_line"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_signed_by",
+        "type": "char",
+        "label": "Signed By"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_signed_at",
+        "type": "datetime",
+        "label": "Signed At"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_signature",
+        "type": "text",
+        "label": "Signature"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_delivery_id",
+        "type": "many2one",
+        "label": "Delivery",
+        "comodel": "x_sale_delivery"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_invoice_id",
+        "type": "many2one",
+        "label": "Invoice",
+        "comodel": "x_sale_invoice"
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_sale_order",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_sale_order",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": [
+                "sale",
+                "done"
+              ],
+              "writable": [
+                "x_delivery_id",
+                "x_invoice_id"
+              ],
+              "unlink": false,
+              "frozen_children": [
+                "x_line_ids"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_order_confirm",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_sale_order",
+          "key": "confirm",
+          "name": "Confirm Sales Order",
+          "from": [
+            "draft",
+            "sent"
+          ],
+          "to": "sale",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_order_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_sale_order",
+          "key": "cancel",
+          "name": "Cancel Sales Order",
+          "from": [
+            "draft",
+            "sent",
+            "sale"
+          ],
+          "to": "cancel",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_delivery_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.delivery.user",
+          "model_name": "x_sale_delivery",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_delivery_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.delivery_line.user",
+          "model_name": "x_sale_delivery_line",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_invoice_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.invoice.user",
+          "model_name": "x_sale_invoice",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_invoice_line_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.invoice_line.user",
+          "model_name": "x_sale_invoice_line",
+          "group_id": {
+            "$ref": "group_sales_user"
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_delivery_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "th_sales.delivery.company",
+          "model_name": "x_sale_delivery",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_delivery_line_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "th_sales.delivery_line.company",
+          "model_name": "x_sale_delivery_line",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "th_sales.invoice.company",
+          "model_name": "x_sale_invoice",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_line_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "th_sales.invoice_line.company",
+          "model_name": "x_sale_invoice_line",
+          "domain_force": {
+            "$jsonText": [
+              [
+                "x_company_id",
+                "in",
+                {
+                  "$ctx": "company_ids"
+                }
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_portal_accept",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.portal_accept",
+          "name": "Portal Accept",
+          "model_name": "x_sale_order",
+          "type": "transition",
+          "transition": "confirm",
+          "code": "env.model('x_sale_order').write(records.ids, { x_state: 'sale', x_signed_at: now() });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_create_delivery",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.create_delivery",
+          "name": "Create Delivery",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_delivery_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating a delivery');\n  if (r.x_delivery_id) raise('Delivery already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_uom_id'] });\n  const dids = env.model('x_sale_delivery').create({ x_name: 'DO/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const did = dids[0];\n  for (const l of lines) {\n    env.model('x_sale_delivery_line').create({ x_delivery_id: did, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_uom_id: l.x_uom_id || false, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_delivery_id: did });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_delivery_validate",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.delivery_validate",
+          "name": "Validate Delivery",
+          "model_name": "x_sale_delivery",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft deliveries can be validated');\n  env.model('x_sale_delivery').write([r.id], { x_state: 'done' });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_create_invoice",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.create_invoice",
+          "name": "Create Invoice",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id', 'x_amount_untaxed', 'x_amount_tax', 'x_amount_total'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_price_subtotal', 'x_price_tax', 'x_price_total'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_amount_untaxed: r.x_amount_untaxed, x_amount_tax: r.x_amount_tax, x_amount_total: r.x_amount_total });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_subtotal: l.x_price_subtotal, x_tax_amount: l.x_price_tax, x_total: l.x_price_total, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_invoice_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.invoice_post",
+          "name": "Post Invoice",
+          "model_name": "x_sale_invoice",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_invoice').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft invoices can be posted');\n  env.model('x_sale_invoice').write([r.id], { x_state: 'posted' });\n}"
         }
       }
     }
