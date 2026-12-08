@@ -220,13 +220,18 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     expect(byCode['1130']?.x_debit).toBeCloseTo(0, 2);
     expect(byCode['1130']?.x_credit).toBeCloseTo(400, 2);
 
+    // Delivered qty flows back from the done delivery to the order line (D2, computed, no write)
+    const [so1Line] = await salesEnv.model('x_sale_order_line').searchRead([['x_order_id', '=', so1]], ['x_qty_delivered']);
+    expect(so1Line?.x_qty_delivered).toBeCloseTo(4, 4);
+
     // Invoice created after delivery is still the normal draft path
     await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [so1] });
     const [so1Inv] = await salesEnv.model('x_sale_order').browse(so1).read(['x_invoice_id']);
     const inv1 = oneId(so1Inv?.x_invoice_id);
     expect(inv1).toBeGreaterThan(0);
-    const [invLine] = await salesEnv.model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', inv1]], ['x_qty']);
+    const [invLine] = await salesEnv.model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', inv1]], ['x_qty', 'x_qty_delivered']);
     expect(invLine?.x_qty).toBeCloseTo(4, 4);
+    expect(invLine?.x_qty_delivered).toBeCloseTo(4, 4);
   });
 
   it('negative stock blocks validation: delivery stays draft and no COGS is posted', async () => {
@@ -246,11 +251,89 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     const [p2Row] = await salesEnv.model('x_stock_picking').browse(oneId(d2Row?.x_picking_id)).read(['x_state']);
     expect(p2Row?.x_state).toBe('draft');
 
+    // Nothing delivered yet: order line delivered qty stays 0
+    const [so2Line] = await salesEnv.model('x_sale_order_line').searchRead([['x_order_id', '=', so2]], ['x_qty_delivered']);
+    expect(so2Line?.x_qty_delivered).toBeCloseTo(0, 4);
+
     const q = await quantOnStock();
     expect(q?.x_qty).toBeCloseTo(6, 4);
     expect(q?.x_value).toBeCloseTo(600, 2);
 
     const cogsMoves = await su.model('x_move').search([['x_ref', '=', 'COGS QT-BR-002']]);
     expect(cogsMoves.ids).toHaveLength(0);
+  });
+
+  it('syncs a draft delivery line edit to its stock move, refuses over-delivery, then posts COGS 300 and flows delivered qty back', async () => {
+    // 6 on hand; order 3
+    const so3 = await confirmOrder('QT-BR-003', 3);
+    const [so3Row] = await salesEnv.model('x_sale_order').browse(so3).read(['x_delivery_id']);
+    const d3 = oneId(so3Row?.x_delivery_id);
+    const [d3Line] = await salesEnv.model('x_sale_delivery_line').searchRead([['x_delivery_id', '=', d3]], ['id', 'x_move_id']);
+    const line3 = oneId(d3Line?.id);
+    const move3 = oneId(d3Line?.x_move_id);
+    expect(move3).toBeGreaterThan(0);
+
+    // Draft edit to 5: the stock move follows to 5, validation is refused (5 > ordered 3)
+    await salesEnv.model('x_sale_delivery_line').browse(line3).write({ x_qty: 5 });
+    const [mv5] = await salesEnv.model('x_stock_move').searchRead([['id', '=', move3]], ['x_qty']);
+    expect(mv5?.x_qty).toBeCloseTo(5, 4);
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d3] }),
+    ).rejects.toThrow(/exceeds the ordered quantity/i);
+    const [d3Draft] = await salesEnv.model('x_sale_delivery').browse(d3).read(['x_state']);
+    expect(d3Draft?.x_state).toBe('draft');
+
+    // Back to 3: validates; COGS 300 at AVCO 100; delivered qty 3 on order line and invoice line
+    await salesEnv.model('x_sale_delivery_line').browse(line3).write({ x_qty: 3 });
+    await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d3] });
+
+    const [d3Done] = await salesEnv.model('x_sale_delivery').browse(d3).read(['x_state', 'x_gl_move_id']);
+    expect(d3Done?.x_state).toBe('done');
+    const gl3 = oneId(d3Done?.x_gl_move_id);
+    expect(gl3).toBeGreaterThan(0);
+    const glLines3 = await su.model('x_move_line').searchRead([['x_move_id', '=', gl3]], ['x_debit', 'x_credit']);
+    const debit3 = glLines3.reduce((sum, l) => sum + Number(l.x_debit ?? 0), 0);
+    const credit3 = glLines3.reduce((sum, l) => sum + Number(l.x_credit ?? 0), 0);
+    expect(debit3).toBeCloseTo(300, 2);
+    expect(credit3).toBeCloseTo(300, 2);
+
+    const q3 = await quantOnStock();
+    expect(q3?.x_qty).toBeCloseTo(3, 4);
+    expect(q3?.x_value).toBeCloseTo(300, 2);
+
+    const [so3Line] = await salesEnv.model('x_sale_order_line').searchRead([['x_order_id', '=', so3]], ['x_qty_delivered']);
+    expect(so3Line?.x_qty_delivered).toBeCloseTo(3, 4);
+
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [so3] });
+    const [so3Inv] = await salesEnv.model('x_sale_order').browse(so3).read(['x_invoice_id']);
+    const [inv3Line] = await salesEnv.model('x_sale_invoice_line').searchRead(
+      [['x_invoice_id', '=', oneId(so3Inv?.x_invoice_id)]],
+      ['x_qty', 'x_qty_delivered'],
+    );
+    expect(inv3Line?.x_qty).toBeCloseTo(3, 4);
+    expect(inv3Line?.x_qty_delivered).toBeCloseTo(3, 4);
+  });
+
+  it('refuses to cancel a sales order whose delivery is already done', async () => {
+    const [so1Id] = (await su.model('x_sale_order').search([['x_name', '=', 'QT-BR-001']], { limit: 1 })).ids;
+    expect(so1Id).toBeGreaterThan(0);
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [so1Id!] }),
+    ).rejects.toThrow(/delivery is already done/i);
+    const [so1Row] = await salesEnv.model('x_sale_order').browse(so1Id!).read(['x_state']);
+    expect(so1Row?.x_state).toBe('sale');
+
+    // A draft order (no delivery yet) can still be cancelled
+    const [draftSo] = (await salesEnv.model('x_sale_order').create({
+      x_name: 'QT-BR-DRAFT',
+      x_partner_id: partnerId,
+      x_user_id: salesUid,
+      ...(currencyId ? { x_currency_id: currencyId } : {}),
+      x_company_id: companyId,
+      x_line_ids: [{ op: 'create', values: { x_product_id: productId, x_name: 'Bridge Widget', x_qty: 1, x_uom_id: uomUnitId, x_price_unit: 250, x_company_id: companyId } }],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [draftSo!] });
+    const [draftRow] = await salesEnv.model('x_sale_order').browse(draftSo!).read(['x_state']);
+    expect(draftRow?.x_state).toBe('cancel');
   });
 });
