@@ -832,6 +832,74 @@
     },
     {
       "record": {
+        "id": "lifecycle_purchase_receipt",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_purchase_receipt",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["done", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_receipt_validate",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_receipt",
+          "key": "validate",
+          "name": "Validate Receipt",
+          "from": ["draft"],
+          "to": "done",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_purchase_bill",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_purchase_bill",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["posted", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_bill_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_purchase_bill",
+          "key": "post",
+          "name": "Post Vendor Bill",
+          "from": ["draft"],
+          "to": "posted",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
         "id": "access_po_user",
         "model": "ir.model.access",
         "values": {
@@ -1314,14 +1382,40 @@
     },
     {
       "record": {
+        "id": "action_receipt_validate_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_validate_check",
+          "name": "Validate Receipt Check",
+          "model_name": "x_purchase_receipt",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft receipts can be validated');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.x_order_id]], { fields: ['id', 'x_qty'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', r.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty_ordered', 'x_qty_received'] });\n  for (const rl of recLines) {\n    if (rl.x_qty_received < 0) raise('Received qty cannot be negative for: ' + rl.x_name);\n    if (rl.x_qty_received > rl.x_qty_ordered) raise('Over-receipt: received qty exceeds ordered qty for: ' + rl.x_name);\n    if (rl.x_order_line_id) {\n      for (const pl of poLines) {\n        if (pl.id == rl.x_order_line_id && rl.x_qty_received > pl.x_qty) {\n          raise('Over-receipt: received qty exceeds PO qty for: ' + rl.x_name);\n        }\n      }\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_receipt_validate_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_validate_transition",
+          "name": "Validate Receipt Transition",
+          "model_name": "x_purchase_receipt",
+          "type": "transition",
+          "transition": "validate"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_receipt_validate",
         "model": "ir.actions.server",
         "values": {
           "key": "th_purchasing.receipt_validate",
           "name": "Validate Receipt",
           "model_name": "x_purchase_receipt",
-          "type": "script",
-          "code": "const rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft receipts can be validated');\n  env.model('x_purchase_receipt').write([r.id], { x_state: 'done' });\n}"
+          "type": "multi",
+          "child_keys": "th_purchasing.receipt_validate_check,th_purchasing.receipt_validate_transition"
         }
       }
     },
@@ -1371,7 +1465,7 @@
           "name": "Check 3-Way Match",
           "model_name": "x_purchase_bill",
           "type": "script",
-          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit'] });\n  let mismatch = '';\n  if (billLines.length == 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    if (!bl.x_order_line_id) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    if (bl.x_qty > recLine.x_qty_received) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (bl.x_price_unit != poLine.x_price_unit) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length == 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    if (!bl.x_order_line_id) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    if (bl.x_qty > poLine.x_qty) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (bl.x_qty > recLine.x_qty_received) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (bl.x_price_unit != poLine.x_price_unit) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (bl.x_tax_rate != poLine.x_tax_rate) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
         }
       }
     },
@@ -1389,14 +1483,40 @@
     },
     {
       "record": {
+        "id": "action_bill_post_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_post_check",
+          "name": "Post Bill 3-Way Match Check",
+          "model_name": "x_purchase_bill",
+          "type": "script",
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  if (b.x_state != 'draft') raise('Only draft bills can be posted');\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) raise('3-way match failed: no goods receipt linked to PO');\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') raise('3-way match failed: goods receipt must be validated first');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (billLines.length == 0) raise('3-way match failed: bill has no lines');\n  for (const bl of billLines) {\n    if (!bl.x_order_line_id) raise('3-way match failed: bill line missing PO line link');\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) raise('3-way match failed: missing PO or receipt line');\n    if (bl.x_qty > poLine.x_qty) raise('3-way match failed: billed qty exceeds PO ordered qty');\n    if (bl.x_qty > recLine.x_qty_received) raise('3-way match failed: billed qty exceeds received qty');\n    if (bl.x_price_unit != poLine.x_price_unit) raise('3-way match failed: billed unit price differs from PO');\n    if (bl.x_tax_rate != poLine.x_tax_rate) raise('3-way match failed: billed VAT rate differs from PO');\n  }\n  env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_post_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_post_transition",
+          "name": "Post Bill Transition",
+          "model_name": "x_purchase_bill",
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_bill_post",
         "model": "ir.actions.server",
         "values": {
           "key": "th_purchasing.bill_post",
           "name": "Post Bill",
           "model_name": "x_purchase_bill",
-          "type": "script",
-          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  if (b.x_state != 'draft') raise('Only draft bills can be posted');\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) raise('3-way match failed: no goods receipt linked to PO');\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') raise('3-way match failed: goods receipt must be validated first');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit'] });\n  if (billLines.length == 0) raise('3-way match failed: bill has no lines');\n  for (const bl of billLines) {\n    if (!bl.x_order_line_id) raise('3-way match failed: bill line missing PO line link');\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) raise('3-way match failed: missing PO or receipt line');\n    if (bl.x_qty > recLine.x_qty_received) raise('3-way match failed: billed qty exceeds received qty');\n    if (bl.x_price_unit != poLine.x_price_unit) raise('3-way match failed: billed unit price differs from PO');\n  }\n  env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match', x_state: 'posted' });\n}"
+          "type": "multi",
+          "child_keys": "th_purchasing.bill_post_check,th_purchasing.bill_post_transition"
         }
       }
     },
