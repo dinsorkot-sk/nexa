@@ -60,7 +60,8 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       expect(result.created.menus).toBeGreaterThan(0);
       expect(result.created.views).toBeGreaterThan(0);
     }
-  }, 240_000);
+  // 754 total steps across the 5 packs (~192s locally, ~246s on loaded CI runners) because each schema step reloads the registry.
+  }, 480_000);
 
   it('re-applies an official Thai pack idempotently', async () => {
     const freshEnv = async () => handle.env({ uid: 1 });
