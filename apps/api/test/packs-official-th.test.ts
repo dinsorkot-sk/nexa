@@ -6,6 +6,7 @@ import { PacksService } from '../src/engine/packs.service';
 
 const OFFICIAL_TH_PACKS = [
   'th_accounting',
+  'th_product',
   'th_sales',
   'th_crm',
   'th_purchasing',
@@ -57,7 +58,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       expect(result.created.models).toBeGreaterThan(0);
       expect(result.created.fields).toBeGreaterThan(0);
       expect(result.created.records).toBeGreaterThan(0);
-      expect(result.created.menus).toBeGreaterThan(0);
+      if (name !== 'th_product') expect(result.created.menus).toBeGreaterThan(0);
       expect(result.created.views).toBeGreaterThan(0);
     }
   // 754 total steps across the 5 packs (~192s locally, ~246s on loaded CI runners) because each schema step reloads the registry.
