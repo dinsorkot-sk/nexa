@@ -1,0 +1,215 @@
+import 'reflect-metadata';
+import { ConfigParameterService, ServerActionService, type Env, type TenantHandle } from '@nexa/engine';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EngineService } from '../src/engine/engine.service';
+import { PacksService } from '../src/engine/packs.service';
+
+// V06-T5: confirmed PO -> incoming receipt -> validated receipt (stock in at PO price, GR/IR)
+// -> vendor bill (GR/IR cleared at receipt value, price variance, AP). No stock revaluation on the bill.
+describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }, () => {
+  const TENANT = `purch_bridge_${Date.now().toString(36)}`;
+  const TENANT_DEP = `${TENANT}_dep`;
+  let engine: EngineService;
+  let packs: PacksService;
+  let handle: TenantHandle;
+  let su: Env;
+  let companyId: number;
+  let depCompanyId: number;
+  let buyerId: number;
+  let buyerEnv: Env;
+  let vendorId: number;
+  let currencyId: number | undefined;
+  let uomUnitId: number;
+  let productId: number;
+  let locStock: number;
+
+  // many2one reads come back as [id, name] or as a bare id depending on the path
+  const oneId = (v: unknown): number => Number(Array.isArray(v) ? v[0] : v);
+
+  beforeAll(async () => {
+    vi.stubEnv('NEXA_DB', 'pglite');
+    vi.stubEnv('NEXA_DATA_DIR', ':memory:');
+    vi.stubEnv('NEXA_TENANTS', `${TENANT},${TENANT_DEP}`);
+    vi.stubEnv('NEXA_MODULES', 'base');
+
+    engine = new EngineService();
+    packs = new PacksService();
+    handle = await engine.tenant(TENANT);
+    su = handle.env({ uid: 1 });
+
+    [companyId] = (await su.model('res.company').search([], { limit: 1, order: 'id' })).ids;
+    const [thbId] = (await su.model('res.currency').search([['name', '=', 'THB']], { limit: 1 })).ids;
+    if (thbId) {
+      await su.model('res.company').browse(companyId!).write({ currency_id: thbId });
+      currencyId = thbId;
+    }
+
+    const freshEnv = async () => handle.env({ uid: 1 });
+    for (const name of ['th_accounting', 'th_product', 'th_inventory', 'th_purchasing'] as const) {
+      await packs.apply(handle, freshEnv, await packs.load(name), { company: companyId! });
+    }
+
+    const [purchGroupId] = (await su.model('res.groups').search([['code', '=', 'th_purchasing.user']], { limit: 1 })).ids;
+    expect(purchGroupId).toBeGreaterThan(0);
+    [buyerId] = (await su.model('res.users').create({
+      name: 'Buyer Bridge',
+      login: 'bridge.buyer@nexa.test',
+      company_id: companyId,
+      company_ids: [companyId!],
+      group_ids: [{ op: 'set', ids: [purchGroupId!] }],
+    })).ids;
+    buyerEnv = handle.env({ uid: buyerId!, companyIds: [companyId!] });
+
+    const locs = await su.model('x_stock_location').searchRead([['x_company_id', '=', companyId]], ['id', 'x_usage']);
+    locStock = locs.find((l) => l.x_usage === 'internal')!.id as number;
+
+    [uomUnitId] = (await su.model('x_uom').search([], { limit: 1 })).ids;
+    const [tmplId] = (await su.model('x_product_template').create({
+      x_name: 'Bridge Widget',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_type: 'product',
+      x_company_id: companyId,
+    })).ids;
+    [productId] = (await su.model('x_product').create({
+      x_name: 'Bridge Widget',
+      x_sku: 'BRG-WDG',
+      x_template_id: tmplId,
+      x_company_id: companyId,
+    })).ids;
+
+    [vendorId] = (await su.model('res.partner').create({ name: 'Bridge Vendor Co.' })).ids;
+  }, 360_000);
+
+  afterAll(async () => {
+    await engine?.onApplicationShutdown();
+    vi.unstubAllEnvs();
+  });
+
+  async function quantOnStock() {
+    // fresh env per read: a cached env can return the pre-validation quant
+    const [q] = await handle.env({ uid: 1 }).model('x_stock_quant').searchRead(
+      [['x_product_id', '=', productId], ['x_location_id', '=', locStock]],
+      ['x_qty', 'x_value', 'x_avg_cost'],
+    );
+    return q;
+  }
+
+  async function glLinesByCode(moveId: number) {
+    const accounts = await su.model('x_account').searchRead([['x_company_id', '=', companyId]], ['id', 'x_code']);
+    const codeById = new Map(accounts.map((a) => [a.id as number, String(a.x_code)]));
+    const lines = await su.model('x_move_line').searchRead([['x_move_id', '=', moveId]], ['x_account_id', 'x_debit', 'x_credit']);
+    return { count: lines.length, byCode: Object.fromEntries(lines.map((l) => [codeById.get(oneId(l.x_account_id)), l])) };
+  }
+
+  it('rejects th_purchasing when installed th_inventory is older than 2.0.0', async () => {
+    const depHandle = await engine.tenant(TENANT_DEP);
+    const depEnv = depHandle.env({ uid: 1 });
+    [depCompanyId] = (await depEnv.model('res.company').search([], { limit: 1, order: 'id' })).ids;
+    const freshDep = async () => depHandle.env({ uid: 1 });
+    for (const name of ['th_accounting', 'th_product'] as const) {
+      await packs.apply(depHandle, freshDep, await packs.load(name), { company: depCompanyId! });
+    }
+    await new ConfigParameterService(depEnv).set('pack.th_inventory.version', '1.9.0');
+    await expect(
+      packs.apply(depHandle, freshDep, await packs.load('th_purchasing'), { company: depCompanyId! }),
+    ).rejects.toThrow(/requires th_inventory >= 2\.0\.0 \(installed 1\.9\.0\)/);
+  });
+
+  it('PO 10 @ 100 -> receipt stock 1000 + GR/IR 1000; bill 10 @ 105 -> GR/IR 1000, variance 50, AP 1050, no revaluation', async () => {
+    const [poId] = (await buyerEnv.model('x_purchase_order').create({
+      x_name: 'PO-BR-001',
+      x_partner_id: vendorId,
+      x_user_id: buyerId,
+      ...(currencyId ? { x_currency_id: currencyId } : {}),
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: productId,
+          x_name: 'Bridge Widget',
+          x_product_sku: 'BRG-WDG',
+          x_qty: 10,
+          x_price_unit: 100,
+          x_tax_rate: 0,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+
+    // 1. Confirm PO -> incoming receipt and picking are created automatically
+    await new ServerActionService(buyerEnv).run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [poId!] });
+    const [po] = await buyerEnv.model('x_purchase_order').browse(poId!).read(['x_state', 'x_receipt_id']);
+    expect(po?.x_state).toBe('purchase');
+    const recId = oneId(po?.x_receipt_id);
+    expect(recId).toBeGreaterThan(0);
+
+    const [rec] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_state', 'x_picking_id']);
+    expect(rec?.x_state).toBe('draft');
+    const pickId = oneId(rec?.x_picking_id);
+    expect(pickId).toBeGreaterThan(0);
+    const [pick] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_picking_type', 'x_state']);
+    expect(pick?.x_picking_type).toBe('incoming');
+    expect(pick?.x_state).toBe('draft');
+    const [inMove] = await buyerEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pickId]], ['x_qty', 'x_price_unit']);
+    expect(inMove?.x_qty).toBeCloseTo(10, 4);
+    expect(inMove?.x_price_unit).toBeCloseTo(100, 4);
+    expect(await quantOnStock()).toBeUndefined();
+
+    // 2. Validate receipt -> stock in at PO price 100, GR/IR credit 1000
+    await new ServerActionService(buyerEnv).run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [recId] });
+    const [recDone] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_state', 'x_gl_move_id']);
+    expect(recDone?.x_state).toBe('done');
+    const [pickDone] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_state']);
+    expect(pickDone?.x_state).toBe('done');
+
+    const q1 = await quantOnStock();
+    expect(q1?.x_qty).toBeCloseTo(10, 4);
+    expect(q1?.x_value).toBeCloseTo(1000, 2);
+    expect(q1?.x_avg_cost).toBeCloseTo(100, 4);
+
+    const recGl = oneId(recDone?.x_gl_move_id);
+    expect(recGl).toBeGreaterThan(0);
+    const rg = await glLinesByCode(recGl);
+    expect(rg.count).toBe(2);
+    expect(rg.byCode['1130']?.x_debit).toBeCloseTo(1000, 2);
+    expect(rg.byCode['1130']?.x_credit).toBeCloseTo(0, 2);
+    expect(rg.byCode['2110']?.x_debit).toBeCloseTo(0, 2);
+    expect(rg.byCode['2110']?.x_credit).toBeCloseTo(1000, 2);
+
+    // 3. Vendor bill at 105 (5% above PO): 3-way match passes, price difference goes to variance
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId!] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId!).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    expect(billId).toBeGreaterThan(0);
+    const [billLineId] = (await buyerEnv.model('x_purchase_bill_line').search([['x_bill_id', '=', billId]])).ids;
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_price_unit: 105 });
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId] });
+    const [matched] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_match_status']);
+    expect(matched?.x_match_status).toBe('matched');
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+    const [billDone] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_state', 'x_gl_move_id', 'x_amount_total']);
+    expect(billDone?.x_state).toBe('posted');
+    expect(billDone?.x_amount_total).toBeCloseTo(1050, 2);
+
+    const billGl = oneId(billDone?.x_gl_move_id);
+    expect(billGl).toBeGreaterThan(0);
+    const bg = await glLinesByCode(billGl);
+    expect(bg.count).toBe(3);
+    expect(bg.byCode['2110']?.x_debit).toBeCloseTo(1000, 2);
+    expect(bg.byCode['2110']?.x_credit).toBeCloseTo(0, 2);
+    expect(bg.byCode['5110']?.x_debit).toBeCloseTo(50, 2);
+    expect(bg.byCode['5110']?.x_credit).toBeCloseTo(0, 2);
+    expect(bg.byCode['2100']?.x_credit).toBeCloseTo(1050, 2);
+    expect(bg.byCode['2100']?.x_debit).toBeCloseTo(0, 2);
+    expect(bg.byCode['1130']).toBeUndefined();
+
+    // No stock revaluation: quant value and AVCO are unchanged by the bill
+    const q2 = await quantOnStock();
+    expect(q2?.x_qty).toBeCloseTo(10, 4);
+    expect(q2?.x_value).toBeCloseTo(1000, 2);
+    expect(q2?.x_avg_cost).toBeCloseTo(100, 4);
+  });
+});
