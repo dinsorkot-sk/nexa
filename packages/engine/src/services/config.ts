@@ -306,8 +306,10 @@ export async function checkAutomationRecords(records: Recordset): Promise<void> 
   const rows = await tenantDriver(env).query<{
     key: string; model_name: string; trigger: AutomationTrigger; trigger_field_names: string | null; filter_pre_domain: string | null;
     filter_domain: string | null; action: string; date_field: string | null; delay_minutes: number | null; active: boolean | null;
+    run_as: 'caller' | 'system' | null; elevated_models: string | null;
   }>({
-    text: `SELECT key, model_name, trigger, trigger_field_names, filter_pre_domain, filter_domain, action, date_field, delay_minutes, active
+    text: `SELECT key, model_name, trigger, trigger_field_names, filter_pre_domain, filter_domain, action, date_field, delay_minutes, active,
+        run_as, elevated_models
       FROM ir_automation WHERE id = ANY($1) ORDER BY id`,
     params: [[...records.ids]],
   });
@@ -315,9 +317,11 @@ export async function checkAutomationRecords(records: Recordset): Promise<void> 
     const fields = (row.trigger_field_names ?? '').split(',').map((f) => f.trim()).filter(Boolean);
     const filterPre = parseDomain(row.filter_pre_domain, 'Pre-update filter');
     const filter = parseDomain(row.filter_domain, 'Filter');
+    const elevated = parseElevatedModels(row.elevated_models, row.key);
     await new AutomationRuleService(env).define({
       key: row.key, model: row.model_name, trigger: row.trigger, action: row.action, enabled: row.active ?? false,
-      delayMinutes: row.delay_minutes ?? 0,
+      delayMinutes: row.delay_minutes ?? 0, runAs: row.run_as ?? 'caller',
+      ...(elevated ? { elevatedModels: elevated } : {}),
       ...(fields.length ? { fields } : {}),
       ...(filterPre ? { filterPre } : {}),
       ...(filter ? { filter } : {}),
@@ -352,6 +356,18 @@ function parseArgsJson(text: string | null, key: string): string[] | undefined {
   return value as string[];
 }
 
+/** elevated_models of an ir.automation record: a JSON list of model names (absent when empty). */
+function parseElevatedModels(text: string | null, key: string): string[] | undefined {
+  if (text === null || text.trim() === '') return undefined;
+  if (text.length > MAX_VALUES_JSON) throw new ValidationError(`Elevated models of automation '${key}' are too long`);
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new ValidationError(`Elevated models of automation '${key}' must be a JSON list`); }
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
+    throw new ValidationError(`Elevated models of automation '${key}' must be a list of model names`);
+  }
+  return value.length ? (value as string[]) : undefined;
+}
+
 function parseRef(value: string | null): string | number | undefined {
   if (!value || !value.trim()) return undefined;
   const trimmed = value.trim();
@@ -370,10 +386,11 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
     target_model: string | null; message: string | null; child_keys: string | null; code: string | null; active: boolean | null;
     lines_field: string | null; lines_source: string | null; lines_values_json: string | null; then_transition: string | null; method: string | null; args_json: string | null; transition: string | null; match_rule: string | null;
     webhook_destination: string | null; template_ref: string | null; report_ref: string | null; report_format: 'html' | 'pdf' | null;
+    automation_only: boolean | null;
   }>({
     text: `SELECT key, name, model_name, type, values_json, target_model, message, child_keys, code, active,
         lines_field, lines_source, lines_values_json, then_transition, method, args_json, transition, match_rule,
-        webhook_destination, template_ref, report_ref, report_format
+        webhook_destination, template_ref, report_ref, report_format, automation_only
       FROM ir_actions_server WHERE id = ANY($1) ORDER BY id`,
     params: [[...records.ids]],
   });
@@ -406,6 +423,7 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
       ...(templateRef !== undefined ? { templateRef } : {}),
       ...(reportRef !== undefined ? { reportRef } : {}),
       ...(row.report_format ? { reportFormat: row.report_format } : {}),
+      ...(row.automation_only ? { automationOnly: true } : {}),
     });
   }
 }
@@ -524,10 +542,10 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
   if (registered(env, 'ir.automation')) {
     const rules = await db.query<{
       key: string; model: string; trigger: string; trigger_fields: string[]; filter_pre: unknown; filter: unknown; action: string;
-      date_field: string | null; delay_minutes: number; enabled: boolean;
+      date_field: string | null; delay_minutes: number; enabled: boolean; run_as: 'caller' | 'system'; elevated_models: string[] | null;
     }>({
-      text: `SELECT key, model, trigger, trigger_fields, filter_pre, filter, action, date_field, delay_minutes, enabled FROM nx_automation a
-        WHERE NOT EXISTS (SELECT 1 FROM ir_automation r WHERE r.key = a.key) ORDER BY id`, params: [],
+      text: `SELECT key, model, trigger, trigger_fields, filter_pre, filter, action, date_field, delay_minutes, enabled, run_as, elevated_models
+        FROM nx_automation a WHERE NOT EXISTS (SELECT 1 FROM ir_automation r WHERE r.key = a.key) ORDER BY id`, params: [],
     });
     for (const rule of rules) {
       await env.model('ir.automation').create({
@@ -535,6 +553,7 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
         trigger_field_names: rule.trigger_fields.length ? rule.trigger_fields.join(',') : null,
         filter_pre_domain: rule.filter_pre === null ? null : JSON.stringify(rule.filter_pre),
         filter_domain: rule.filter === null ? null : JSON.stringify(rule.filter),
+        run_as: rule.run_as, elevated_models: rule.elevated_models?.length ? JSON.stringify(rule.elevated_models) : null,
         action: rule.action, date_field: rule.date_field, delay_minutes: rule.delay_minutes, active: rule.enabled,
       });
       created += 1;

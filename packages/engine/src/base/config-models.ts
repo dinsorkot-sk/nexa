@@ -119,6 +119,12 @@ export const configModels: ModelDef[] = [
       action: { type: 'char', required: true, string: 'Server Action' },
       date_field: { type: 'char' },
       delay_minutes: { type: 'integer', default: 0 },
+      run_as: {
+        type: 'selection', default: 'caller', string: 'Run As',
+        selection: [['caller', 'Triggering user'], ['system', 'Triggering user, elevated for listed models']],
+        help: "'system' lets the action read and write the elevated models past the user's ACL; record rules and companies still apply",
+      },
+      elevated_models: { type: 'text', help: 'JSON list of models the action may access past the ACL (run_as system only)' },
       active: { type: 'boolean', default: true },
     },
     constraints: [{ name: 'ir_automation_valid', check: checkAutomationRecords }],
@@ -129,6 +135,7 @@ export const configModels: ModelDef[] = [
       name: { type: 'char' },
       key: { type: 'char', required: true, unique: true },
       model_name: { type: 'char', string: 'Model' },
+      automation_only: { type: 'boolean', default: false, help: 'Runs only from an automation rule, never from a button, API call or script' },
       type: {
         type: 'selection', required: true, default: 'update_record',
         selection: [['update_record', 'Update record'], ['create_record', 'Create record'], ['post_message', 'Post message'],
