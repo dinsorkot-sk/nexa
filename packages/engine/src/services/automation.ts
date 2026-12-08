@@ -2,6 +2,7 @@ import { ValidationError, type Domain, type Env } from '../contracts/index.js';
 import { setRecordHooks, type EnvImpl, type RecordHooks } from '../orm/env.js';
 import { assertSystem, ensureServiceTables, requireKey, tenantDriver } from './common.js';
 import { ServerActionService, lockActionReferences } from './actions.js';
+import { isProtectedModel } from '../security/records.js';
 
 /** Odoo base_automation triggers. */
 export type AutomationTrigger = 'on_create' | 'on_write' | 'on_create_or_write' | 'on_unlink' | 'on_change_fields' | 'on_time';
@@ -23,6 +24,10 @@ export interface AutomationRuleDef {
   delayMinutes?: number;
   /** on_time: initial watermark (records due before it never fire). Defaults to now; kept on re-definition. */
   startAt?: Date;
+  /** caller (default): the action runs as the triggering user. system: it also reaches `elevatedModels` past the ACL. */
+  runAs?: 'caller' | 'system';
+  /** run_as system only: models the action may read and write past the ACL. Protected models (ir.*, res.users, ...) are refused. */
+  elevatedModels?: string[];
   enabled?: boolean;
 }
 
@@ -40,6 +45,7 @@ const MAX_TIME_PAGES = 20;
 interface RuleRow {
   key: string; model: string; trigger: AutomationTrigger; trigger_fields: string[]; filter_pre: Domain | null; filter: Domain | null;
   action: string; date_field: string | null; delay_minutes: number; last_run: Date | null; last_id?: number | string | null; last_value?: string | null;
+  run_as: 'caller' | 'system'; elevated_models: string[] | null;
 }
 
 /** Data-driven automation rules. Definitions are admin-only; actions run with the triggering user's rights. */
@@ -82,22 +88,35 @@ export class AutomationRuleService {
     const action = await new ServerActionService(this.env).resolve(def.action);
     if (!action) throw new ValidationError(`Unknown server action '${def.action}'`);
     if (action.model && action.model !== def.model) throw new ValidationError(`Server action '${def.action}' does not apply to '${def.model}'`);
+    const runAs = def.runAs ?? 'caller';
+    if (runAs !== 'caller' && runAs !== 'system') throw new ValidationError(`Unknown automation run_as '${String(def.runAs)}'`);
+    const elevatedInput: unknown = def.elevatedModels ?? [];
+    if (!Array.isArray(elevatedInput) || elevatedInput.some((m) => typeof m !== 'string' || !m)) {
+      throw new ValidationError('elevated_models must be a list of model names');
+    }
+    const elevated = [...new Set(elevatedInput as string[])];
+    if (runAs === 'system' && !elevated.length) throw new ValidationError("run_as 'system' needs elevated_models");
+    if (runAs === 'caller' && elevated.length) throw new ValidationError("elevated_models needs run_as 'system'");
+    for (const name of elevated) {
+      if (!registry.models.has(name)) throw new ValidationError(`Elevated model '${name}' is not installed`);
+      if (isProtectedModel(name)) throw new ValidationError(`Model '${name}' cannot be elevated`);
+    }
     await ensureServiceTables(this.env);
     await tenantDriver(this.env).query({
       // Time rules start from "now": enabling one never replays history. The watermark survives a
       // re-definition unless what it measures (model, trigger, date field, delay) changed.
-      text: `INSERT INTO nx_automation(key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,enabled,last_run)
-        VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11)
+      text: `INSERT INTO nx_automation(key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,enabled,last_run,run_as,elevated_models)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8,$9,$10,$11,$12,$13::jsonb)
         ON CONFLICT(key) DO UPDATE SET model=EXCLUDED.model,trigger=EXCLUDED.trigger,trigger_fields=EXCLUDED.trigger_fields,
           filter_pre=EXCLUDED.filter_pre,filter=EXCLUDED.filter,action=EXCLUDED.action,date_field=EXCLUDED.date_field,
-          delay_minutes=EXCLUDED.delay_minutes,enabled=EXCLUDED.enabled,
+          delay_minutes=EXCLUDED.delay_minutes,enabled=EXCLUDED.enabled,run_as=EXCLUDED.run_as,elevated_models=EXCLUDED.elevated_models,
           last_run=CASE WHEN ${SAME_SCHEDULE} AND nx_automation.last_run IS NOT NULL THEN nx_automation.last_run ELSE EXCLUDED.last_run END,
           last_id=CASE WHEN ${SAME_SCHEDULE} AND nx_automation.last_run IS NOT NULL THEN nx_automation.last_id ELSE NULL END,
           last_value=CASE WHEN ${SAME_SCHEDULE} AND nx_automation.last_run IS NOT NULL THEN nx_automation.last_value ELSE NULL END`,
       params: [
         def.key, def.model, def.trigger, fields, def.filterPre ? JSON.stringify(def.filterPre) : null,
         def.filter ? JSON.stringify(def.filter) : null, def.action, def.dateField ?? null, delay, def.enabled ?? true,
-        def.startAt ?? new Date(),
+        def.startAt ?? new Date(), runAs, elevated.length ? JSON.stringify(elevated) : null,
       ],
     });
 
@@ -121,7 +140,7 @@ export async function runTimeAutomations(env: Env, now: Date): Promise<number> {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new ValidationError('Invalid time');
   await ensureServiceTables(env);
   const rules = await tenantDriver(env).query<RuleRow>({
-    text: `SELECT key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,last_run,last_id,last_value
+    text: `SELECT key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,last_run,last_id,last_value,run_as,elevated_models
       FROM nx_automation WHERE enabled AND trigger='on_time' ORDER BY id`, params: [],
   });
   let fired = 0;
@@ -167,7 +186,7 @@ async function runTimeRule(env: EnvImpl, rule: RuleRow, now: Date): Promise<numb
     const domain: Domain = [[dateField, '<=', toValue(now)], ...window, ...(rule.filter ?? [])];
     const drained = await env.transaction(async () => {
       const due = await actor.model(rule.model).search(domain, { limit: TIME_BATCH, order: `${dateField} asc, id asc` });
-      if (due.ids.length) await new ServerActionService(actor).run(rule.action, { model: rule.model, ids: [...due.ids] });
+      if (due.ids.length) await new ServerActionService(await ruleEnv(env, rule, due.ids)).run(rule.action, { model: rule.model, ids: [...due.ids] });
       processed += due.ids.length;
       const full = due.ids.length >= TIME_BATCH;
       if (full) {
@@ -200,7 +219,7 @@ async function rulesFor(env: EnvImpl, model: string, triggers: AutomationTrigger
   const [table] = await env.db.query<{ ok: boolean }>({ text: `SELECT to_regclass('nx_automation') IS NOT NULL AS ok`, params: [] });
   if (!table?.ok) return [];
   const rows = await env.db.query<RuleRow>({
-    text: `SELECT key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,last_run
+    text: `SELECT key,model,trigger,trigger_fields,filter_pre,filter,action,date_field,delay_minutes,last_run,run_as,elevated_models
       FROM nx_automation WHERE enabled AND model=$1 AND trigger = ANY($2) ORDER BY id`,
     params: [model, triggers],
   });
@@ -226,9 +245,25 @@ async function snapshot(env: EnvImpl, model: string, ids: readonly number[], fie
   return new Map(rows.map((r) => [r.id as number, JSON.stringify(fields.map((f) => r[f] ?? null))]));
 }
 
+/**
+ * Env for one rule run (never sudo). A run_as 'system' rule gets its allowlist and one nx_audit_log row
+ * per run (uid = the triggering user). Any other rule clears an allowlist inherited from an elevated
+ * parent run, so elevation does not pass down to nested automations.
+ */
+async function ruleEnv(env: EnvImpl, rule: RuleRow, ids: readonly number[]): Promise<EnvImpl> {
+  const scoped = env.withAutomation(rule.key);
+  if (rule.run_as !== 'system') return scoped.withElevatedModels(undefined);
+  const elevatedModels = rule.elevated_models ?? [];
+  await tenantDriver(env).query({
+    text: `INSERT INTO nx_audit_log(model,record_id,event,uid,payload) VALUES($1,$2,'automation_elevated',$3,$4::jsonb)`,
+    params: [rule.model, ids[0]!, env.uid, JSON.stringify({ rule: rule.key, action: rule.action, ids: [...ids], elevatedModels })],
+  });
+  return scoped.withElevatedModels(new Set(elevatedModels));
+}
+
 async function fire(env: EnvImpl, rule: RuleRow, ids: readonly number[]): Promise<void> {
   if (!ids.length) return;
-  await new ServerActionService(env.withAutomation(rule.key)).run(rule.action, { model: rule.model, ids });
+  await new ServerActionService(await ruleEnv(env, rule, ids)).run(rule.action, { model: rule.model, ids });
 }
 
 interface PendingWrite { rule: RuleRow; ids: number[]; before?: Map<number, string> }

@@ -2,6 +2,7 @@ import { AccessError, EngineError, type AccessOperation, type Domain, type Domai
 import type { EnvImpl } from '../orm/env.js';
 import { compileDomain } from '../domain/compile.js';
 import { evaluateRuleExpression } from './rule-expression.js';
+import { isProtectedModel } from './records.js';
 
 /**
  * Access control (ADR 0001 §8), evaluated in the engine for every non-superuser env:
@@ -76,6 +77,9 @@ const PERM_COL: Record<AccessOperation, string> = {
 /** Throw AccessError unless the ACL grants `op` on `model`. No-op for superuser envs. */
 export async function checkModelAccess(env: EnvImpl, model: string, op: AccessOperation): Promise<void> {
   if (env.su) return;
+  // elevated automation (run_as 'system'): only its allowlisted, non-protected models skip the ACL.
+  // Protected models (res.users, res.groups, mail.*, every ir.*) are never elevated; record rules still apply.
+  if (env.elevatedModels?.has(model) && !isProtectedModel(model)) return;
   const sec = await userSecurity(env);
   let p = sec.acl.get(model);
   if (!p) {

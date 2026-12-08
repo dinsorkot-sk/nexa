@@ -70,6 +70,8 @@ export interface ServerActionDef {
   reportRef?: string | number;
   /** report: output format (`html` or `pdf`, default `html`). */
   reportFormat?: ReportFormat;
+  /** Runs only from an automation rule (run_as system elevation); a button, API call or script cannot start it. */
+  automationOnly?: boolean;
 }
 
 export interface ServerActionRunOptions {
@@ -101,6 +103,7 @@ interface ResolvedServerAction {
   templateRef?: string | number;
   reportRef?: string | number;
   reportFormat?: ReportFormat;
+  automationOnly?: boolean;
 }
 
 interface RunState {
@@ -333,6 +336,10 @@ function validateDefinition(env: Env, def: ServerActionDef): ResolvedServerActio
       break;
     }
   }
+  if (def.automationOnly !== undefined && typeof def.automationOnly !== 'boolean') {
+    throw new ValidationError(`Server action '${def.key}': automationOnly must be a boolean`);
+  }
+  if (def.automationOnly) out.automationOnly = true;
   return out;
 }
 
@@ -438,6 +445,7 @@ async function loadAction(env: Env, ref: string | number): Promise<ResolvedServe
     ...(typeof d.templateRef === 'string' || typeof d.templateRef === 'number' ? { templateRef: d.templateRef } : {}),
     ...(typeof d.reportRef === 'string' || typeof d.reportRef === 'number' ? { reportRef: d.reportRef } : {}),
     ...(d.reportFormat === 'html' || d.reportFormat === 'pdf' ? { reportFormat: d.reportFormat } : {}),
+    ...(d.automationOnly === true ? { automationOnly: true } : {}),
   };
 }
 
@@ -589,6 +597,10 @@ async function execute(
   if (stack.length >= state.maxDepth) throw new ValidationError('Server action nesting limit exceeded');
   const action = await loadAction(env, ref);
   if (!action) throw new ValidationError(`Unknown server action '${String(ref)}'`);
+  // automation_only actions are started by an automation rule only, never directly by a caller
+  if (action.automationOnly && env.automationStack.length === 0) {
+    throw new AccessError(`Server action '${action.key}' runs only from an automation rule`);
+  }
   if (expectedLinkId !== undefined && action.type !== 'unmatch') throw new ValidationError('expected_link_id is only valid on an unmatch action');
   if (stack.includes(action.key)) throw new ValidationError(`Server action '${action.key}' calls itself recursively`);
   if (action.model && model && action.model !== model) {
@@ -821,9 +833,15 @@ async function runScript(
     async call(actionId, args, limits, signal) {
       live(signal);
       const opts = args === undefined || args === null ? {} : plainValues(args, 'call_action arguments');
+      // the called action runs on its own model (#66): resolve it first, and its records must be named explicitly
+      const target = await loadAction(env, actionId);
+      if (!target) throw new ValidationError(`Unknown server action '${String(actionId)}'`);
+      if (target.model !== null && target.model !== model && opts.ids === undefined) {
+        throw new ValidationError(`Server action '${target.key}' applies to '${target.model}': pass its record ids explicitly`);
+      }
       const callIds = opts.ids === undefined ? ids : recordIds(opts.ids);
       const before = state.rows;
-      const value = await execute(env, actionId, model, callIds, stack, state);
+      const value = await execute(env, actionId, target.model ?? model, callIds, stack, state);
       live(signal);
       const rowsConsumed = state.rows - before;
       if (rowsConsumed > limits.maxRows) throw new ValidationError('Server action row quota exceeded');
