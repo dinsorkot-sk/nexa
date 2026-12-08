@@ -1,14 +1,16 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ServerActionService, type Env } from '@nexa/engine';
+import { ConfigParameterService, ServerActionService, type Env } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
 import { EngineService } from '../src/engine/engine.service';
+import { PacksService } from '../src/engine/packs.service';
 import { ReportPdfService } from '../src/engine/report-pdf.service';
 
 const TENANT = 'salesflow';
+const GUARD_TENANT = 'salesguard';
 const ADMIN_PASS = 'sales-flow-admin-pass-123';
 let app: INestApplication;
 let base: URL;
@@ -33,7 +35,7 @@ async function post(path: string, body?: unknown, token?: string) {
 beforeAll(async () => {
   vi.stubEnv('NODE_ENV', 'production');
   vi.stubEnv('NEXA_DATA_DIR', ':memory:');
-  vi.stubEnv('NEXA_TENANTS', TENANT);
+  vi.stubEnv('NEXA_TENANTS', `${TENANT},${GUARD_TENANT}`);
   vi.stubEnv('NEXA_MODULES', 'base,report');
   vi.stubEnv('NEXA_PORTAL_MODELS', 'x_sale_order');
   app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
@@ -57,6 +59,10 @@ beforeAll(async () => {
   const login = await post('auth/login', { tenant: TENANT, login: 'admin', password: ADMIN_PASS });
   expect(login.status).toBe(200);
   adminToken = login.body.accessToken as string;
+
+  const applyProductRes = await post('packs/th_product/apply', { params: { company: companyId } }, adminToken);
+  if (applyProductRes.status !== 200) throw new Error(`apply th_product failed ${applyProductRes.status}: ${JSON.stringify(applyProductRes.body)}`);
+  expect(applyProductRes.status).toBe(200);
 
   const applyRes = await post('packs/th_sales/apply', { params: { company: companyId } }, adminToken);
   if (applyRes.status !== 200) throw new Error(`apply failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
@@ -232,5 +238,27 @@ describe('th_sales V06-T2 E2E sales flow', () => {
       const e = err as Record<string, unknown>;
       throw new Error(`Failed at ${stage}: ${e?.message ?? String(err)} | detail=${e?.detail ?? ''} | constraint=${e?.constraint ?? ''}`);
     }
+  }, 60_000);
+
+  it('rejects applying th_sales without th_product and rejects upgrading 1.2.0 to 1.3.0 (freshFrom)', async () => {
+    const engine = app.get(EngineService);
+    const packs = app.get(PacksService);
+    const guardHandle = await engine.tenant(GUARD_TENANT);
+    const guardEnv = guardHandle.env({ uid: 1 });
+    const [guardCompanyId] = (await guardEnv.model('res.company').search([], { limit: 1 })).ids;
+    if (thbId) await guardEnv.model('res.company').browse(guardCompanyId!).write({ currency_id: thbId });
+
+    const salesPack = await packs.load('th_sales');
+    await expect(
+      packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
+    ).rejects.toThrow(/requires th_product >= 1\.0\.0; apply th_product first/i);
+
+    const productPack = await packs.load('th_product');
+    await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), productPack, { company: guardCompanyId! });
+
+    await new ConfigParameterService(guardEnv).set('pack.th_sales.version', '1.2.0');
+    await expect(
+      packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
+    ).rejects.toThrow(/cannot be applied over an older install \(1\.2\.0\)/i);
   }, 60_000);
 });

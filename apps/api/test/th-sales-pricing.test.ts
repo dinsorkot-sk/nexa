@@ -58,8 +58,11 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     [companyA] = (await base.model('res.company').search([], { limit: 1, order: 'id' })).ids;
     [companyB] = (await base.model('res.company').create({ name: 'Pricing company B' })).ids;
     const packs = new PacksService();
+    const productPack = await packs.load('th_product');
     const pack = await packs.load('th_sales');
     const fresh = async () => root([companyA!, companyB!]);
+    await packs.apply(handle, fresh, productPack, { company: companyA! });
+    await packs.apply(handle, fresh, productPack, { company: companyB! });
     await packs.apply(handle, fresh, pack, { company: companyA! });
     await packs.apply(handle, fresh, pack, { company: companyB! });
     [partner] = (await base.model('res.partner').create({ name: 'Pricing buyer' })).ids;

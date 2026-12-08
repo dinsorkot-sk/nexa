@@ -1,12 +1,17 @@
 {
   "name": "th_sales",
-  "version": "1.2.0",
-  "freshFrom": "1.1.0",
+  "version": "1.3.0",
+  "freshFrom": "1.3.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, and role-based access.",
   "modules": [
     "base"
   ],
+  "requires": {
+    "packs": [
+      { "name": "th_product", "minVersion": "1.0.0" }
+    ]
+  },
   "params": {
     "company": {
       "model": "res.company",
@@ -61,401 +66,6 @@
             }
           ]
         }
-      }
-    },
-    {
-      "model": {
-        "name": "x_uom",
-        "description": "Units of Measure"
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_name",
-        "type": "char",
-        "label": "Unit of Measure",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_category",
-        "type": "selection",
-        "label": "Category",
-        "selection": [
-          [
-            "unit",
-            "Unit"
-          ],
-          [
-            "weight",
-            "Weight"
-          ],
-          [
-            "volume",
-            "Volume"
-          ],
-          [
-            "length",
-            "Length"
-          ],
-          [
-            "time",
-            "Time"
-          ]
-        ],
-        "default": "unit",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_factor",
-        "type": "float",
-        "label": "Ratio to Base",
-        "default": 1
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_rounding",
-        "type": "float",
-        "label": "Rounding Precision",
-        "default": 0.01
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_active",
-        "type": "boolean",
-        "label": "Active",
-        "default": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_uom",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_uom",
-        "field": "x_name"
-      }
-    },
-    {
-      "model": {
-        "name": "x_tax",
-        "description": "Taxes"
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_name",
-        "type": "char",
-        "label": "Tax Name",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_type_tax_use",
-        "type": "selection",
-        "label": "Tax Scope",
-        "selection": [
-          [
-            "sale",
-            "Sales"
-          ],
-          [
-            "purchase",
-            "Purchases"
-          ],
-          [
-            "none",
-            "None"
-          ]
-        ],
-        "default": "sale",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_amount",
-        "type": "float",
-        "label": "Rate (%)",
-        "required": true,
-        "default": 7
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_price_include",
-        "type": "boolean",
-        "label": "Included in Price",
-        "default": false
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_active",
-        "type": "boolean",
-        "label": "Active",
-        "default": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_tax",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_tax",
-        "field": "x_name"
-      }
-    },
-    {
-      "model": {
-        "name": "x_product_template",
-        "description": "Products"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_name",
-        "type": "char",
-        "label": "Product Name",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_type",
-        "type": "selection",
-        "label": "Product Type",
-        "selection": [
-          [
-            "product",
-            "Storable Product"
-          ],
-          [
-            "consu",
-            "Consumable"
-          ],
-          [
-            "service",
-            "Service"
-          ]
-        ],
-        "default": "product",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_list_price",
-        "type": "float",
-        "label": "Sales Price",
-        "default": 0
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_standard_price",
-        "type": "float",
-        "label": "Cost",
-        "default": 0
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_uom_id",
-        "type": "many2one",
-        "comodel": "x_uom",
-        "label": "Unit of Measure"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_tax_id",
-        "type": "many2one",
-        "comodel": "x_tax",
-        "label": "Customer Tax"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_active",
-        "type": "boolean",
-        "label": "Active",
-        "default": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_product_template",
-        "field": "x_name"
-      }
-    },
-    {
-      "model": {
-        "name": "x_product",
-        "description": "Product Variants"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_template_id",
-        "type": "many2one",
-        "comodel": "x_product_template",
-        "label": "Template",
-        "ondelete": "cascade"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_name",
-        "type": "char",
-        "label": "Variant Name",
-        "required": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_sku",
-        "type": "char",
-        "label": "Internal Reference (SKU)"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_variant_attrs",
-        "type": "char",
-        "label": "Variant Attributes"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_uom_id",
-        "type": "many2one",
-        "comodel": "x_uom",
-        "label": "Unit of Measure"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_tax_id",
-        "type": "many2one",
-        "comodel": "x_tax",
-        "label": "Customer Tax"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_list_price",
-        "type": "float",
-        "label": "Base Price",
-        "default": 0
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_price_extra",
-        "type": "float",
-        "label": "Variant Price Extra",
-        "default": 0
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_effective_price",
-        "type": "float",
-        "label": "Effective Price",
-        "store": true,
-        "computeExpr": "round((x_template_id.x_list_price or x_list_price or 0) + (x_price_extra or 0), 2)"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_active",
-        "type": "boolean",
-        "label": "Active",
-        "default": true
-      }
-    },
-    {
-      "field": {
-        "model": "x_product",
-        "name": "x_company_id",
-        "type": "many2one",
-        "comodel": "res.company",
-        "label": "Company",
-        "defaultExpr": "company.id"
-      }
-    },
-    {
-      "recName": {
-        "model": "x_product",
-        "field": "x_name"
-      }
-    },
-    {
-      "field": {
-        "model": "x_product_template",
-        "name": "x_variant_ids",
-        "type": "one2many",
-        "comodel": "x_product",
-        "inverseName": "x_template_id",
-        "label": "Variants"
       }
     },
     {
@@ -1475,90 +1085,6 @@
     },
     {
       "record": {
-        "id": "rule_uom_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "x_uom company",
-          "model_name": "x_uom",
-          "domain_force": {
-            "$jsonText": [
-              [
-                "x_company_id",
-                "in",
-                {
-                  "$ctx": "company_ids"
-                }
-              ]
-            ]
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_tax_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "x_tax company",
-          "model_name": "x_tax",
-          "domain_force": {
-            "$jsonText": [
-              [
-                "x_company_id",
-                "in",
-                {
-                  "$ctx": "company_ids"
-                }
-              ]
-            ]
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_product_template_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "x_product_template company",
-          "model_name": "x_product_template",
-          "domain_force": {
-            "$jsonText": [
-              [
-                "x_company_id",
-                "in",
-                {
-                  "$ctx": "company_ids"
-                }
-              ]
-            ]
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "rule_product_company",
-        "model": "ir.rule",
-        "values": {
-          "name": "x_product company",
-          "model_name": "x_product",
-          "domain_force": {
-            "$jsonText": [
-              [
-                "x_company_id",
-                "in",
-                {
-                  "$ctx": "company_ids"
-                }
-              ]
-            ]
-          }
-        }
-      }
-    },
-    {
-      "record": {
         "id": "rule_pricelist_company",
         "model": "ir.rule",
         "values": {
@@ -1595,139 +1121,6 @@
                 }
               ]
             ]
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "uom_units",
-        "model": "x_uom",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "Units",
-          "x_category": "unit",
-          "x_factor": 1,
-          "x_rounding": 1,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "uom_dozen",
-        "model": "x_uom",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "Dozen",
-          "x_category": "unit",
-          "x_factor": 12,
-          "x_rounding": 1,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "uom_box10",
-        "model": "x_uom",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "Box (10)",
-          "x_category": "unit",
-          "x_factor": 10,
-          "x_rounding": 1,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "uom_kg",
-        "model": "x_uom",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "kg",
-          "x_category": "weight",
-          "x_factor": 1,
-          "x_rounding": 0.01,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "uom_hour",
-        "model": "x_uom",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "Hour",
-          "x_category": "time",
-          "x_factor": 1,
-          "x_rounding": 0.25,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "tax_vat7_sale",
-        "model": "x_tax",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "VAT 7% (Sales)",
-          "x_type_tax_use": "sale",
-          "x_amount": 7,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "tax_vat0_export",
-        "model": "x_tax",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "VAT 0% (Export)",
-          "x_type_tax_use": "sale",
-          "x_amount": 0,
-          "x_company_id": {
-            "$param": "company"
-          }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "tax_vat_exempt",
-        "model": "x_tax",
-        "perCompany": true,
-        "noupdate": true,
-        "values": {
-          "x_name": "VAT Exempt",
-          "x_type_tax_use": "sale",
-          "x_amount": 0,
-          "x_company_id": {
-            "$param": "company"
           }
         }
       }
@@ -2462,261 +1855,6 @@
     },
     {
       "view": {
-        "id": "product_template_list",
-        "model": "x_product_template",
-        "type": "list",
-        "arch": {
-          "tag": "list",
-          "children": [
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_name"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_type"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_uom_id"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_list_price"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_tax_id"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_active"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
-        "id": "product_template_form",
-        "model": "x_product_template",
-        "type": "form",
-        "arch": {
-          "tag": "form",
-          "children": [
-            {
-              "tag": "sheet",
-              "children": [
-                {
-                  "tag": "group",
-                  "children": [
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_name"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_type"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_uom_id"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_list_price"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_standard_price"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_tax_id"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_active"
-                      }
-                    }
-                  ]
-                },
-                {
-                  "tag": "notebook",
-                  "children": [
-                    {
-                      "tag": "page",
-                      "attrs": {
-                        "string": "Variants"
-                      },
-                      "children": [
-                        {
-                          "tag": "field",
-                          "attrs": {
-                            "name": "x_variant_ids"
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
-        "id": "product_list",
-        "model": "x_product",
-        "type": "list",
-        "arch": {
-          "tag": "list",
-          "children": [
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_sku"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_name"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_variant_attrs"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_uom_id"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_effective_price"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_tax_id"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
-        "id": "product_form",
-        "model": "x_product",
-        "type": "form",
-        "arch": {
-          "tag": "form",
-          "children": [
-            {
-              "tag": "sheet",
-              "children": [
-                {
-                  "tag": "group",
-                  "children": [
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_template_id"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_name"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_sku"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_variant_attrs"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_uom_id"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_tax_id"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_list_price"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_price_extra"
-                      }
-                    },
-                    {
-                      "tag": "field",
-                      "attrs": {
-                        "name": "x_effective_price"
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
         "id": "pricelist_list",
         "model": "x_pricelist",
         "type": "list",
@@ -2852,90 +1990,6 @@
               "tag": "field",
               "attrs": {
                 "name": "x_percent_discount"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
-        "id": "uom_list",
-        "model": "x_uom",
-        "type": "list",
-        "arch": {
-          "tag": "list",
-          "children": [
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_name"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_category"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_factor"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_rounding"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_active"
-              }
-            }
-          ]
-        }
-      }
-    },
-    {
-      "view": {
-        "id": "tax_list",
-        "model": "x_tax",
-        "type": "list",
-        "arch": {
-          "tag": "list",
-          "children": [
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_name"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_type_tax_use"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_amount"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_price_include"
-              }
-            },
-            {
-              "tag": "field",
-              "attrs": {
-                "name": "x_active"
               }
             }
           ]
@@ -3478,10 +2532,15 @@
           "initial_state": "draft",
           "locks": [
             {
-              "states": ["done", "cancel"],
+              "states": [
+                "done",
+                "cancel"
+              ],
               "writable": [],
               "unlink": false,
-              "frozen_children": ["x_line_ids"]
+              "frozen_children": [
+                "x_line_ids"
+              ]
             }
           ]
         }
@@ -3495,7 +2554,9 @@
           "model": "x_sale_delivery",
           "key": "validate",
           "name": "Validate Delivery",
-          "from": ["draft"],
+          "from": [
+            "draft"
+          ],
           "to": "done",
           "already": "skip",
           "effects": []
@@ -3512,10 +2573,15 @@
           "initial_state": "draft",
           "locks": [
             {
-              "states": ["posted", "cancel"],
+              "states": [
+                "posted",
+                "cancel"
+              ],
               "writable": [],
               "unlink": false,
-              "frozen_children": ["x_line_ids"]
+              "frozen_children": [
+                "x_line_ids"
+              ]
             }
           ]
         }
@@ -3529,7 +2595,9 @@
           "model": "x_sale_invoice",
           "key": "post",
           "name": "Post Invoice",
-          "from": ["draft"],
+          "from": [
+            "draft"
+          ],
           "to": "posted",
           "already": "skip",
           "effects": []
@@ -3832,8 +2900,14 @@
         "parent": "sales",
         "model": "x_sale_delivery",
         "sequence": 25,
-        "groups": ["th_sales.user", "th_sales.manager"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.user",
+          "th_sales.manager"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -3843,8 +2917,14 @@
         "parent": "sales",
         "model": "x_sale_invoice",
         "sequence": 26,
-        "groups": ["th_sales.user", "th_sales.manager"],
-        "viewTypes": ["list", "form"]
+        "groups": [
+          "th_sales.user",
+          "th_sales.manager"
+        ],
+        "viewTypes": [
+          "list",
+          "form"
+        ]
       }
     },
     {
@@ -3855,11 +2935,36 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_order_id" } },
-            { "tag": "field", "attrs": { "name": "x_partner_id" } },
-            { "tag": "field", "attrs": { "name": "x_date" } },
-            { "tag": "field", "attrs": { "name": "x_state" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_order_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_partner_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_date"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_state"
+              }
+            }
           ]
         }
       }
@@ -3878,19 +2983,56 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_order_id" } },
-                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
-                    { "tag": "field", "attrs": { "name": "x_date" } },
-                    { "tag": "field", "attrs": { "name": "x_state" } },
-                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_order_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_partner_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_date"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_state"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_company_id"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Delivery Lines" },
+                  "attrs": {
+                    "string": "Delivery Lines"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_line_ids"
+                      }
+                    }
                   ]
                 }
               ]
@@ -3907,12 +3049,42 @@
         "arch": {
           "tag": "list",
           "children": [
-            { "tag": "field", "attrs": { "name": "x_name" } },
-            { "tag": "field", "attrs": { "name": "x_order_id" } },
-            { "tag": "field", "attrs": { "name": "x_partner_id" } },
-            { "tag": "field", "attrs": { "name": "x_date" } },
-            { "tag": "field", "attrs": { "name": "x_amount_total" } },
-            { "tag": "field", "attrs": { "name": "x_state" } }
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_name"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_order_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_partner_id"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_date"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_amount_total"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_state"
+              }
+            }
           ]
         }
       }
@@ -3931,28 +3103,82 @@
                 {
                   "tag": "group",
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_name" } },
-                    { "tag": "field", "attrs": { "name": "x_order_id" } },
-                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
-                    { "tag": "field", "attrs": { "name": "x_date" } },
-                    { "tag": "field", "attrs": { "name": "x_state" } },
-                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_order_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_partner_id"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_date"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_state"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_company_id"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Invoice Lines" },
+                  "attrs": {
+                    "string": "Invoice Lines"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_line_ids"
+                      }
+                    }
                   ]
                 },
                 {
                   "tag": "group",
-                  "attrs": { "string": "Totals" },
+                  "attrs": {
+                    "string": "Totals"
+                  },
                   "children": [
-                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
-                    { "tag": "field", "attrs": { "name": "x_amount_tax" } },
-                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_amount_untaxed"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_amount_tax"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_amount_total"
+                      }
+                    }
                   ]
                 }
               ]
