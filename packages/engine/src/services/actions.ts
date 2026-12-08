@@ -598,7 +598,7 @@ async function execute(
   const action = await loadAction(env, ref);
   if (!action) throw new ValidationError(`Unknown server action '${String(ref)}'`);
   // automation_only actions are started by an automation rule only, never directly by a caller
-  if (action.automationOnly && env.automationStack.length === 0) {
+  if (action.automationOnly && (env as EnvImpl).automationStack.length === 0) {
     throw new AccessError(`Server action '${action.key}' runs only from an automation rule`);
   }
   if (expectedLinkId !== undefined && action.type !== 'unmatch') throw new ValidationError('expected_link_id is only valid on an unmatch action');
