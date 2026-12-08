@@ -115,28 +115,34 @@ export class PortalTokenStore {
         params: [],
       });
       if (!row?.exists) return false;
-      PortalTokenStore.initialized.set(this.db, Promise.resolve());
-      return true;
     }
 
     let initialization = PortalTokenStore.initialized.get(this.db);
     if (!initialization) {
       initialization = this.db.transaction(async (tx) => {
+        if (createIfMissing) {
+          await tx.query({
+            text: `CREATE TABLE IF NOT EXISTS nx_portal_token (
+              id SERIAL PRIMARY KEY,
+              token_hash CHAR(64) NOT NULL UNIQUE,
+              model TEXT NOT NULL,
+              record_id INTEGER NOT NULL CHECK (record_id > 0),
+              issuer_uid INTEGER NOT NULL CHECK (issuer_uid > 0),
+              record_created_at TEXT NOT NULL,
+              fields JSONB NOT NULL,
+              writable_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
+              action_key TEXT,
+              include_chatter BOOLEAN NOT NULL DEFAULT FALSE,
+              expires_at TIMESTAMPTZ NOT NULL,
+              revoked_at TIMESTAMPTZ
+            )`, params: [],
+          });
+        }
         await tx.query({
-          text: `CREATE TABLE IF NOT EXISTS nx_portal_token (
-            id SERIAL PRIMARY KEY,
-            token_hash CHAR(64) NOT NULL UNIQUE,
-            model TEXT NOT NULL,
-            record_id INTEGER NOT NULL CHECK (record_id > 0),
-            issuer_uid INTEGER NOT NULL CHECK (issuer_uid > 0),
-            record_created_at TEXT NOT NULL,
-            fields JSONB NOT NULL,
-            writable_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
-            action_key TEXT,
-            include_chatter BOOLEAN NOT NULL DEFAULT FALSE,
-            expires_at TIMESTAMPTZ NOT NULL,
-            revoked_at TIMESTAMPTZ
-          )`, params: [],
+          text: `ALTER TABLE nx_portal_token
+            ADD COLUMN IF NOT EXISTS writable_fields JSONB NOT NULL DEFAULT '[]'::jsonb,
+            ADD COLUMN IF NOT EXISTS action_key TEXT`,
+          params: [],
         });
       }).then(() => undefined);
       PortalTokenStore.initialized.set(this.db, initialization);

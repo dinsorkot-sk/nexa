@@ -39,10 +39,13 @@ export class PortalController {
     const identity = await this.session(caller);
     const request = issueRequest.parse(body);
     const fields = [...new Set(request.fields)];
-    const { recordCreatedAt } = await this.document(identity.tenant, identity.uid, { ...request, fields });
+    const writableFields = request.writableFields ? [...new Set(request.writableFields)] : [];
+    const { recordCreatedAt } = await this.document(identity.tenant, identity.uid, {
+      ...request, fields, writableFields,
+    });
     const store = new PortalTokenStore((await this.engine.tenant(identity.tenant)).driver);
     const { id, secret, expiresAt } = await store.issue({
-      ...request, fields, issuerUid: identity.uid, recordCreatedAt,
+      ...request, fields, writableFields, issuerUid: identity.uid, recordCreatedAt,
     });
     return { id, token: `nxp1.${identity.tenant}.${secret}`, expiresAt };
   }
@@ -100,6 +103,9 @@ export class PortalController {
     if (request.values) {
       for (const [key, val] of Object.entries(request.values)) {
         if (!allowedWrite.has(key)) throw new UnauthorizedException(`Field '${key}' is not writable via this portal link`);
+        if (val !== null && typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean') {
+          throw new ValidationError(`Field '${key}' requires a scalar value`);
+        }
         writeValues[key] = val;
       }
     }
@@ -125,7 +131,8 @@ export class PortalController {
   }
 
   private async document(tenant: string, uid: number, link: {
-    model: string; recordId: number; fields: readonly string[]; includeChatter: boolean; recordCreatedAt?: string;
+    model: string; recordId: number; fields: readonly string[]; writableFields?: readonly string[];
+    actionKey?: string | null; includeChatter: boolean; recordCreatedAt?: string;
   }) {
     const { model, recordId, fields } = link;
     const env = await this.engine.env(tenant, uid);
@@ -144,6 +151,33 @@ export class PortalController {
             definition.related || definition.compute || definition.computeExpr || definition.delegated ||
             field === 'create_uid' || field === 'write_uid') {
           throw new ValidationError(`Field '${field}' cannot be shared`);
+        }
+      }
+      if (link.writableFields?.length) {
+        const stateFields = new Set<string>();
+        if (engineEnv.registry.models.has('ir.lifecycle')) {
+          const lifecycles = await tx.model('ir.lifecycle').searchRead([['model', '=', model]], ['state_field']);
+          for (const lc of lifecycles) {
+            if (typeof lc.state_field === 'string') stateFields.add(lc.state_field);
+          }
+        }
+        for (const field of link.writableFields) {
+          const definition = target.fields.get(field);
+          if (!definition || !portableTypes.has(definition.type) || definition.groups?.length ||
+              definition.readonly || definition.related || definition.compute || definition.computeExpr ||
+              definition.delegated || stateFields.has(field) || field === 'create_uid' || field === 'write_uid') {
+            throw new ValidationError(`Field '${field}' cannot be written via portal`);
+          }
+        }
+      }
+      if (link.actionKey) {
+        if (!engineEnv.registry.models.has('ir.actions.server')) {
+          throw new ValidationError(`Action '${link.actionKey}' is unavailable`);
+        }
+        const actions = await tx.model('ir.actions.server').searchRead([['key', '=', link.actionKey]], ['key', 'model_name']);
+        const action = actions[0];
+        if (!action || action.model_name !== model) {
+          throw new ValidationError(`Action '${link.actionKey}' is not valid for model '${model}'`);
         }
       }
       const records = tx.model(model);

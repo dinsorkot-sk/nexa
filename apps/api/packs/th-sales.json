@@ -3185,33 +3185,6 @@
       }
     },
     {
-      "field": {
-        "model": "x_sale_invoice",
-        "name": "x_amount_untaxed",
-        "type": "float",
-        "label": "Untaxed Amount",
-        "defaultExpr": "0"
-      }
-    },
-    {
-      "field": {
-        "model": "x_sale_invoice",
-        "name": "x_amount_tax",
-        "type": "float",
-        "label": "Tax Amount",
-        "defaultExpr": "0"
-      }
-    },
-    {
-      "field": {
-        "model": "x_sale_invoice",
-        "name": "x_amount_total",
-        "type": "float",
-        "label": "Total",
-        "defaultExpr": "0"
-      }
-    },
-    {
       "recName": {
         "model": "x_sale_invoice",
         "field": "x_name"
@@ -3355,6 +3328,39 @@
     },
     {
       "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_untaxed",
+        "type": "float",
+        "label": "Untaxed Amount",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_subtotal'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_tax",
+        "type": "float",
+        "label": "Tax Amount",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round(x_line_ids.sum('x_tax_amount'), 2)"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_amount_total",
+        "type": "float",
+        "label": "Total",
+        "aggregator": "sum",
+        "store": true,
+        "computeExpr": "round((x_amount_untaxed or 0) + (x_amount_tax or 0), 2)"
+      }
+    },
+    {
+      "field": {
         "model": "x_sale_order",
         "name": "x_signed_by",
         "type": "char",
@@ -3454,6 +3460,74 @@
             "sale"
           ],
           "to": "cancel",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_sale_delivery",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_sale_delivery",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["done", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_delivery_validate",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_sale_delivery",
+          "key": "validate",
+          "name": "Validate Delivery",
+          "from": ["draft"],
+          "to": "done",
+          "already": "skip",
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_sale_invoice",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_sale_invoice",
+          "state_field": "x_state",
+          "initial_state": "draft",
+          "locks": [
+            {
+              "states": ["posted", "cancel"],
+              "writable": [],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_invoice_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_sale_invoice",
+          "key": "post",
+          "name": "Post Invoice",
+          "from": ["draft"],
+          "to": "posted",
           "already": "skip",
           "effects": []
         }
@@ -3613,15 +3687,27 @@
     },
     {
       "record": {
+        "id": "action_portal_sign_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.portal_sign_check",
+          "name": "Portal Signature Check",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_state', 'x_signed_by', 'x_signature'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft' && r.x_state != 'sent') raise('Order can only be accepted from draft or sent state');\n  if (!r.x_signed_by || !r.x_signature) raise('Signer name and signature are required');\n  env.model('x_sale_order').write([r.id], { x_signed_at: new Date().toISOString() });\n}"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_portal_accept",
         "model": "ir.actions.server",
         "values": {
           "key": "th_sales.portal_accept",
           "name": "Portal Accept",
           "model_name": "x_sale_order",
-          "type": "transition",
-          "transition": "confirm",
-          "code": "env.model('x_sale_order').write(records.ids, { x_state: 'sale', x_signed_at: now() });"
+          "type": "multi",
+          "child_keys": "th_sales.portal_sign_check,th_sales.confirm"
         }
       }
     },
@@ -3646,8 +3732,8 @@
           "key": "th_sales.delivery_validate",
           "name": "Validate Delivery",
           "model_name": "x_sale_delivery",
-          "type": "script",
-          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft deliveries can be validated');\n  env.model('x_sale_delivery').write([r.id], { x_state: 'done' });\n}"
+          "type": "transition",
+          "transition": "validate"
         }
       }
     },
@@ -3660,7 +3746,7 @@
           "name": "Create Invoice",
           "model_name": "x_sale_order",
           "type": "script",
-          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id', 'x_amount_untaxed', 'x_amount_tax', 'x_amount_total'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_price_subtotal', 'x_price_tax', 'x_price_total'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_amount_untaxed: r.x_amount_untaxed, x_amount_tax: r.x_amount_tax, x_amount_total: r.x_amount_total });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_subtotal: l.x_price_subtotal, x_tax_amount: l.x_price_tax, x_total: l.x_price_total, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
+          "code": "const rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_price_subtotal', 'x_price_tax', 'x_price_total'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_subtotal: l.x_price_subtotal, x_tax_amount: l.x_price_tax, x_total: l.x_price_total, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
         }
       }
     },
@@ -3672,8 +3758,203 @@
           "key": "th_sales.invoice_post",
           "name": "Post Invoice",
           "model_name": "x_sale_invoice",
-          "type": "script",
-          "code": "const rows = env.model('x_sale_invoice').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft invoices can be posted');\n  env.model('x_sale_invoice').write([r.id], { x_state: 'posted' });\n}"
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "report_sale_quotation",
+        "model": "ir.actions.report",
+        "values": {
+          "name": "Quotation / Sales Order",
+          "model_name": "x_sale_order",
+          "body_html": "<h1>Quotation {{ x_name }}</h1><p>Customer: {{ x_partner_id }}</p><p>Status: {{ x_state }}</p><p>Untaxed: {{ x_amount_untaxed }}</p><p>VAT: {{ x_amount_tax }}</p><p>Total: {{ x_amount_total }}</p>"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_create_delivery",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Delivery",
+          "model_name": "x_sale_order",
+          "action": "th_sales.create_delivery",
+          "guard": "x_state == 'sale' and not x_delivery_id"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_create_invoice",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Invoice",
+          "model_name": "x_sale_order",
+          "action": "th_sales.create_invoice",
+          "guard": "x_state == 'sale' and not x_invoice_id"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_delivery_validate",
+        "model": "ir.button",
+        "values": {
+          "name": "Validate Delivery",
+          "model_name": "x_sale_delivery",
+          "action": "th_sales.delivery_validate",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_invoice_post",
+        "model": "ir.button",
+        "values": {
+          "name": "Post Invoice",
+          "model_name": "x_sale_invoice",
+          "action": "th_sales.invoice_post",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "menu": {
+        "id": "sale_deliveries",
+        "name": "Deliveries",
+        "parent": "sales",
+        "model": "x_sale_delivery",
+        "sequence": 25,
+        "groups": ["th_sales.user", "th_sales.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
+        "id": "sale_invoices",
+        "name": "Invoices",
+        "parent": "sales",
+        "model": "x_sale_invoice",
+        "sequence": 26,
+        "groups": ["th_sales.user", "th_sales.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "view": {
+        "id": "delivery_list",
+        "model": "x_sale_delivery",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_order_id" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "delivery_form",
+        "model": "x_sale_delivery",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_order_id" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Delivery Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "invoice_list",
+        "model": "x_sale_invoice",
+        "type": "list",
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_order_id" } },
+            { "tag": "field", "attrs": { "name": "x_partner_id" } },
+            { "tag": "field", "attrs": { "name": "x_date" } },
+            { "tag": "field", "attrs": { "name": "x_amount_total" } },
+            { "tag": "field", "attrs": { "name": "x_state" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "invoice_form",
+        "model": "x_sale_invoice",
+        "type": "form",
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_order_id" } },
+                    { "tag": "field", "attrs": { "name": "x_partner_id" } },
+                    { "tag": "field", "attrs": { "name": "x_date" } },
+                    { "tag": "field", "attrs": { "name": "x_state" } },
+                    { "tag": "field", "attrs": { "name": "x_company_id" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Invoice Lines" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_line_ids" } }
+                  ]
+                },
+                {
+                  "tag": "group",
+                  "attrs": { "string": "Totals" },
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "x_amount_untaxed" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_tax" } },
+                    { "tag": "field", "attrs": { "name": "x_amount_total" } }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       }
     }

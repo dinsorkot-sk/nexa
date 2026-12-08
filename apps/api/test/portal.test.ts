@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { MailThreadService } from '@nexa/engine';
@@ -144,10 +144,14 @@ describe('single-record portal links', () => {
     expect((await publicRead(fresh.body.token as string)).status).toBe(404);
   }, 30_000);
 
-  it('enforces writableFields and actionKey on portal/act', async () => {
+  it('enforces writableFields and actionKey validation at issue time and on portal/act', async () => {
     const readOnly = await share();
     expect(readOnly.status).toBe(201);
     expect((await post('portal/act', { values: { email: 'x@example.test' } }, readOnly.body.token as string)).status).toBe(404);
+
+    // Reject relational/non-portable writableFields and mismatched actionKey at issue time
+    expect((await share({ writableFields: ['company_id'] })).status).toBe(422);
+    expect((await share({ actionKey: 'nonexistent.action' })).status).toBe(422);
 
     const writable = await share({ writableFields: ['email'] });
     expect(writable.status).toBe(201);
@@ -158,6 +162,52 @@ describe('single-record portal links', () => {
     expect(ok.status).toBe(200);
     expect((ok.body.values as Record<string, unknown>).email).toBe('updated@example.test');
   });
+
+  it('migrates an existing old-schema nx_portal_token table on read and issue', async () => {
+    const beta = await engine.tenant('beta');
+    const betaEnv = beta.env({ uid: 1 });
+    await app.get(AuthService).provisionPassword('beta', 'admin', adminPassword);
+    const [betaAdminId] = (await betaEnv.model('res.users').search([['login', '=', 'admin']], { limit: 1 })).ids;
+    expect(betaAdminId).toBeGreaterThan(1);
+    const [betaPartnerId] = (await betaEnv.model('res.partner').create({ name: 'Beta Contact', email: 'beta@example.test' })).ids;
+    const [row] = await betaEnv.model('res.partner').browse(betaPartnerId).read(['create_date']);
+    const createdAt = (row?.create_date as Date).toISOString();
+
+    await beta.driver.query({ text: 'DROP TABLE IF EXISTS nx_portal_token', params: [] });
+    await beta.driver.query({
+      text: `CREATE TABLE nx_portal_token (
+        id SERIAL PRIMARY KEY,
+        token_hash CHAR(64) NOT NULL UNIQUE,
+        model TEXT NOT NULL,
+        record_id INTEGER NOT NULL CHECK (record_id > 0),
+        issuer_uid INTEGER NOT NULL CHECK (issuer_uid > 0),
+        record_created_at TEXT NOT NULL,
+        fields JSONB NOT NULL,
+        include_chatter BOOLEAN NOT NULL DEFAULT FALSE,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked_at TIMESTAMPTZ
+      )`,
+      params: [],
+    });
+    const legacySecret = randomBytes(32).toString('base64url');
+    const legacyHash = createHash('sha256').update(legacySecret).digest('hex');
+    await beta.driver.query({
+      text: `INSERT INTO nx_portal_token (token_hash, model, record_id, issuer_uid, record_created_at, fields, include_chatter, expires_at)
+        VALUES ($1, 'res.partner', $2, $3, $4, '["name","email"]'::jsonb, false, now() + interval '1 day')`,
+      params: [legacyHash, betaPartnerId, betaAdminId, createdAt],
+    });
+
+    const readOld = await publicRead(`nxp1.beta.${legacySecret}`);
+    expect(readOld.status).toBe(200);
+    expect((readOld.body.values as Record<string, unknown>).name).toBe('Beta Contact');
+
+    const betaLogin = await post('auth/login', { tenant: 'beta', login: 'admin', password: adminPassword });
+    expect(betaLogin.status).toBe(200);
+    const issuedBeta = await post('portal/links', {
+      model: 'res.partner', recordId: betaPartnerId, fields: ['name', 'email'], writableFields: ['email'],
+    }, betaLogin.body.accessToken as string);
+    expect(issuedBeta.status).toBe(201);
+  }, 30_000);
 
   it('invalidates a link when its record is deleted', async () => {
     const issued = await share();
