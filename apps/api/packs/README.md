@@ -55,7 +55,7 @@ re-applying would keep its old access rights.
 {
   "name": "my_sales", "version": "1.0.0", "freshFrom": "1.0.0", "title": "...", "description": "...",
   "modules": ["base"],                                             // must be installed
-  "requires": { "currency": "USD", "packs": ["my_base"] },            // optional currency and pack prerequisites (checked via pack.<name>.version)
+  "requires": { "currency": "USD", "packs": ["my_base", { "name": "my_other", "minVersion": "1.0.0" }] }, // optional prerequisites
   "params": { "company": { "model": "res.company", "label": "..." } },
   "steps": [                                                       // applied in order
     { "model":  { "name": "x_order", "description": "Orders" } },  // POST /api/studio/model rules
