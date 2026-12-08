@@ -68,7 +68,7 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       login: 'wh.mgr.a@nexa.test',
       company_id: companyA,
       company_ids: [companyA!],
-      group_ids: [{ op: 'set', ids: [invMgrGroupId!, accUserGroupId!] }],
+      group_ids: [{ op: 'set', ids: [invMgrGroupId!] }],
     })).ids;
     const [uidUserB] = (await su.model('res.users').create({
       name: 'Warehouse Staff B',
@@ -314,6 +314,150 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
 
     // Done picking cannot be unlinked
     await expect(invManagerA.model('x_stock_picking').browse(adjNoReason!).unlink()).rejects.toThrow(/lock|unlink|not allowed/i);
+
+    // M3: clearing x_gl_move_id on done adjustment does NOT post a duplicate GL entry
+    await invManagerA.model('x_stock_picking').browse(adjNoReason!).write({ x_gl_move_id: false });
+    const glMovesForPick = await su.model('x_move').search([['x_stock_picking_id', '=', adjNoReason!]]);
+    expect(glMovesForPick.ids).toHaveLength(1);
+
+    // H1: plain user cannot bypass adjustment rules via internal picking to inventory-usage location
+    const [bypassPick] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'internal',
+      x_location_id: locStockA,
+      x_location_dest_id: locAdjA,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: bypassPick,
+      x_name: 'Bypass attempt',
+      x_product_id: productAvcoId,
+      x_uom_id: uomUnitId,
+      x_qty: 2,
+      x_location_id: locStockA,
+      x_location_dest_id: locAdjA,
+      x_company_id: companyA,
+    });
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [bypassPick!], { action: 'th_inventory.picking_validate' }),
+    ).rejects.toThrow(/adjustment location|validate adjustment/i);
+
+    // M4: positive adjustment with x_price_unit=0 defaults to current AVCO (12) when stock exists
+    const [adjGain] = (await invManagerA.model('x_stock_picking').create({
+      x_picking_type: 'adjustment',
+      x_reason: 'Found extra units',
+      x_location_id: locAdjA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invManagerA.model('x_stock_move').create({
+      x_picking_id: adjGain,
+      x_name: 'Count gain 5 @ 0 (AVCO)',
+      x_product_id: productAvcoId,
+      x_uom_id: uomUnitId,
+      x_qty: 5,
+      x_price_unit: 0,
+      x_location_id: locAdjA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    });
+    await new ButtonService(invManagerA).execute('x_stock_picking', [adjGain!], { action: 'th_inventory.picking_validate_adjustment' });
+    const [qAfterGain] = await invManagerA.model('x_stock_quant').searchRead(
+      [['x_product_id', '=', productAvcoId], ['x_location_id', '=', locStockA]],
+      ['x_qty', 'x_value'],
+    );
+    expect(qAfterGain?.x_qty).toBeCloseTo(30, 4);
+    expect(qAfterGain?.x_value).toBeCloseTo(360, 2);
+
+    // M4: positive adjustment with x_price_unit=0 and no existing stock is rejected
+    const [tmplZeroId] = (await su.model('x_product_template').create({
+      x_name: 'Zero Stock Product',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_company_id: companyA,
+    })).ids;
+    const [prodZeroId] = (await su.model('x_product').create({
+      x_name: 'Zero Stock Product',
+      x_sku: 'ZERO-STK',
+      x_template_id: tmplZeroId,
+      x_company_id: companyA,
+    })).ids;
+    const [adjZeroBad] = (await invManagerA.model('x_stock_picking').create({
+      x_picking_type: 'adjustment',
+      x_reason: 'Zero cost check',
+      x_location_id: locAdjA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invManagerA.model('x_stock_move').create({
+      x_picking_id: adjZeroBad,
+      x_name: 'Gain 1 @ 0 with no stock',
+      x_product_id: prodZeroId,
+      x_uom_id: uomUnitId,
+      x_qty: 1,
+      x_price_unit: 0,
+      x_location_id: locAdjA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    });
+    await expect(
+      new ButtonService(invManagerA).execute('x_stock_picking', [adjZeroBad!], { action: 'th_inventory.picking_validate_adjustment' }),
+    ).rejects.toThrow(/unit cost > 0/i);
+
+    // M2: adjustment in companyB (no GL 1130/5120/MISC) throws Thai+English error and rolls back
+    const [invMgrGroupId] = (await su.model('res.groups').search([['code', '=', 'th_inventory.manager']], { limit: 1 })).ids;
+    const [uidMgrB] = (await su.model('res.users').create({
+      name: 'Warehouse Manager B',
+      login: 'wh.mgr.b@nexa.test',
+      company_id: companyB,
+      company_ids: [companyB!],
+      group_ids: [{ op: 'set', ids: [invMgrGroupId!] }],
+    })).ids;
+    const invManagerB = handle.env({ uid: uidMgrB!, companyIds: [companyB!] });
+    const [locStockB] = (await su.model('x_stock_location').create({
+      x_name: 'WH/Stock B',
+      x_usage: 'internal',
+      x_company_id: companyB,
+    })).ids;
+    const [locAdjB] = (await su.model('x_stock_location').create({
+      x_name: 'Adj B',
+      x_usage: 'inventory',
+      x_company_id: companyB,
+    })).ids;
+    const [tmplB] = (await su.model('x_product_template').create({
+      x_name: 'Widget B',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_company_id: companyB,
+    })).ids;
+    const [prodB] = (await su.model('x_product').create({
+      x_name: 'Widget B',
+      x_sku: 'WDG-B',
+      x_template_id: tmplB,
+      x_company_id: companyB,
+    })).ids;
+    const [adjB] = (await invManagerB.model('x_stock_picking').create({
+      x_picking_type: 'adjustment',
+      x_reason: 'Missing GL test',
+      x_location_id: locAdjB,
+      x_location_dest_id: locStockB,
+      x_company_id: companyB,
+    })).ids;
+    await invManagerB.model('x_stock_move').create({
+      x_picking_id: adjB,
+      x_name: 'Gain B',
+      x_product_id: prodB,
+      x_uom_id: uomUnitId,
+      x_qty: 2,
+      x_price_unit: 10,
+      x_location_id: locAdjB,
+      x_location_dest_id: locStockB,
+      x_company_id: companyB,
+    });
+    await expect(
+      new ButtonService(invManagerB).execute('x_stock_picking', [adjB!], { action: 'th_inventory.picking_validate_adjustment' }),
+    ).rejects.toThrow(/1130\/5120/);
+    const quantsBAfter = await su.model('x_stock_quant').search([['x_company_id', '=', companyB]]);
+    expect(quantsBAfter.ids).toEqual([]);
   });
 
   it('enforces serial uniqueness, creates returns, refreshes reorder rules, and isolates companies', async () => {
@@ -345,7 +489,158 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       new ButtonService(invUserA).execute('x_stock_picking', [serBad!], { action: 'th_inventory.picking_validate' }),
     ).rejects.toThrow(/serial-tracked/i);
 
-    // Reorder rule refresh: on-hand is 25; min 40, max 100 -> suggested 75
+    // M5: tracked product without a lot is rejected on validate
+    const [serNoLot] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: serNoLot,
+      x_name: 'Serial without lot',
+      x_product_id: productSerialId,
+      x_uom_id: uomUnitId,
+      x_qty: 1,
+      x_price_unit: 500,
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    });
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [serNoLot!], { action: 'th_inventory.picking_validate' }),
+    ).rejects.toThrow(/lot or serial number is required/i);
+
+    // M5: serial uniqueness across locations in the same company
+    const [serGood] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: serGood,
+      x_name: 'Serial SN-001 into Stock A',
+      x_product_id: productSerialId,
+      x_uom_id: uomUnitId,
+      x_lot_id: lotId,
+      x_qty: 1,
+      x_price_unit: 500,
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    });
+    await new ButtonService(invUserA).execute('x_stock_picking', [serGood!], { action: 'th_inventory.picking_validate' });
+
+    const [locStockA2] = (await su.model('x_stock_location').create({
+      x_name: 'WH/Stock-2',
+      x_usage: 'internal',
+      x_company_id: companyA,
+    })).ids;
+    const [serDupLoc] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: serDupLoc,
+      x_name: 'Duplicate SN-001 into Stock A2',
+      x_product_id: productSerialId,
+      x_uom_id: uomUnitId,
+      x_lot_id: lotId,
+      x_qty: 1,
+      x_price_unit: 500,
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    });
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [serDupLoc!], { action: 'th_inventory.picking_validate' }),
+    ).rejects.toThrow(/already on hand in another location/i);
+
+    // L5: lot product mismatch rejected on validate
+    const [lotMismatchPick] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: lotMismatchPick,
+      x_name: 'Wrong product for lot',
+      x_product_id: productAvcoId,
+      x_uom_id: uomUnitId,
+      x_lot_id: lotId,
+      x_qty: 1,
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    });
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [lotMismatchPick!], { action: 'th_inventory.picking_validate' }),
+    ).rejects.toThrow(/different product/i);
+
+    // L6: internal transfer carries AVCO value from locStockA (30@12) to locStockA2
+    const [intPick] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'internal',
+      x_location_id: locStockA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: intPick,
+      x_name: 'Internal move 10 units',
+      x_product_id: productAvcoId,
+      x_uom_id: uomUnitId,
+      x_qty: 10,
+      x_location_id: locStockA,
+      x_location_dest_id: locStockA2,
+      x_company_id: companyA,
+    });
+    await new ButtonService(invUserA).execute('x_stock_picking', [intPick!], { action: 'th_inventory.picking_validate' });
+    const [qLoc2] = await invUserA.model('x_stock_quant').searchRead(
+      [['x_product_id', '=', productAvcoId], ['x_location_id', '=', locStockA2]],
+      ['x_qty', 'x_value', 'x_avg_cost'],
+    );
+    expect(qLoc2?.x_qty).toBeCloseTo(10, 4);
+    expect(qLoc2?.x_value).toBeCloseTo(120, 2);
+    expect(qLoc2?.x_avg_cost).toBeCloseTo(12, 4);
+
+    // M6: returns can be created once, second return rejected, and adjustment return rejected
+    const [retReceipt] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create({
+      x_picking_id: retReceipt,
+      x_name: 'Receipt for return test',
+      x_product_id: productAvcoId,
+      x_uom_id: uomUnitId,
+      x_qty: 5,
+      x_price_unit: 12,
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    });
+    await new ButtonService(invUserA).execute('x_stock_picking', [retReceipt!], { action: 'th_inventory.picking_validate' });
+    await new ButtonService(invUserA).execute('x_stock_picking', [retReceipt!], { action: 'th_inventory.picking_return' });
+    const retPickings = await invUserA.model('x_stock_picking').searchRead(
+      [['x_origin_picking_id', '=', retReceipt!]],
+      ['x_picking_type'],
+    );
+    expect(retPickings).toHaveLength(1);
+    expect(retPickings[0]?.x_picking_type).toBe('return_out');
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [retReceipt!], { action: 'th_inventory.picking_return' }),
+    ).rejects.toThrow(/already been returned/i);
+    await expect(
+      new ButtonService(invUserA).execute('x_stock_picking', [intPick!], { action: 'th_inventory.picking_return' }),
+    ).rejects.toThrow(/not allowed|current state|only incoming receipts/i);
+
+    // Reorder rule refresh: on-hand in locStockA is 25 (30 - 10 + 5); min 40, max 100 -> suggested 75
     const [ruleId] = (await invManagerA.model('x_stock_reorder_rule').create({
       x_product_id: productAvcoId,
       x_location_id: locStockA,
@@ -358,8 +653,11 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     expect(rule?.x_on_hand_qty).toBeCloseTo(25, 4);
     expect(rule?.x_suggested_qty).toBeCloseTo(75, 4);
 
-    // Company B user cannot see Company A quants
+    // Company B user cannot see Company A quants or write Company A picking
     const quantsB = await invUserB.model('x_stock_quant').search([]);
     expect(quantsB.ids).toEqual([]);
+    await expect(
+      invUserB.model('x_stock_picking').browse(intPick!).write({ x_note: 'Cross-company write' }),
+    ).rejects.toThrow(/not found|access|denied|rule/i);
   });
 });
