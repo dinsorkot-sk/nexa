@@ -86,7 +86,15 @@ describe('th_sales V06-T2 E2E sales flow', () => {
       x_company_id: companyId,
     })).ids;
     stage = 'setup:user';
-    const [salesUserId] = (await su.model('res.users').create({ name: 'Sales Rep', login: 'salesrep@siam.test', company_id: companyId, company_ids: [companyId] })).ids;
+    const [salesGroupId] = (await su.model('res.groups').search([['code', '=', 'th_sales.user']], { limit: 1 })).ids;
+    const [salesUserId] = (await su.model('res.users').create({
+      name: 'Sales Rep',
+      login: 'salesrep@siam.test',
+      company_id: companyId,
+      company_ids: [companyId],
+      group_ids: salesGroupId ? [{ op: 'set', ids: [salesGroupId] }] : undefined,
+    })).ids;
+    const salesEnv = (await app.get(EngineService).tenant(TENANT)).env({ uid: salesUserId, companyIds: [companyId] });
     stage = 'setup:order';
 
     const [orderId] = (await su.model('x_sale_order').create({
@@ -115,25 +123,41 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     expect(sentOrder?.x_state).toBe('draft');
     expect(sentOrder?.x_amount_total).toBeCloseTo(2140, 2);
 
-    // 2. PDF quote via ir.actions.report
+    // 2. PDF quote via shipped ir.actions.report
     stage = '2:pdf';
-    const [reportId] = (await su.model('ir.actions.report').create({
-      name: 'Quotation PDF',
-      model_name: 'x_sale_order',
-      body_html: '<h1>Quotation {{ x_name }}</h1><p>Total: {{ x_amount_total }}</p>',
-    })).ids;
+    const [reportId] = (await su.model('ir.actions.report').search([
+      ['model_name', '=', 'x_sale_order'],
+      ['name', '=', 'Quotation / Sales Order'],
+    ], { limit: 1 })).ids;
+    expect(reportId).toBeGreaterThan(0);
     const pdfRes = await post('model/ir.actions.report/call/render_html', {
       ids: [reportId],
       args: [[orderId]],
     }, adminToken);
     expect(pdfRes.status).toBe(200);
 
-    // 3. Portal link + sign/accept
+    // 3. Portal link validation + sign/accept (negative & positive)
     stage = '3:portal';
+    const badFieldLink = await post('portal/links', {
+      model: 'x_sale_order',
+      recordId: orderId,
+      fields: ['x_name'],
+      writableFields: ['x_state'],
+    }, adminToken);
+    expect(badFieldLink.status).toBe(422);
+
+    const badActionLink = await post('portal/links', {
+      model: 'x_sale_order',
+      recordId: orderId,
+      fields: ['x_name'],
+      actionKey: 'th_sales.invoice_post',
+    }, adminToken);
+    expect(badActionLink.status).toBe(422);
+
     const linkRes = await post('portal/links', {
       model: 'x_sale_order',
       recordId: orderId,
-      fields: ['x_name', 'x_state', 'x_signed_by'],
+      fields: ['x_name', 'x_state', 'x_signed_by', 'x_signed_at'],
       writableFields: ['x_signed_by', 'x_signature'],
       actionKey: 'th_sales.portal_accept',
     }, adminToken);
@@ -144,35 +168,54 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     expect(readRes.status).toBe(200);
     expect((readRes.body.values as Record<string, unknown>).x_state).toBe('draft');
 
+    // Empty body / missing signature must fail
+    const emptyActRes = await post('portal/act', {}, portalToken);
+    expect(emptyActRes.status).toBeGreaterThanOrEqual(400);
+
     const actRes = await post('portal/act', {
       values: { x_signed_by: 'Somchai K.', x_signature: 'signed-ok' },
     }, portalToken);
+    if (actRes.status !== 200) throw new Error(`actRes ${actRes.status}: ${JSON.stringify(actRes.body)}`);
     expect(actRes.status).toBe(200);
     expect((actRes.body.values as Record<string, unknown>).x_state).toBe('sale');
     expect((actRes.body.values as Record<string, unknown>).x_signed_by).toBe('Somchai K.');
+    expect((actRes.body.values as Record<string, unknown>).x_signed_at).toBeTruthy();
 
-    // 4. Create & validate delivery
+    // Accepting twice must fail
+    const secondActRes = await post('portal/act', {
+      values: { x_signed_by: 'Somchai K.', x_signature: 'signed-ok' },
+    }, portalToken);
+    expect(secondActRes.status).toBeGreaterThanOrEqual(400);
+
+    // 4. Create & validate delivery (as non-admin sales user)
     stage = '4:delivery';
-    await new ServerActionService(su).run('th_sales.create_delivery', { model: 'x_sale_order', ids: [orderId] });
-    const [soWithDeliv] = await su.model('x_sale_order').browse(orderId).read(['x_delivery_id']);
+    await new ServerActionService(salesEnv).run('th_sales.create_delivery', { model: 'x_sale_order', ids: [orderId] });
+    const [soWithDeliv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_delivery_id']);
     const deliveryId = Array.isArray(soWithDeliv?.x_delivery_id) ? soWithDeliv.x_delivery_id[0] as number : soWithDeliv?.x_delivery_id as number;
     expect(deliveryId).toBeGreaterThan(0);
 
-    await new ServerActionService(su).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [deliveryId] });
-    const [doneDeliv] = await su.model('x_sale_delivery').browse(deliveryId).read(['x_state']);
+    await expect(salesEnv.model('x_sale_delivery').browse(deliveryId).write({ x_state: 'done' })).rejects.toThrow(/transition/i);
+    await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [deliveryId] });
+    const [doneDeliv] = await salesEnv.model('x_sale_delivery').browse(deliveryId).read(['x_state']);
     expect(doneDeliv?.x_state).toBe('done');
 
-    // 5. Create & post invoice
+    // 5. Create & post invoice (as non-admin sales user) + lifecycle locks
     stage = '5:invoice';
-    await new ServerActionService(su).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [orderId] });
-    const [soWithInv] = await su.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [orderId] });
+    const [soWithInv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
     const invoiceId = Array.isArray(soWithInv?.x_invoice_id) ? soWithInv.x_invoice_id[0] as number : soWithInv?.x_invoice_id as number;
     expect(invoiceId).toBeGreaterThan(0);
 
-    await new ServerActionService(su).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
-    const [postedInv] = await su.model('x_sale_invoice').browse(invoiceId).read(['x_state', 'x_amount_total']);
+    await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_state: 'posted' })).rejects.toThrow(/transition/i);
+    await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
+    const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_state', 'x_amount_total']);
     expect(postedInv?.x_state).toBe('posted');
     expect(postedInv?.x_amount_total).toBeCloseTo(2140, 2);
+
+    // Posted invoice and its lines must be frozen
+    await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_name: 'TAMPERED' })).rejects.toThrow(/lock|read-only|frozen/i);
+    const [invLineId] = (await salesEnv.model('x_sale_invoice_line').search([['x_invoice_id', '=', invoiceId]])).ids;
+    await expect(salesEnv.model('x_sale_invoice_line').browse(invLineId!).write({ x_qty: 99 })).rejects.toThrow(/lock|frozen|read-only/i);
     } catch (err: unknown) {
       const e = err as Record<string, unknown>;
       throw new Error(`Failed at ${stage}: ${e?.message ?? String(err)} | detail=${e?.detail ?? ''} | constraint=${e?.constraint ?? ''}`);
