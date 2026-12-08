@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { TenantHandle } from '@nexa/engine';
+import { ConfigParameterService, type TenantHandle } from '@nexa/engine';
 import { TENANT_HEADER, UID_HEADER } from '@nexa/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
@@ -15,11 +15,13 @@ let handle: TenantHandle;
 let admin: number;
 let service: PacksService;
 
-function makePack(name: string, requires?: { packs?: string[] }): StarterPack {
+type PackDep = string | { name: string; minVersion?: string };
+
+function makePack(name: string, requires?: { packs?: PackDep[] }, version = '1.0.0'): StarterPack {
   const model = `x_${name}`;
   return parseStarterPack(JSON.stringify({
     name,
-    version: '1.0.0',
+    version,
     title: `${name} fixture`,
     description: 'Pack dependency fixture',
     modules: ['base'],
@@ -62,6 +64,12 @@ afterAll(async () => {
 });
 
 describe('starter pack requires.packs', () => {
+  it('rejects a pack that requires itself in the schema', () => {
+    expect(() => makePack('req_self', { packs: ['req_self'] })).toThrow(/cannot require itself/i);
+    expect(() => makePack('req_self_obj', { packs: [{ name: 'req_self_obj', minVersion: '1.0.0' }] }))
+      .toThrow(/cannot require itself/i);
+  });
+
   it('applies a pack without requires normally', async () => {
     const standalone = makePack('req_standalone');
     const load = vi.spyOn(service, 'load').mockResolvedValue(standalone);
@@ -78,15 +86,18 @@ describe('starter pack requires.packs', () => {
     try {
       const res = await apply(child);
       expect(res.status).toBe(422);
-      expect(JSON.stringify(res.body)).toMatch(/requires the pack\(s\): req_missing_dep/);
+      const text = JSON.stringify(res.body);
+      expect(text).toMatch(/req_missing_dep/);
+      expect(text).toMatch(/apply req_missing_dep first/);
 
       const env = handle.env({ uid: 1 });
       await expect(
         (service as unknown as {
           preflight: (h: TenantHandle, e: typeof env, p: StarterPack, params: Record<string, number>, m: string) => Promise<void>;
         }).preflight(handle, env, child, {}, 'pack_req_child_missing'),
-      ).rejects.toThrow(/requires the pack\(s\): req_missing_dep/);
+      ).rejects.toThrow(/apply req_missing_dep first/);
 
+      expect(await new ConfigParameterService(env).get('pack.req_child_missing.version')).toBeNull();
       const rows = await handle.driver.query({
         text: 'SELECT 1 FROM nx_model WHERE name = $1',
         params: ['x_req_child_missing'],
@@ -95,18 +106,35 @@ describe('starter pack requires.packs', () => {
     } finally { load.mockRestore(); }
   });
 
-  it('allows a pack when its required pack is already applied', async () => {
-    const basePack = makePack('req_base_dep');
-    const childPack = makePack('req_child_ok', { packs: ['req_base_dep'] });
+  it('allows a pack when its required pack is present and rejects partial dependencies or outdated minVersion', async () => {
+    const basePack = makePack('req_base_dep', undefined, '1.2.0');
+    const childOk = makePack('req_child_ok', { packs: [{ name: 'req_base_dep', minVersion: '1.2.0' }] });
+    const childPartial = makePack('req_child_partial', { packs: ['req_base_dep', 'req_missing_other'] });
+    const childTooNew = makePack('req_child_too_new', { packs: [{ name: 'req_base_dep', minVersion: '2.0.0' }] });
+
     const load = vi.spyOn(service, 'load').mockImplementation(async (name) => {
       if (name === 'req_base_dep') return basePack;
-      if (name === 'req_child_ok') return childPack;
+      if (name === 'req_child_ok') return childOk;
+      if (name === 'req_child_partial') return childPartial;
+      if (name === 'req_child_too_new') return childTooNew;
       throw new Error(`Unexpected pack ${name}`);
     });
     try {
-      const baseRes = await apply(basePack);
-      expect(baseRes.status).toBe(200);
-      const childRes = await apply(childPack);
+      expect((await apply(basePack)).status).toBe(200);
+
+      const partialRes = await apply(childPartial);
+      expect(partialRes.status).toBe(422);
+      expect(JSON.stringify(partialRes.body)).toMatch(/apply req_missing_other first/);
+      expect(JSON.stringify(partialRes.body)).not.toMatch(/req_base_dep/);
+      expect(await new ConfigParameterService(handle.env({ uid: 1 })).get('pack.req_child_partial.version')).toBeNull();
+
+      const outdatedRes = await apply(childTooNew);
+      expect(outdatedRes.status).toBe(422);
+      expect(JSON.stringify(outdatedRes.body)).toMatch(/req_base_dep >= 2\.0\.0 \(installed 1\.2\.0\)/);
+      expect(JSON.stringify(outdatedRes.body)).toMatch(/apply req_base_dep first/);
+      expect(await new ConfigParameterService(handle.env({ uid: 1 })).get('pack.req_child_too_new.version')).toBeNull();
+
+      const childRes = await apply(childOk);
       expect(childRes.status).toBe(200);
       expect(childRes.body).toMatchObject({ created: { models: 1, fields: 1 } });
     } finally { load.mockRestore(); }
