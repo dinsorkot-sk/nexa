@@ -315,8 +315,10 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     // Done picking cannot be unlinked
     await expect(invManagerA.model('x_stock_picking').browse(adjNoReason!).unlink()).rejects.toThrow(/lock|unlink|not allowed/i);
 
-    // M3: clearing x_gl_move_id on done adjustment does NOT post a duplicate GL entry
-    await invManagerA.model('x_stock_picking').browse(adjNoReason!).write({ x_gl_move_id: false });
+    // M3: clearing x_gl_move_id on done adjustment does NOT post a duplicate GL entry.
+    // x_gl_move_id is system-only (writeGroups), so the clear is done as system.
+    await expect(invManagerA.model('x_stock_picking').browse(adjNoReason!).write({ x_gl_move_id: false })).rejects.toThrow(/read-only/i);
+    await su.model('x_stock_picking').browse(adjNoReason!).write({ x_gl_move_id: false });
     const glMovesForPick = await su.model('x_move').search([['x_stock_picking_id', '=', adjNoReason!]]);
     expect(glMovesForPick.ids).toHaveLength(1);
 

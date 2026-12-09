@@ -122,6 +122,9 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     vi.unstubAllEnvs();
   });
 
+  // Fresh system env per stock read: a shared env keeps the record it read before a system automation changed it
+  const sys = () => handle.env({ uid: 1 });
+
   async function quantOnStock() {
     // fresh env per read: the su env cached the pre-delivery quant
     const [q] = await handle.env({ uid: 1 }).model('x_stock_quant').searchRead(
@@ -165,7 +168,7 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     await new ConfigParameterService(depEnv).set('pack.th_inventory.version', '1.9.0');
     await expect(
       packs.apply(depHandle, freshDep, await packs.load('th_sales'), { company: depCompanyId! }),
-    ).rejects.toThrow(/requires th_inventory >= 2\.0\.0 \(installed 1\.9\.0\)/);
+    ).rejects.toThrow(/requires th_inventory >= 2\.1\.0 \(installed 1\.9\.0\)/);
   });
 
   it('confirm creates an outgoing picking; validated delivery posts COGS 400 at AVCO', async () => {
@@ -181,10 +184,11 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     expect(d1Row?.x_state).toBe('draft');
     const pick1 = oneId(d1Row?.x_picking_id);
     expect(pick1).toBeGreaterThan(0);
-    const [p1Row] = await salesEnv.model('x_stock_picking').browse(pick1).read(['x_picking_type', 'x_state']);
+    // Stock records are read as system: the sales rep holds no inventory group
+    const [p1Row] = await sys().model('x_stock_picking').browse(pick1).read(['x_picking_type', 'x_state']);
     expect(p1Row?.x_picking_type).toBe('outgoing');
     expect(p1Row?.x_state).toBe('draft');
-    const p1Moves = await salesEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pick1]], ['x_qty', 'x_product_id']);
+    const p1Moves = await sys().model('x_stock_move').searchRead([['x_picking_id', '=', pick1]], ['x_qty', 'x_product_id']);
     expect(p1Moves).toHaveLength(1);
     expect(p1Moves[0]?.x_qty).toBeCloseTo(4, 4);
     expect((await quantOnStock())?.x_qty).toBeCloseTo(10, 4);
@@ -193,7 +197,7 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d1] });
     const [d1Done] = await salesEnv.model('x_sale_delivery').browse(d1).read(['x_state', 'x_gl_move_id']);
     expect(d1Done?.x_state).toBe('done');
-    const [p1Done] = await salesEnv.model('x_stock_picking').browse(pick1).read(['x_state']);
+    const [p1Done] = await sys().model('x_stock_picking').browse(pick1).read(['x_state']);
     expect(p1Done?.x_state).toBe('done');
 
     const q1 = await quantOnStock();
@@ -201,7 +205,7 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     expect(q1?.x_value).toBeCloseTo(600, 2);
     expect(q1?.x_avg_cost).toBeCloseTo(100, 4);
 
-    const [m1] = await salesEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pick1]], ['x_value', 'x_unit_cost']);
+    const [m1] = await sys().model('x_stock_move').searchRead([['x_picking_id', '=', pick1]], ['x_value', 'x_unit_cost']);
     expect(m1?.x_value).toBeCloseTo(400, 2);
     expect(m1?.x_unit_cost).toBeCloseTo(100, 4);
 
@@ -248,7 +252,7 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     const [d2Row] = await salesEnv.model('x_sale_delivery').browse(d2).read(['x_state', 'x_gl_move_id', 'x_picking_id']);
     expect(d2Row?.x_state).toBe('draft');
     expect(oneId(d2Row?.x_gl_move_id ?? 0)).toBe(0);
-    const [p2Row] = await salesEnv.model('x_stock_picking').browse(oneId(d2Row?.x_picking_id)).read(['x_state']);
+    const [p2Row] = await sys().model('x_stock_picking').browse(oneId(d2Row?.x_picking_id)).read(['x_state']);
     expect(p2Row?.x_state).toBe('draft');
 
     // Nothing delivered yet: order line delivered qty stays 0
@@ -275,7 +279,7 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
 
     // Draft edit to 5: the stock move follows to 5, validation is refused (5 > ordered 3)
     await salesEnv.model('x_sale_delivery_line').browse(line3).write({ x_qty: 5 });
-    const [mv5] = await salesEnv.model('x_stock_move').searchRead([['id', '=', move3]], ['x_qty']);
+    const [mv5] = await sys().model('x_stock_move').searchRead([['id', '=', move3]], ['x_qty']);
     expect(mv5?.x_qty).toBeCloseTo(5, 4);
     await expect(
       new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d3] }),
@@ -420,14 +424,15 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     const [d1Row] = await salesEnv.model('x_sale_delivery').browse(d1).read(['x_picking_id']);
     const pick1 = oneId(d1Row?.x_picking_id);
 
-    await new ServerActionService(salesEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pick1] });
-    const [retId] = (await su.model('x_stock_picking').search(
+    // Warehouse steps run as the inventory manager; the sales rep has no inventory group
+    await new ServerActionService(invMgrEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pick1] });
+    const [retId] = (await sys().model('x_stock_picking').search(
       [['x_origin_picking_id', '=', pick1], ['x_picking_type', '=', 'return_in']],
       { limit: 1 },
     )).ids;
     expect(retId).toBeGreaterThan(0);
-    await new ServerActionService(salesEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId!] });
-    const [retRow] = await salesEnv.model('x_stock_picking').browse(retId!).read(['x_state', 'x_name']);
+    await new ServerActionService(invMgrEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId!] });
+    const [retRow] = await sys().model('x_stock_picking').browse(retId!).read(['x_state', 'x_name']);
     expect(retRow?.x_state).toBe('done');
 
     const retGl = await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id', 'x_ref']);

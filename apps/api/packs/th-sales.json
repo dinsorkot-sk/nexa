@@ -1,7 +1,7 @@
 {
   "name": "th_sales",
-  "version": "1.4.0",
-  "freshFrom": "1.4.0",
+  "version": "1.5.0",
+  "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
   "modules": [
@@ -11,7 +11,7 @@
     "packs": [
       { "name": "th_product", "minVersion": "1.0.0" },
       { "name": "th_accounting", "minVersion": "1.1.0" },
-      { "name": "th_inventory", "minVersion": "2.0.0" }
+      { "name": "th_inventory", "minVersion": "2.1.0" }
     ]
   },
   "params": {
@@ -43,9 +43,7 @@
                       ]
                     ]
                   }
-                },
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_inventory.user"]] } },
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } }
+                }
               ]
             }
           ]
@@ -363,6 +361,7 @@
       "field": {
         "model": "x_sale_order_line",
         "name": "x_order_id",
+        "lockAfterCreate": true,
         "type": "many2one",
         "comodel": "x_sale_order",
         "label": "Order",
@@ -1335,6 +1334,7 @@
         "id": "action_line_sync",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.line_sync",
           "name": "Copy product defaults and apply pricelist",
           "model_name": "x_sale_order_line",
@@ -1390,6 +1390,20 @@
         "values": {
           "key": "th_sales.cancel",
           "name": "Cancel",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "env.model('x_sale_order').write(records.ids, { x_cancel_requested: true });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_order_cancel_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_sales.cancel_transition",
+          "name": "Cancel Sales Order transition (checks run in the cancel rule)",
           "model_name": "x_sale_order",
           "type": "transition",
           "transition": "cancel"
@@ -2020,6 +2034,7 @@
       "field": {
         "model": "x_sale_delivery",
         "name": "x_order_id",
+        "lockAfterCreate": true,
         "type": "many2one",
         "label": "Sales Order",
         "required": true,
@@ -2087,6 +2102,7 @@
       "field": {
         "model": "x_sale_delivery",
         "name": "x_picking_id",
+        "writeGroups": ["base.group_system"],
         "type": "many2one",
         "label": "Stock Transfer",
         "comodel": "x_stock_picking",
@@ -2097,6 +2113,7 @@
       "field": {
         "model": "x_sale_delivery",
         "name": "x_gl_move_id",
+        "writeGroups": ["base.group_system"],
         "type": "many2one",
         "label": "COGS Journal Entry",
         "comodel": "x_move",
@@ -2109,6 +2126,15 @@
         "name": "x_validate_requested",
         "type": "boolean",
         "label": "Validate Requested by Sales Delivery",
+        "defaultExpr": "false"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_cancel_requested",
+        "type": "boolean",
+        "label": "Cancel Requested by User",
         "defaultExpr": "false"
       }
     },
@@ -2188,6 +2214,7 @@
       "field": {
         "model": "x_sale_delivery_line",
         "name": "x_move_id",
+        "writeGroups": ["base.group_system"],
         "type": "many2one",
         "label": "Stock Move",
         "comodel": "x_stock_move",
@@ -2210,7 +2237,7 @@
         "name": "x_qty_done",
         "type": "float",
         "label": "Delivered Quantity",
-        "computeExpr": "(x_is_service == true || x_product_id.x_template_id.x_type == 'service') && x_delivery_id.x_state == 'done' ? (x_qty || 0) : 0"
+        "store": true, "computeExpr": "(x_is_service == true || x_product_id.x_template_id.x_type == 'service') && x_delivery_id.x_state == 'done' ? (x_qty || 0) : 0"
       }
     },
     {
@@ -2226,6 +2253,7 @@
       "field": {
         "model": "x_stock_move",
         "name": "x_sale_line_id",
+        "lockAfterCreate": true,
         "type": "many2one",
         "comodel": "x_sale_order_line",
         "label": "Sales Order Line",
@@ -2238,7 +2266,7 @@
         "name": "x_sale_done_qty",
         "type": "float",
         "label": "Delivered Quantity (done sales move)",
-        "computeExpr": "x_sale_line_id != null && x_state == 'done' ? (x_qty || 0) : 0"
+        "store": true, "computeExpr": "x_sale_line_id != null && x_state == 'done' ? (x_qty || 0) : 0"
       }
     },
     {
@@ -2277,7 +2305,7 @@
         "name": "x_qty_delivered",
         "type": "float",
         "label": "Delivered Quantity",
-        "computeExpr": "x_move_ids.sum('x_sale_done_qty') + x_delivery_line_ids.sum('x_qty_done')"
+        "store": true, "computeExpr": "x_move_ids.sum('x_sale_done_qty') + x_delivery_line_ids.sum('x_qty_done')"
       }
     },
     {
@@ -2310,6 +2338,7 @@
       "field": {
         "model": "x_sale_invoice",
         "name": "x_order_id",
+        "lockAfterCreate": true,
         "type": "many2one",
         "label": "Sales Order",
         "required": true,
@@ -2573,6 +2602,7 @@
       "field": {
         "model": "x_sale_order",
         "name": "x_delivery_id",
+        "writeGroups": ["base.group_system"],
         "type": "many2one",
         "label": "Delivery",
         "comodel": "x_sale_delivery"
@@ -2603,7 +2633,8 @@
               ],
               "writable": [
                 "x_delivery_id",
-                "x_invoice_id"
+                "x_invoice_id",
+                "x_cancel_requested"
               ],
               "unlink": false,
               "frozen_children": [
@@ -2944,6 +2975,7 @@
         "id": "action_create_delivery",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.create_delivery",
           "name": "Create Delivery",
           "model_name": "x_sale_order",
@@ -2957,6 +2989,7 @@
         "id": "action_delivery_post",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.delivery_post",
           "name": "Post Delivery: Stock, COGS and Delivered Qty",
           "model_name": "x_sale_delivery",
@@ -2970,6 +3003,8 @@
         "id": "automation_delivery_post",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_sale_delivery\",\"x_stock_picking\",\"x_stock_move\",\"x_move\",\"x_move_line\",\"x_account\",\"x_journal\"]",
           "key": "th_sales.delivery_post",
           "name": "Post delivery to stock, COGS and order lines when done",
           "model_name": "x_sale_delivery",
@@ -2984,6 +3019,7 @@
         "id": "action_return_cogs_reverse",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.return_cogs_reverse",
           "name": "Reverse COGS on customer return of a sales delivery (Dr 1130 / Cr 5100)",
           "model_name": "x_stock_picking",
@@ -2997,6 +3033,8 @@
         "id": "automation_return_cogs_reverse",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_picking\",\"x_stock_move\",\"x_move\",\"x_move_line\",\"x_account\",\"x_journal\"]",
           "key": "th_sales.return_cogs_reverse",
           "name": "Reverse COGS when a customer return of a sales delivery is done",
           "model_name": "x_stock_picking",
@@ -3029,6 +3067,8 @@
         "id": "automation_picking_validate_request",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_picking\",\"x_stock_move\",\"x_stock_quant\",\"x_stock_location\"]",
           "key": "th_sales.picking_validate_request",
           "name": "Validate outgoing transfer requested by sales delivery",
           "model_name": "x_stock_picking",
@@ -3043,6 +3083,8 @@
         "id": "automation_order_confirm_delivery",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_sale_order\",\"x_sale_delivery\",\"x_sale_delivery_line\",\"x_stock_picking\",\"x_stock_move\",\"x_stock_location\"]",
           "key": "th_sales.create_delivery",
           "name": "Create outgoing delivery and picking when sales order is confirmed",
           "model_name": "x_sale_order",
@@ -3057,6 +3099,7 @@
         "id": "action_order_cancel_picking",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.order_cancel_picking",
           "name": "Cancel the draft transfer of a cancelled sales order",
           "model_name": "x_sale_order",
@@ -3070,6 +3113,8 @@
         "id": "automation_order_cancel_picking",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_picking\",\"x_stock_move\"]",
           "key": "th_sales.order_cancel_picking",
           "name": "Cancel the draft transfer when the sales order is cancelled, so Inventory cannot validate it",
           "model_name": "x_sale_order",
@@ -3081,9 +3126,26 @@
     },
     {
       "record": {
+        "id": "automation_order_cancel_run",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_picking\"]",
+          "key": "th_sales.cancel_run",
+          "name": "Cancel a sales order when cancel is requested; delivery and transfer checks run under elevation",
+          "model_name": "x_sale_order",
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_cancel_requested", "=", true], ["x_state", "in", ["draft", "sent", "sale"]]] },
+          "action": "th_sales.cancel_transition"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_delivery_line_sync",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_sales.delivery_line_sync",
           "name": "Sync delivery line quantity to stock move",
           "model_name": "x_sale_delivery_line",
@@ -3097,6 +3159,8 @@
         "id": "automation_delivery_line_sync",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_move\"]",
           "key": "th_sales.delivery_line_sync",
           "name": "Keep stock move quantity equal to delivery line quantity",
           "model_name": "x_sale_delivery_line",
@@ -3153,18 +3217,6 @@
           "name": "Quotation / Sales Order",
           "model_name": "x_sale_order",
           "body_html": "<h1>Quotation {{ x_name }}</h1><p>Customer: {{ x_partner_id }}</p><p>Status: {{ x_state }}</p><p>Untaxed: {{ x_amount_untaxed }}</p><p>VAT: {{ x_amount_tax }}</p><p>Total: {{ x_amount_total }}</p>"
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "button_create_delivery",
-        "model": "ir.button",
-        "values": {
-          "name": "Create Delivery",
-          "model_name": "x_sale_order",
-          "action": "th_sales.create_delivery",
-          "guard": "x_state == 'sale' and not x_delivery_id"
         }
       }
     },
