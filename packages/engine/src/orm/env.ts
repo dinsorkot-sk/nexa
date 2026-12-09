@@ -48,6 +48,8 @@ export interface EnvInit {
   cache?: RecordCache;
   security?: SecurityHolder;
   automationStack?: readonly string[];
+  /** Models a run_as 'system' automation may read and write past the user's ACL (never sudo). */
+  elevatedModels?: ReadonlySet<string> | undefined;
   actionState?: object;
   forbidCompanyValues?: boolean;
 }
@@ -135,6 +137,8 @@ export class EnvImpl implements Env {
   readonly security: SecurityHolder;
   /** Automation rules currently executing in this call chain (not caller-controllable context). */
   readonly automationStack: readonly string[];
+  /** Models readable and writable past the ACL for this run only (set by an elevated automation). */
+  readonly elevatedModels: ReadonlySet<string> | undefined;
   /** Shared server-action run state (row budget) for a whole action/automation cascade. */
   readonly actionState: object | undefined;
   readonly forbidCompanyValues: boolean;
@@ -156,6 +160,7 @@ export class EnvImpl implements Env {
     this.cache = init.cache ?? new RecordCache();
     this.security = init.security ?? {};
     this.automationStack = Object.freeze([...(init.automationStack ?? [])]);
+    this.elevatedModels = init.elevatedModels?.size ? new Set(init.elevatedModels) : undefined;
     this.actionState = init.actionState;
     this.forbidCompanyValues = init.forbidCompanyValues ?? false;
   }
@@ -165,7 +170,8 @@ export class EnvImpl implements Env {
       tenant: this.tenant, uid: this.uid, companyIds: this.companyIds, context: this.context,
       pinnedSequenceCompanyId: this.pinnedSequenceCompanyId,
       su: this.su, registry: this.registry, db: this.db, cache: this.cache, security: this.security,
-      automationStack: this.automationStack, actionState: this.actionState, forbidCompanyValues: this.forbidCompanyValues, ...patch,
+      automationStack: this.automationStack, elevatedModels: this.elevatedModels, actionState: this.actionState,
+      forbidCompanyValues: this.forbidCompanyValues, ...patch,
     });
   }
 
@@ -187,6 +193,14 @@ export class EnvImpl implements Env {
   withAutomation(key: string): EnvImpl {
     // automations never inherit sudo from the triggering operation; only uid 1 stays superuser
     return this.derive({ automationStack: [...this.automationStack, key], su: this.uid === SUPERUSER_ID });
+  }
+
+  /**
+   * Env whose ACL is lifted for exactly these models (undefined or empty clears it). Record rules and
+   * company checks still apply because `su` stays false. Used by automation.ts only.
+   */
+  withElevatedModels(models: ReadonlySet<string> | undefined): EnvImpl {
+    return this.derive({ elevatedModels: models });
   }
 
   /** Env carrying a server-action run state shared by nested actions and the automations they trigger. */
