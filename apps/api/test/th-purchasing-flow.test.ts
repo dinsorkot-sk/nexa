@@ -54,7 +54,7 @@ beforeAll(async () => {
   expect(login.status).toBe(200);
   adminToken = login.body.accessToken as string;
 
-  // th_purchasing requires th_inventory >= 2.0.0 and th_accounting >= 1.1.0 (plus th_product)
+  // th_purchasing requires th_inventory >= 2.1.0 and th_accounting >= 1.1.0 (plus th_product)
   for (const pack of ['th_accounting', 'th_product', 'th_inventory', 'th_purchasing']) {
     const applyRes = await post(`packs/${pack}/apply`, { params: { company: companyId } }, adminToken);
     if (applyRes.status !== 200) throw new Error(`apply ${pack} failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);

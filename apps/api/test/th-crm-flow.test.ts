@@ -47,7 +47,7 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     })).ids;
 
     const freshEnv = async () => handle.env({ uid: 1 });
-    // th_sales >= 1.4.0 requires th_accounting >= 1.1.0 and th_inventory >= 2.0.0 (plus th_product)
+    // th_sales >= 1.5.0 requires th_accounting >= 1.1.0 and th_inventory >= 2.1.0 (plus th_product)
     for (const packName of ['th_accounting', 'th_product', 'th_inventory', 'th_sales', 'th_crm'] as const) {
       const pack = await packs.load(packName);
       await packs.apply(handle, freshEnv, pack, { company: companyA! });

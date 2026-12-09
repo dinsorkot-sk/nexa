@@ -1,7 +1,7 @@
 {
   "name": "th_inventory",
-  "version": "2.0.0",
-  "freshFrom": "2.0.0",
+  "version": "2.1.0",
+  "freshFrom": "2.1.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
   "modules": ["base"],
@@ -291,7 +291,7 @@
     { "field": { "model": "x_stock_picking", "name": "x_origin", "type": "char", "label": "Source Document" } },
     { "field": { "model": "x_stock_picking", "name": "x_reason", "type": "char", "label": "Adjustment Reason" } },
     { "field": { "model": "x_stock_picking", "name": "x_origin_picking_id", "type": "many2one", "comodel": "x_stock_picking", "label": "Original Transfer", "readonly": true } },
-    { "field": { "model": "x_stock_picking", "name": "x_gl_move_id", "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "readonly": true } },
+    { "field": { "model": "x_stock_picking", "name": "x_gl_move_id", "writeGroups": ["base.group_system"], "type": "many2one", "comodel": "x_move", "label": "Journal Entry", "readonly": true } },
     {
       "field": {
         "model": "x_stock_picking",
@@ -318,7 +318,7 @@
     { "field": { "model": "x_stock_move", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
     { "field": { "model": "x_stock_move", "name": "x_uom_id", "type": "many2one", "comodel": "x_uom", "label": "Unit of Measure" } },
     { "field": { "model": "x_stock_move", "name": "x_lot_id", "type": "many2one", "comodel": "x_stock_lot", "label": "Lot / Serial", "checkCompany": true } },
-    { "field": { "model": "x_stock_move", "name": "x_origin_move_id", "type": "many2one", "comodel": "x_stock_move", "label": "Original Move", "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_origin_move_id", "lockAfterCreate": true, "type": "many2one", "comodel": "x_stock_move", "label": "Original Move", "readonly": true } },
     { "field": { "model": "x_stock_move", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner" } },
     { "field": { "model": "x_stock_move", "name": "x_qty", "type": "float", "label": "Quantity", "digits": [16, 4], "required": true, "default": 1 } },
     { "field": { "model": "x_stock_move", "name": "x_price_unit", "type": "float", "label": "Unit Price / Cost", "digits": [16, 4], "default": 0 } },
@@ -1007,6 +1007,7 @@
         "id": "action_adjustment_post_gl",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_inventory.adjustment_post_gl",
           "name": "Post Inventory Adjustment GL (5120)",
           "model_name": "x_stock_picking",
@@ -1020,6 +1021,7 @@
         "id": "action_move_done_hook",
         "model": "ir.actions.server",
         "values": {
+          "automation_only": true,
           "key": "th_inventory.move_done_hook",
           "name": "Check RD VAT 89 Late Entry",
           "model_name": "x_stock_move",
@@ -1047,6 +1049,8 @@
         "id": "auto_adjustment_post_gl",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_picking\",\"x_move\",\"x_move_line\",\"x_account\",\"x_journal\",\"x_stock_settings\"]",
           "key": "th_inventory.adjustment_post_gl",
           "name": "Post GL 5120 on Adjustment Done",
           "model_name": "x_stock_picking",
@@ -1061,6 +1065,8 @@
         "id": "auto_inventory_move_post",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_move\",\"x_move_line\",\"x_account\",\"x_journal\"]",
           "key": "th_inventory.inventory_move_post",
           "name": "Post Inventory Journal Entry",
           "model_name": "x_move",
@@ -1075,6 +1081,8 @@
         "id": "auto_move_done_hook",
         "model": "ir.automation",
         "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_move\"]",
           "key": "th_inventory.move_done_hook",
           "name": "Check RD VAT 89 on Move Done",
           "model_name": "x_stock_move",

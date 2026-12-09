@@ -242,7 +242,7 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     }
   }, 240_000);
 
-  it('rejects th_sales until th_product, th_accounting, th_inventory are applied, and rejects 1.3.0 -> 1.4.0 (freshFrom)', async () => {
+  it('rejects th_sales until th_product, th_accounting, th_inventory are applied, and rejects an install older than freshFrom 1.5.0 (1.3.0)', async () => {
     const engine = app.get(EngineService);
     const packs = app.get(PacksService);
     const guardHandle = await engine.tenant(GUARD_TENANT);
@@ -253,20 +253,20 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     const salesPack = await packs.load('th_sales');
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.1\.0, th_inventory >= 2\.0\.0; apply th_product, th_accounting, th_inventory first/i);
+    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.1\.0, th_inventory >= 2\.1\.0; apply th_product, th_accounting, th_inventory first/i);
 
     const productPack = await packs.load('th_product');
     await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), productPack, { company: guardCompanyId! });
 
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/requires th_accounting >= 1\.1\.0, th_inventory >= 2\.0\.0; apply th_accounting, th_inventory first/i);
+    ).rejects.toThrow(/requires th_accounting >= 1\.1\.0, th_inventory >= 2\.1\.0; apply th_accounting, th_inventory first/i);
 
     const accountingPack = await packs.load('th_accounting');
     await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), accountingPack, { company: guardCompanyId! });
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/requires th_inventory >= 2\.0\.0; apply th_inventory first/i);
+    ).rejects.toThrow(/requires th_inventory >= 2\.1\.0; apply th_inventory first/i);
 
     const inventoryPack = await packs.load('th_inventory');
     await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), inventoryPack, { company: guardCompanyId! });
