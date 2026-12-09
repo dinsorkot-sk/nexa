@@ -1,10 +1,17 @@
 {
   "name": "th_purchasing",
-  "version": "1.1.0",
-  "freshFrom": "1.0.0",
+  "version": "1.2.0",
+  "freshFrom": "1.1.0",
   "title": "Thailand Purchasing",
-  "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, and role-based access.",
+  "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, role-based access, and receipt/bill bridges to inventory, GR/IR and price variance.",
   "modules": ["base"],
+  "requires": {
+    "packs": [
+      { "name": "th_product", "minVersion": "1.0.0" },
+      { "name": "th_accounting", "minVersion": "1.1.0" },
+      { "name": "th_inventory", "minVersion": "2.0.0" }
+    ]
+  },
   "params": {
     "company": {
       "model": "res.company",
@@ -28,7 +35,9 @@
                     "model": "res.groups",
                     "domain": [["code", "=", "base.group_user"]]
                   }
-                }
+                },
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_inventory.user"]] } },
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } }
               ]
             }
           ]
@@ -198,6 +207,16 @@
     {
       "field": {
         "model": "x_purchase_order_line",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "x_product",
+        "label": "Product",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order_line",
         "name": "x_qty",
         "type": "float",
         "label": "Quantity",
@@ -352,6 +371,28 @@
     {
       "field": {
         "model": "x_purchase_receipt",
+        "name": "x_picking_id",
+        "type": "many2one",
+        "comodel": "x_stock_picking",
+        "label": "Stock Transfer",
+        "readonly": true,
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
+        "name": "x_gl_move_id",
+        "type": "many2one",
+        "comodel": "x_move",
+        "label": "Journal Entry",
+        "readonly": true,
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt",
         "name": "x_date_received",
         "type": "date",
         "label": "Receipt Date"
@@ -454,6 +495,27 @@
     {
       "field": {
         "model": "x_purchase_receipt_line",
+        "name": "x_product_id",
+        "type": "many2one",
+        "comodel": "x_product",
+        "label": "Product",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
+        "name": "x_move_id",
+        "type": "many2one",
+        "comodel": "x_stock_move",
+        "label": "Stock Move",
+        "readonly": true,
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_receipt_line",
         "name": "x_company_id",
         "type": "many2one",
         "comodel": "res.company",
@@ -529,6 +591,35 @@
         "name": "x_date_bill",
         "type": "date",
         "label": "Bill Date"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_gl_move_id",
+        "type": "many2one",
+        "comodel": "x_move",
+        "label": "Journal Entry",
+        "readonly": true,
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_purchase_validate_requested",
+        "type": "boolean",
+        "label": "Validate Requested by Purchase Receipt",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_stock_picking",
+        "name": "x_purchase_bridged",
+        "type": "boolean",
+        "label": "Bridged to Purchasing (receipt transfer)",
+        "default": false
       }
     },
     {
@@ -796,6 +887,9 @@
           "from": ["draft"],
           "to": "sent",
           "already": "skip",
+          "checks": [
+            {"expr":"x_currency_id == x_company_id.currency_id","message":"Only purchase orders in the company currency are supported. / รองรับเฉพาะใบสั่งซื้อที่ใช้สกุลเงินหลักของบริษัทเท่านั้น"}
+          ],
           "effects": []
         }
       }
@@ -811,6 +905,9 @@
           "from": ["draft", "sent"],
           "to": "purchase",
           "already": "skip",
+          "checks": [
+            {"expr":"x_currency_id == x_company_id.currency_id","message":"Only purchase orders in the company currency are supported. / รองรับเฉพาะใบสั่งซื้อที่ใช้สกุลเงินหลักของบริษัทเท่านั้น"}
+          ],
           "effects": []
         }
       }
@@ -826,6 +923,9 @@
           "from": ["draft", "sent", "purchase"],
           "to": "cancel",
           "already": "skip",
+          "checks": [
+            {"expr":"x_receipt_id.x_state != 'done' and x_receipt_id.x_gl_move_id == null and x_receipt_id.x_picking_id.x_state != 'done'","message":"Cannot cancel: the goods receipt or its transfer is already done. / ไม่สามารถยกเลิกได้: ใบรับสินค้าหรือใบโอนสต็อกเสร็จสิ้นแล้ว"}
+          ],
           "effects": []
         }
       }
@@ -840,7 +940,13 @@
           "initial_state": "draft",
           "locks": [
             {
-              "states": ["done", "cancel"],
+              "states": ["done"],
+              "writable": ["x_gl_move_id"],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            },
+            {
+              "states": ["cancel"],
               "writable": [],
               "unlink": false,
               "frozen_children": ["x_line_ids"]
@@ -860,6 +966,12 @@
           "from": ["draft"],
           "to": "done",
           "already": "skip",
+          "checks": [
+            {
+              "expr": "x_order_id.x_state != 'cancel'",
+              "message": "Cannot validate the receipt: the purchase order is cancelled. / ไม่สามารถตรวจสอบใบรับสินค้าได้: ใบสั่งซื้อถูกยกเลิกแล้ว"
+            }
+          ],
           "effects": []
         }
       }
@@ -874,7 +986,13 @@
           "initial_state": "draft",
           "locks": [
             {
-              "states": ["posted", "cancel"],
+              "states": ["posted"],
+              "writable": ["x_gl_move_id"],
+              "unlink": false,
+              "frozen_children": ["x_line_ids"]
+            },
+            {
+              "states": ["cancel"],
               "writable": [],
               "unlink": false,
               "frozen_children": ["x_line_ids"]
@@ -1364,7 +1482,7 @@
           "name": "Receive Products",
           "model_name": "x_purchase_order",
           "type": "script",
-          "code": "const rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a receipt');\n  if (r.x_receipt_id) raise('Receipt already created');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_qty'] });\n  const rids = env.model('x_purchase_receipt').create({ x_name: 'REC/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft' });\n  const rid = rids[0];\n  for (const l of lines) {\n    env.model('x_purchase_receipt_line').create({ x_receipt_id: rid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_qty_ordered: l.x_qty, x_qty_received: l.x_qty, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_receipt_id: rid });\n}"
+          "code": "const rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a receipt');\n  if (r.x_receipt_id) raise('Receipt already created');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_product_id', 'x_qty', 'x_price_unit'] });\n  const stock = [];\n  for (const l of lines) {\n    if (!l.x_product_id) continue;\n    const [p] = env.model('x_product').search([['id', '=', l.x_product_id]], { fields: ['x_template_id'], limit: 1 });\n    const [t] = p && p.x_template_id ? env.model('x_product_template').search([['id', '=', p.x_template_id]], { fields: ['x_type'], limit: 1 }) : [];\n    if (t && t.x_type === 'product') stock.push(l.id);\n  }\n  let pickId = false;\n  let locIn = false;\n  let locVend = false;\n  if (stock.length > 0) {\n    const [wh] = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'internal']], { limit: 1 });\n    const [vend] = env.model('x_stock_location').search([['x_company_id', '=', r.x_company_id], ['x_usage', '=', 'supplier']], { limit: 1 });\n    if (!wh || !vend) raise('Cannot create receipt: stock or vendor location is missing for this company. / ไม่สามารถสร้างใบรับสินค้าได้: ไม่พบสถานที่เก็บสต็อกหรือผู้ขายสำหรับบริษัทนี้');\n    locIn = wh.id;\n    locVend = vend.id;\n    pickId = env.model('x_stock_picking').create({ x_name: 'PICKIN/' + r.x_name, x_picking_type: 'incoming', x_partner_id: r.x_partner_id, x_location_id: locVend, x_location_dest_id: locIn, x_origin: r.x_name, x_purchase_bridged: true, x_company_id: r.x_company_id })[0];\n  }\n  const rids = env.model('x_purchase_receipt').create({ x_name: 'REC/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_picking_id: pickId });\n  const rid = rids[0];\n  for (const l of lines) {\n    const isStock = stock.includes(l.id);\n    let moveId = false;\n    if (isStock) {\n      moveId = env.model('x_stock_move').create({ x_picking_id: pickId, x_name: l.x_name, x_product_id: l.x_product_id, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_location_id: locVend, x_location_dest_id: locIn, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id })[0];\n    }\n    env.model('x_purchase_receipt_line').create({ x_receipt_id: rid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_product_id: isStock ? l.x_product_id : false, x_move_id: moveId, x_qty_ordered: l.x_qty, x_qty_received: l.x_qty, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_receipt_id: rid });\n}"
         }
       }
     },
@@ -1389,7 +1507,7 @@
           "name": "Validate Receipt Check",
           "model_name": "x_purchase_receipt",
           "type": "script",
-          "code": "const rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft receipts can be validated');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.x_order_id]], { fields: ['id', 'x_qty'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', r.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty_ordered', 'x_qty_received'] });\n  for (const rl of recLines) {\n    if (rl.x_qty_received < 0) raise('Received qty cannot be negative for: ' + rl.x_name);\n    if (rl.x_qty_received > rl.x_qty_ordered) raise('Over-receipt: received qty exceeds ordered qty for: ' + rl.x_name);\n    if (rl.x_order_line_id) {\n      for (const pl of poLines) {\n        if (pl.id == rl.x_order_line_id && rl.x_qty_received > pl.x_qty) {\n          raise('Over-receipt: received qty exceeds PO qty for: ' + rl.x_name);\n        }\n      }\n    }\n  }\n}"
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'draft') raise('Only draft receipts can be validated');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.x_order_id]], { fields: ['id', 'x_qty'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', r.id]], { fields: ['id', 'x_name', 'x_order_line_id', 'x_qty_ordered', 'x_qty_received', 'x_move_id'] });\n  // a transfer already validated in Inventory is locked: its moved qty is what was received\n  const locked = new Set();\n  for (const rl of recLines) {\n    const moveId = idOf(rl.x_move_id);\n    if (!moveId) continue;\n    const [mv] = env.model('x_stock_move').search([['id', '=', moveId]], { fields: ['x_qty', 'x_picking_id'], limit: 1 });\n    const pickId = mv ? idOf(mv.x_picking_id) : false;\n    const [pk] = pickId ? env.model('x_stock_picking').search([['id', '=', pickId]], { fields: ['x_state'], limit: 1 }) : [];\n    if (!pk || pk.x_state !== 'done') continue;\n    locked.add(rl.id);\n    if (Number(mv.x_qty) !== Number(rl.x_qty_received)) {\n      env.model('x_purchase_receipt_line').write([rl.id], { x_qty_received: Number(mv.x_qty) });\n      rl.x_qty_received = Number(mv.x_qty);\n    }\n  }\n  for (const rl of recLines) {\n    if (rl.x_qty_received < 0) raise('Received qty cannot be negative for: ' + rl.x_name);\n    if (rl.x_qty_received > rl.x_qty_ordered) raise('Over-receipt: received qty exceeds ordered qty for: ' + rl.x_name);\n    if (rl.x_order_line_id) {\n      for (const pl of poLines) {\n        if (pl.id == rl.x_order_line_id && rl.x_qty_received > pl.x_qty) {\n          raise('Over-receipt: received qty exceeds PO qty for: ' + rl.x_name);\n        }\n      }\n    }\n  }\n  for (const rl of recLines) {\n    if (rl.x_move_id && !locked.has(rl.id)) env.model('x_stock_move').write([rl.x_move_id], { x_qty: rl.x_qty_received });\n  }\n}"
         }
       }
     },
@@ -1465,7 +1583,7 @@
           "name": "Check 3-Way Match",
           "model_name": "x_purchase_bill",
           "type": "script",
-          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length == 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    if (!bl.x_order_line_id) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    if (bl.x_qty > poLine.x_qty) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (bl.x_qty > recLine.x_qty_received) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (bl.x_price_unit != poLine.x_price_unit) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (bl.x_tax_rate != poLine.x_tax_rate) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nconst idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst billedBefore = (bill, orderLineId) => {\n  let total = 0;\n  const prior = env.model('x_purchase_bill_line').search([['x_order_line_id', '=', idOf(orderLineId)]], { fields: ['x_bill_id', 'x_qty'] });\n  for (const p of prior) {\n    if (Number(idOf(p.x_bill_id)) === Number(bill.id)) continue;\n    const [pb] = env.model('x_purchase_bill').search([['id', '=', idOf(p.x_bill_id)]], { fields: ['x_state'], limit: 1 });\n    if (pb && pb.x_state === 'posted') total += Number(p.x_qty || 0);\n  }\n  return total;\n};\nfor (const b of bills) {\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received', 'x_move_id'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length == 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    if (!bl.x_order_line_id) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    if (bl.x_qty > poLine.x_qty) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (bl.x_qty > recLine.x_qty_received) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    const cumQty = billedBefore(b, bl.x_order_line_id) + Number(bl.x_qty || 0);\n    if (cumQty > poLine.x_qty) { mismatch = 'Cumulative billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (cumQty > recLine.x_qty_received) { mismatch = 'Cumulative billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (!recLine.x_move_id && bl.x_price_unit != poLine.x_price_unit) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (bl.x_tax_rate != poLine.x_tax_rate) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
         }
       }
     },
@@ -1490,7 +1608,7 @@
           "name": "Post Bill 3-Way Match Check",
           "model_name": "x_purchase_bill",
           "type": "script",
-          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id', 'x_receipt_id'] });\nfor (const b of bills) {\n  if (b.x_state != 'draft') raise('Only draft bills can be posted');\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) raise('3-way match failed: no goods receipt linked to PO');\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') raise('3-way match failed: goods receipt must be validated first');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (billLines.length == 0) raise('3-way match failed: bill has no lines');\n  for (const bl of billLines) {\n    if (!bl.x_order_line_id) raise('3-way match failed: bill line missing PO line link');\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) raise('3-way match failed: missing PO or receipt line');\n    if (bl.x_qty > poLine.x_qty) raise('3-way match failed: billed qty exceeds PO ordered qty');\n    if (bl.x_qty > recLine.x_qty_received) raise('3-way match failed: billed qty exceeds received qty');\n    if (bl.x_price_unit != poLine.x_price_unit) raise('3-way match failed: billed unit price differs from PO');\n    if (bl.x_tax_rate != poLine.x_tax_rate) raise('3-way match failed: billed VAT rate differs from PO');\n  }\n  env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n}"
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_state', 'x_order_id', 'x_receipt_id'] });\nconst idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst billedBefore = (bill, orderLineId) => {\n  let total = 0;\n  const prior = env.model('x_purchase_bill_line').search([['x_order_line_id', '=', idOf(orderLineId)]], { fields: ['x_bill_id', 'x_qty'] });\n  for (const p of prior) {\n    if (Number(idOf(p.x_bill_id)) === Number(bill.id)) continue;\n    const [pb] = env.model('x_purchase_bill').search([['id', '=', idOf(p.x_bill_id)]], { fields: ['x_state'], limit: 1 });\n    if (pb && pb.x_state === 'posted') total += Number(p.x_qty || 0);\n  }\n  return total;\n};\nfor (const b of bills) {\n  if (b.x_state != 'draft') raise('Only draft bills can be posted');\n  let rid = b.x_receipt_id;\n  if (!rid) {\n    const pos = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'] });\n    if (pos.length > 0) rid = pos[0].x_receipt_id;\n  }\n  if (!rid) raise('3-way match failed: no goods receipt linked to PO');\n  const recs = env.model('x_purchase_receipt').search([['id', '=', rid]], { fields: ['x_state'] });\n  if (recs.length == 0 || recs[0].x_state != 'done') raise('3-way match failed: goods receipt must be validated first');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rid]], { fields: ['x_order_line_id', 'x_qty_received', 'x_move_id'] });\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (billLines.length == 0) raise('3-way match failed: bill has no lines');\n  for (const bl of billLines) {\n    if (!bl.x_order_line_id) raise('3-way match failed: bill line missing PO line link');\n    let poLine = false;\n    for (const pl of poLines) { if (pl.id == bl.x_order_line_id) { poLine = pl; break; } }\n    let recLine = false;\n    for (const rl of recLines) { if (rl.x_order_line_id == bl.x_order_line_id) { recLine = rl; break; } }\n    if (!poLine || !recLine) raise('3-way match failed: missing PO or receipt line');\n    if (bl.x_qty > poLine.x_qty) raise('3-way match failed: billed qty exceeds PO ordered qty');\n    if (bl.x_qty > recLine.x_qty_received) raise('3-way match failed: billed qty exceeds received qty');\n    const cumQty = billedBefore(b, bl.x_order_line_id) + Number(bl.x_qty || 0);\n    if (cumQty > poLine.x_qty) raise('3-way match failed: cumulative billed qty exceeds PO ordered qty / ยอดวางบิลสะสมเกินจำนวนที่สั่ง');\n    if (cumQty > recLine.x_qty_received) raise('3-way match failed: cumulative billed qty exceeds received qty / ยอดวางบิลสะสมเกินจำนวนที่รับ');\n    if (!recLine.x_move_id && bl.x_price_unit != poLine.x_price_unit) raise('3-way match failed: billed unit price differs from PO');\n    if (bl.x_tax_rate != poLine.x_tax_rate) raise('3-way match failed: billed VAT rate differs from PO');\n  }\n  env.model('x_purchase_bill').write([b.id], { x_receipt_id: rid, x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n}"
         }
       }
     },
@@ -1529,6 +1647,225 @@
           "model_name": "x_purchase_bill",
           "action": "th_purchasing.bill_post",
           "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_receipt_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.receipt_post",
+          "name": "Post Receipt: Stock and GR/IR",
+          "model_name": "x_purchase_receipt",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_receipt').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_picking_id', 'x_company_id', 'x_gl_move_id', 'x_date_received'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_gl_move_id) continue;\n  let value = 0;\n  if (r.x_picking_id) {\n    env.model('x_stock_picking').write([r.x_picking_id], { x_purchase_validate_requested: true });\n    const [pk] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n    if (!pk || pk.x_state !== 'done') raise('Stock transfer was not validated. / ไม่สามารถตรวจสอบใบโอนสต็อกได้');\n    const [existing] = env.model('x_move').search([['x_stock_picking_id', '=', r.x_picking_id]], { fields: ['id'], limit: 1 });\n    if (existing) { env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: existing.id }); continue; }\n    const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.x_picking_id]], { fields: ['x_value'] });\n    for (const m of moves) value += Number(m.x_value || 0);\n  }\n  value = Math.round(value * 100) / 100;\n  if (value > 0) {\n    const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n    if (!acInv || !acGrir || !jr || !currencyId) raise('Cannot post receipt: account 1130/2110, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีการรับสินค้าได้: ไม่พบบัญชี 1130/2110 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n    const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date_received || today, x_ref: 'GRN ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id, x_stock_picking_id: r.x_picking_id || false })[0];\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (goods received)', x_debit: value, x_credit: 0, x_amount_currency: value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acGrir.id, x_name: 'Goods Received Not Invoiced', x_debit: 0, x_credit: value, x_amount_currency: -value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n    env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: moveId });\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_receipt_post",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.receipt_post",
+          "name": "Post validated receipt to stock and GR/IR",
+          "model_name": "x_purchase_receipt",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "done"
+              ],
+              [
+                "x_gl_move_id",
+                "=",
+                false
+              ]
+            ]
+          },
+          "action": "th_purchasing.receipt_post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_gl_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.bill_gl_post",
+          "name": "Post Bill: GR/IR, Price Variance and AP",
+          "model_name": "x_purchase_bill",
+          "type": "script",
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_order_id', 'x_gl_move_id', 'x_company_id', 'x_date_bill', 'x_partner_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nconst cents = (n) => Math.round(Number(n || 0) * 100) / 100;\nconst idOf = (v) => (Array.isArray(v) ? v[0] : v);\nfor (const b of bills) {\n  if (b.x_state !== 'posted' || b.x_gl_move_id) continue;\n  const [existing] = env.model('x_move').search([['x_ref', '=', 'BILL #' + b.id + ' ' + b.x_name], ['x_company_id', '=', b.x_company_id]], { fields: ['id'], limit: 1 });\n  if (existing) { env.model('x_purchase_bill').write([b.id], { x_gl_move_id: existing.id }); continue; }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate', 'x_tax_amount'] });\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_price_unit'] });\n  const [po] = env.model('x_purchase_order').search([['id', '=', b.x_order_id]], { fields: ['x_receipt_id'], limit: 1 });\n  const recLines = po && po.x_receipt_id ? env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', po.x_receipt_id]], { fields: ['x_order_line_id', 'x_move_id'] }) : [];\n  let stockNet = 0;\n  let serviceNet = 0;\n  let receiptValue = 0;\n  let vat = 0;\n  for (const bl of billLines) {\n    const amount = cents(Number(bl.x_qty || 0) * Number(bl.x_price_unit || 0));\n    vat += cents(bl.x_tax_amount);\n    const rl = recLines.find((x) => idOf(x.x_order_line_id) == idOf(bl.x_order_line_id));\n    if (rl && rl.x_move_id) {\n      const pl = poLines.find((x) => idOf(x.id) == idOf(bl.x_order_line_id));\n      stockNet += amount;\n      receiptValue += cents(Number(bl.x_qty || 0) * Number(pl ? pl.x_price_unit || 0 : 0));\n    } else {\n      serviceNet += amount;\n    }\n  }\n  stockNet = cents(stockNet);\n  serviceNet = cents(serviceNet);\n  receiptValue = cents(receiptValue);\n  vat = cents(vat);\n  const variance = cents(stockNet - receiptValue);\n  const total = cents(stockNet + serviceNet);\n  const gross = cents(total + vat);\n  if (total <= 0 && receiptValue <= 0) continue;\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVar] = env.model('x_account').search([['x_code', '=', '5110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acSvc] = env.model('x_account').search([['x_code', '=', '5200'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVat] = env.model('x_account').search([['x_code', '=', '1140'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acAp] = env.model('x_account').search([['x_code', '=', '2100'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'PUR'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', b.x_company_id]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acGrir || !acVar || !acSvc || !acVat || !acAp || !jr || !currencyId) raise('Cannot post vendor bill: accounts 2110/5110/5200/1140/2100, PUR journal or company currency is missing. / ไม่สามารถลงบัญชีใบแจ้งหนี้ได้: ไม่พบบัญชี 2110/5110/5200/1140/2100 สมุดรายวัน PUR หรือสกุลเงินของบริษัท');\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: b.x_date_bill || today, x_ref: 'BILL #' + b.id + ' ' + b.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id })[0];\n  const addLine = (acc, debit, credit, name, withPartner) => {\n    if (debit <= 0 && credit <= 0) return;\n    const vals = { x_move_id: moveId, x_account_id: acc.id, x_name: name, x_debit: debit, x_credit: credit, x_amount_currency: debit - credit, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id };\n    if (withPartner && b.x_partner_id) vals.x_partner_id = b.x_partner_id;\n    env.model('x_move_line').create(vals);\n  };\n  addLine(acGrir, receiptValue, 0, 'GR/IR cleared at receipt value', false);\n  addLine(acVar, variance > 0 ? variance : 0, variance < 0 ? -variance : 0, 'Purchase price variance', false);\n  addLine(acSvc, serviceNet, 0, 'Services and non-stock purchases', false);\n  addLine(acVat, vat, 0, 'Input VAT', false);\n  addLine(acAp, 0, gross, 'Accounts payable (vendor bill)', true);\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_purchase_bill').write([b.id], { x_gl_move_id: moveId });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_bill_gl_post",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.bill_gl_post",
+          "name": "Post posted vendor bill to GR/IR, variance and AP",
+          "model_name": "x_purchase_bill",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "posted"
+              ],
+              [
+                "x_gl_move_id",
+                "=",
+                false
+              ]
+            ]
+          },
+          "action": "th_purchasing.bill_gl_post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_po_confirm_receipt",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.po_confirm_receipt",
+          "name": "Create incoming receipt when purchase order is confirmed",
+          "model_name": "x_purchase_order",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "purchase"
+              ],
+              [
+                "x_receipt_id",
+                "=",
+                false
+              ]
+            ]
+          },
+          "action": "th_purchasing.create_receipt"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_picking_validate_request",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.picking_validate_request",
+          "name": "Validate incoming transfer requested by purchase receipt",
+          "model_name": "x_stock_picking",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_purchase_validate_requested",
+                "=",
+                true
+              ],
+              [
+                "x_state",
+                "!=",
+                "done"
+              ],
+              [
+                "x_state",
+                "!=",
+                "cancel"
+              ]
+            ]
+          },
+          "action": "th_inventory.picking_validate"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_picking_grn_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.picking_grn_post",
+          "name": "Post Receipt Transfer: Stock and GR/IR",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst picks = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_company_id', 'x_purchase_bridged'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const p of picks) {\n  if (p.x_state !== 'done' || !p.x_purchase_bridged) continue;\n  const recs = env.model('x_purchase_receipt').search([['x_picking_id', '=', p.id]], { fields: ['id', 'x_name', 'x_gl_move_id', 'x_date_received', 'x_company_id', 'x_order_id'], limit: 1 });\n  if (recs.length === 0) continue;\n  const r = recs[0];\n  const [po] = env.model('x_purchase_order').search([['id', '=', idOf(r.x_order_id)]], { fields: ['x_state'], limit: 1 });\n  if (po && po.x_state === 'cancel') raise('Cannot validate the receipt transfer: the purchase order is cancelled. / ไม่สามารถตรวจสอบใบโอนสต็อกได้: ใบสั่งซื้อถูกยกเลิกแล้ว');\n  const [existing] = env.model('x_move').search([['x_stock_picking_id', '=', p.id]], { fields: ['id'], limit: 1 });\n  if (existing) {\n    if (!idOf(r.x_gl_move_id)) env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: existing.id });\n    continue;\n  }\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', p.id]], { fields: ['x_value'] });\n  let value = 0;\n  for (const m of moves) value += Number(m.x_value || 0);\n  value = Math.round(value * 100) / 100;\n  if (value <= 0) continue;\n  const companyId = idOf(p.x_company_id) || idOf(r.x_company_id);\n  const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', companyId]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acInv || !acGrir || !jr || !currencyId) raise('Cannot post receipt: account 1130/2110, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีการรับสินค้าได้: ไม่พบบัญชี 1130/2110 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date_received || today, x_ref: 'GRN ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId, x_stock_picking_id: p.id })[0];\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (goods received)', x_debit: value, x_credit: 0, x_amount_currency: value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acGrir.id, x_name: 'Goods Received Not Invoiced', x_debit: 0, x_credit: value, x_amount_currency: -value, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_purchase_receipt').write([r.id], { x_gl_move_id: moveId });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_picking_grn_post",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.picking_grn_post",
+          "name": "Post GR/IR when a bridged receipt transfer is validated from Inventory",
+          "model_name": "x_stock_picking",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "done"
+              ],
+              [
+                "x_purchase_bridged",
+                "=",
+                true
+              ]
+            ]
+          },
+          "action": "th_purchasing.picking_grn_post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_return_grn_reverse",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.return_grn_reverse",
+          "name": "Reverse GR/IR for a return of a bridged receipt",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst picks = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_origin_picking_id', 'x_company_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nconst cents = (n) => Math.round(Number(n || 0) * 100) / 100;\nfor (const p of picks) {\n  const originId = idOf(p.x_origin_picking_id);\n  if (p.x_state !== 'done' || !originId) continue;\n  const [origin] = env.model('x_stock_picking').search([['id', '=', originId]], { fields: ['x_purchase_bridged'], limit: 1 });\n  if (!origin || !origin.x_purchase_bridged) continue;\n  const [done] = env.model('x_move').search([['x_stock_picking_id', '=', p.id]], { fields: ['id'], limit: 1 });\n  if (done) continue;\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', p.id]], { fields: ['x_qty', 'x_value', 'x_origin_move_id'] });\n  let avcoValue = 0;\n  let poValue = 0;\n  for (const m of moves) {\n    const qty = Math.abs(Number(m.x_qty || 0));\n    const value = Math.abs(Number(m.x_value || 0));\n    avcoValue += value;\n    const originMoveId = idOf(m.x_origin_move_id);\n    const [origMove] = originMoveId ? env.model('x_stock_move').search([['id', '=', originMoveId]], { fields: ['x_price_unit'], limit: 1 }) : [];\n    // GR/IR was credited at the PO price when the goods were received, so the return clears it at that price\n    const unit = origMove ? Number(origMove.x_price_unit || 0) : (qty > 0 ? value / qty : 0);\n    poValue += qty * unit;\n  }\n  avcoValue = cents(avcoValue);\n  poValue = cents(poValue);\n  const diff = cents(poValue - avcoValue);\n  if (poValue <= 0 && avcoValue <= 0) continue;\n  const companyId = idOf(p.x_company_id);\n  const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acVar] = env.model('x_account').search([['x_code', '=', '5110'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', companyId]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acInv || !acGrir || !jr || !currencyId || (diff !== 0 && !acVar)) raise('Cannot post return: account 1130/2110/5110, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีการคืนสินค้าได้: ไม่พบบัญชี 1130/2110/5110 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: today, x_ref: 'RETURN GRN ' + p.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId, x_stock_picking_id: p.id })[0];\n  const addLine = (acc, debit, credit, name) => {\n    if (debit <= 0 && credit <= 0) return;\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acc.id, x_name: name, x_debit: debit, x_credit: credit, x_amount_currency: debit - credit, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId });\n  };\n  addLine(acGrir, poValue, 0, 'Goods Received Not Invoiced (return, PO price)');\n  addLine(acInv, 0, avcoValue, 'Inventory (goods returned, AVCO)');\n  if (diff > 0) addLine(acVar, 0, diff, 'Purchase price variance (return)');\n  if (diff < 0) addLine(acVar, -diff, 0, 'Purchase price variance (return)');\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_return_grn_reverse",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_purchasing.return_grn_reverse",
+          "name": "Reverse GR/IR when a return transfer of a bridged receipt is done",
+          "model_name": "x_stock_picking",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "done"
+              ],
+              [
+                "x_origin_picking_id",
+                "!=",
+                false
+              ]
+            ]
+          },
+          "action": "th_purchasing.return_grn_reverse"
         }
       }
     },

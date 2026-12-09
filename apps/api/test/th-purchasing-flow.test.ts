@@ -44,16 +44,23 @@ beforeAll(async () => {
   [companyId] = (await su.model('res.company').search([], { limit: 1 })).ids;
   [thbId] = (await su.model('res.currency').search([['name', '=', 'THB']], { limit: 1 })).ids;
   if (thbId) await su.model('res.company').browse(companyId).write({ currency_id: thbId });
+  // POs use the company currency (GL is posted in it without conversion)
+  const [compRow] = await su.model('res.company').browse(companyId).read(['currency_id']);
+  const compCur = compRow?.currency_id;
+  thbId = Number(Array.isArray(compCur) ? compCur[0] : compCur);
   await auth.provisionPassword(TENANT, 'admin', ADMIN_PASS);
 
   const login = await post('auth/login', { tenant: TENANT, login: 'admin', password: ADMIN_PASS });
   expect(login.status).toBe(200);
   adminToken = login.body.accessToken as string;
 
-  const applyRes = await post('packs/th_purchasing/apply', { params: { company: companyId } }, adminToken);
-  if (applyRes.status !== 200) throw new Error(`apply failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
-  expect(applyRes.status).toBe(200);
-}, 120_000);
+  // th_purchasing requires th_inventory >= 2.0.0 and th_accounting >= 1.1.0 (plus th_product)
+  for (const pack of ['th_accounting', 'th_product', 'th_inventory', 'th_purchasing']) {
+    const applyRes = await post(`packs/${pack}/apply`, { params: { company: companyId } }, adminToken);
+    if (applyRes.status !== 200) throw new Error(`apply ${pack} failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
+    expect(applyRes.status).toBe(200);
+  }
+}, 360_000);
 
 afterAll(async () => {
   await app?.close();
@@ -108,8 +115,7 @@ describe('th_purchasing V06-T3 E2E purchase flow', () => {
     const [confirmedPo] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_state']);
     expect(confirmedPo?.x_state).toBe('purchase');
 
-    // 2. Create Receipt (draft) & verify bill cannot post before receipt is validated
-    await actions.run('th_purchasing.create_receipt', { model: 'x_purchase_order', ids: [poId] });
+    // 2. Receipt (draft) is created automatically on PO confirm; verify bill cannot post before receipt is validated
     const [poWithRec] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_receipt_id']);
     const receiptId = Array.isArray(poWithRec?.x_receipt_id) ? poWithRec.x_receipt_id[0] as number : poWithRec?.x_receipt_id as number;
     expect(receiptId).toBeGreaterThan(0);
