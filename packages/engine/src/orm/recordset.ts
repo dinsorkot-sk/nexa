@@ -9,7 +9,7 @@ import { defaultsProvider, recordGuards, recordHooks, type EnvImpl } from './env
 import { roundMonetary } from './decimal.js';
 import { columnType } from '../schema/sync.js';
 import { isColumn, translationLanguage, type ResolvedField } from './registry.js';
-import { assertRecordRuleCount, checkModelAccess, checkRecordRules, combine, hiddenFields, readRuleResolver, ruleDomain, userSecurity } from '../security/access.js';
+import { assertRecordRuleCount, checkModelAccess, checkRecordRules, combine, hiddenFields, isElevatedModel, readRuleResolver, ruleDomain, userSecurity } from '../security/access.js';
 import { assertAdminRemains, beginAdminStateChange } from '../security/last-admin.js';
 import { extractDependencies, type ExprValue } from '../expr/index.js';
 import { expressionRecord } from './compute.js';
@@ -554,6 +554,7 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('write');
     if (this.ids.length === 0) return;
     await this.checkFieldWrite(Object.keys(vals));
+    await this.checkLockedFields(vals);
     await checkRecordRules(this.env, this.model, this.ids, 'write');
     const inverse = Object.keys(vals).map((name) => this.meta.fields.get(name) as ResolvedField | undefined)
       .filter((field): field is ResolvedField => !!field?.inverseExpr);
@@ -877,12 +878,30 @@ export class RecordsetImpl implements Recordset {
   private async checkFieldWrite(names: string[]): Promise<void> {
     const hidden = await hiddenFields(this.env, this.model);
     for (const n of names) if (hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
-    if (this.env.su) return;
+    // an elevated automation (run_as 'system') on this model may write writeGroups fields (e.g. system-set links)
+    if (this.env.su || isElevatedModel(this.env, this.model)) return;
     const fields = names.map((n) => this.meta.fields.get(n) ?? this.meta.companyDependentFields?.get(n)).filter((f) => f?.writeGroups?.length);
     if (!fields.length) return;
     const sec = await userSecurity(this.env);
     for (const f of fields) {
       if (!f!.writeGroups!.some((g) => sec.groups.has(g))) throw new AccessError(`Field '${this.model}.${f!.name}' is read-only for you`);
+    }
+  }
+
+  /**
+   * lockAfterCreate fields (scalar and many2one links): a write may keep the stored value but may not change it,
+   * unless the caller is su or an elevated automation on this model. Create is never blocked here.
+   */
+  private async checkLockedFields(vals: Vals): Promise<void> {
+    if (this.env.su || isElevatedModel(this.env, this.model)) return;
+    const locked = Object.keys(vals).filter((n) => this.meta.fields.get(n)?.lockAfterCreate);
+    if (!locked.length) return;
+    const rows = await this.env.sudo().model(this.model).browse([...this.ids]).read(locked) as Record<string, unknown>[];
+    const key = (v: unknown): string => JSON.stringify(Array.isArray(v) ? v[0] ?? null : v && typeof v === 'object' && 'id' in v ? (v as { id: unknown }).id ?? null : v ?? null);
+    for (const row of rows) {
+      for (const n of locked) {
+        if (key(row[n]) !== key(vals[n])) throw new AccessError(`Field '${this.model}.${n}' is locked after creation`);
+      }
     }
   }
 

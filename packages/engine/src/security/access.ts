@@ -74,13 +74,21 @@ const PERM_COL: Record<AccessOperation, string> = {
   read: 'perm_read', write: 'perm_write', create: 'perm_create', unlink: 'perm_unlink',
 };
 
+/**
+ * True when this env runs an elevated automation (run_as 'system') that allowlists `model`. Elevation relaxes
+ * the ACL, the transition group gate, field writeGroups and lock_after_create for that model only. env.su stays
+ * false, so record rules and company checks still apply. Protected, reference and shared-partner models are
+ * never elevated, even when listed, so a row stored before the define-time check cannot elevate them.
+ */
+export function isElevatedModel(env: EnvImpl, model: string): boolean {
+  return !env.su && !!env.elevatedModels?.has(model) && !isElevationBlocked(env, model);
+}
+
 /** Throw AccessError unless the ACL grants `op` on `model`. No-op for superuser envs. */
 export async function checkModelAccess(env: EnvImpl, model: string, op: AccessOperation): Promise<void> {
   if (env.su) return;
-  // elevated automation (run_as 'system'): only its allowlisted models skip the ACL. Protected models (res.users,
-  // res.groups, mail.*, every ir.*), reference data and shared partners are refused here too, so a row stored
-  // before the define-time check cannot elevate them. Record rules still apply to what is elevated.
-  if (env.elevatedModels?.has(model) && !isElevationBlocked(env, model)) return;
+  // elevated automation (run_as 'system'): only its allowlisted models skip the ACL. Record rules still apply.
+  if (isElevatedModel(env, model)) return;
   const sec = await userSecurity(env);
   let p = sec.acl.get(model);
   if (!p) {
