@@ -2210,7 +2210,7 @@
         "name": "x_qty_done",
         "type": "float",
         "label": "Delivered Quantity",
-        "computeExpr": "x_is_service == true && x_delivery_id.x_state == 'done' ? (x_qty || 0) : 0"
+        "computeExpr": "(x_is_service == true || x_product_id.x_template_id.x_type == 'service') && x_delivery_id.x_state == 'done' ? (x_qty || 0) : 0"
       }
     },
     {
@@ -2648,7 +2648,8 @@
           "to": "cancel",
           "already": "skip",
           "checks": [
-            { "expr": "x_delivery_id.x_state != 'done'", "message": "Cannot cancel: the delivery is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบส่งของเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" }
+            { "expr": "x_delivery_id.x_state != 'done'", "message": "Cannot cancel: the delivery is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบส่งของเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" },
+            { "expr": "x_delivery_id.x_picking_id.x_state != 'done'", "message": "Cannot cancel: the stock transfer is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบโอนสต็อกเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" }
           ],
           "effects": []
         }
@@ -3048,6 +3049,33 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "sale"], ["x_delivery_id", "=", false]] },
           "action": "th_sales.create_delivery"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_order_cancel_picking",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.order_cancel_picking",
+          "name": "Cancel the draft transfer of a cancelled sales order",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_state', 'x_delivery_id'] });\nfor (const r of rows) {\n  if (r.x_state !== 'cancel' || !r.x_delivery_id) continue;\n  const [d] = env.model('x_sale_delivery').search([['id', '=', idOf(r.x_delivery_id)]], { fields: ['x_state', 'x_picking_id'], limit: 1 });\n  if (!d || d.x_state === 'done' || !d.x_picking_id) continue;\n  const pickId = idOf(d.x_picking_id);\n  const [pk] = env.model('x_stock_picking').search([['id', '=', pickId]], { fields: ['x_state'], limit: 1 });\n  if (pk && (pk.x_state === 'draft' || pk.x_state === 'assigned')) call_action('th_inventory.picking_cancel', { ids: [pickId] });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_order_cancel_picking",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_sales.order_cancel_picking",
+          "name": "Cancel the draft transfer when the sales order is cancelled, so Inventory cannot validate it",
+          "model_name": "x_sale_order",
+          "trigger": "on_write",
+          "filter_domain": { "$jsonText": [["x_state", "=", "cancel"]] },
+          "action": "th_sales.order_cancel_picking"
         }
       }
     },

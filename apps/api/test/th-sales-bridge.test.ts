@@ -472,4 +472,86 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     const [d7Row] = await salesEnv.model('x_sale_delivery').browse(d7).read(['x_picking_id']);
     expect(oneId(d7Row?.x_picking_id)).toBeGreaterThan(0);
   });
+
+  it('cancelling the sales order cancels its draft transfer, so Inventory cannot validate it and no stock leaves', async () => {
+    const so8 = await confirmOrder('QT-BR-008', 1);
+    const [so8Row] = await salesEnv.model('x_sale_order').browse(so8).read(['x_delivery_id']);
+    const d8 = oneId(so8Row?.x_delivery_id);
+    const [d8Row] = await salesEnv.model('x_sale_delivery').browse(d8).read(['x_picking_id']);
+    const p8 = oneId(d8Row?.x_picking_id);
+    const onHand = (await quantOnStock())?.x_qty;
+
+    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [so8] });
+    const [p8Row] = await invMgrEnv.model('x_stock_picking').browse(p8).read(['x_state']);
+    expect(p8Row?.x_state).toBe('cancel');
+
+    await expect(
+      new ServerActionService(invMgrEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [p8] }),
+    ).rejects.toThrow();
+    const [p8After] = await invMgrEnv.model('x_stock_picking').browse(p8).read(['x_state']);
+    expect(p8After?.x_state).toBe('cancel');
+    expect((await quantOnStock())?.x_qty).toBe(onHand);
+  });
+
+  it('refuses to cancel a sales order whose stock transfer is already done', async () => {
+    const so9 = await confirmOrder('QT-BR-009', 1);
+    const [so9Row] = await salesEnv.model('x_sale_order').browse(so9).read(['x_delivery_id']);
+    const d9 = oneId(so9Row?.x_delivery_id);
+    const [d9Row] = await salesEnv.model('x_sale_delivery').browse(d9).read(['x_picking_id']);
+    const p9 = oneId(d9Row?.x_picking_id);
+    await new ButtonService(invMgrEnv).execute('x_stock_picking', [p9], { action: 'th_inventory.picking_validate' });
+
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [so9] }),
+    ).rejects.toThrow(/stock transfer is already done/i);
+    const [so9After] = await salesEnv.model('x_sale_order').browse(so9).read(['x_state']);
+    expect(so9After?.x_state).toBe('sale');
+  });
+
+  it('a hand-added service delivery line delivers its quantity on validation', async () => {
+    const [supTmpl] = (await su.model('x_product_template').create({
+      x_name: 'Bridge Support',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_type: 'service',
+      x_company_id: companyId,
+    })).ids;
+    const [supId] = (await su.model('x_product').create({
+      x_name: 'Bridge Support',
+      x_sku: 'BRG-SUP',
+      x_template_id: supTmpl,
+      x_company_id: companyId,
+    })).ids;
+    const [so10] = (await salesEnv.model('x_sale_order').create({
+      x_name: 'QT-BR-010',
+      x_partner_id: partnerId,
+      x_user_id: salesUid,
+      ...(currencyId ? { x_currency_id: currencyId } : {}),
+      x_company_id: companyId,
+      x_line_ids: [{ op: 'create', values: { x_product_id: supId, x_name: 'Bridge Support', x_qty: 2, x_uom_id: uomUnitId, x_price_unit: 500, x_company_id: companyId } }],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [so10!] });
+    const [so10Row] = await salesEnv.model('x_sale_order').browse(so10!).read(['x_delivery_id']);
+    const d10 = oneId(so10Row?.x_delivery_id);
+    const [svcLine10] = await salesEnv.model('x_sale_order_line').searchRead([['x_order_id', '=', so10]], ['id']);
+
+    // drop the service line that confirm created, then add the same service by hand (no service flag)
+    const auto10 = await salesEnv.model('x_sale_delivery_line').searchRead([['x_delivery_id', '=', d10]], ['id']);
+    await salesEnv.model('x_sale_delivery_line').browse(auto10.map((l) => Number(l.id))).unlink();
+    await salesEnv.model('x_sale_delivery_line').create({
+      x_delivery_id: d10,
+      x_order_line_id: Number(svcLine10!.id),
+      x_product_id: supId,
+      x_name: 'Hand-added support',
+      x_qty: 2,
+      x_uom_id: uomUnitId,
+      x_company_id: companyId,
+    });
+
+    await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [d10] });
+    const [d10Done] = await salesEnv.model('x_sale_delivery').browse(d10).read(['x_state']);
+    expect(d10Done?.x_state).toBe('done');
+    const [svcRow10] = await salesEnv.model('x_sale_order_line').browse(Number(svcLine10!.id)).read(['x_qty_delivered']);
+    expect(svcRow10?.x_qty_delivered).toBeCloseTo(2, 4);
+  });
 });
