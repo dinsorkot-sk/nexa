@@ -450,6 +450,42 @@ describe('th_sales V06-T4 sales-to-stock bridge', { timeout: 240_000 }, () => {
     expect(retByCode['1130']?.x_credit).toBeCloseTo(0, 2);
     expect(retByCode['5100']?.x_debit).toBeCloseTo(0, 2);
     expect(retByCode['5100']?.x_credit).toBeCloseTo(400, 2);
+
+    await expect(new ServerActionService(invMgrEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pick1] }))
+      .rejects.toThrow(/already been returned/i);
+    expect(await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id'])).toHaveLength(1);
+  });
+
+  it('blocks caller-forged COGS return links and ignores an unlinked return price', async () => {
+    const [soId] = (await su.model('x_sale_order').search([['x_name', '=', 'QT-BR-001']], { limit: 1 })).ids;
+    const [so] = await salesEnv.model('x_sale_order').browse(soId!).read(['x_delivery_id']);
+    const [delivery] = await salesEnv.model('x_sale_delivery').browse(oneId(so?.x_delivery_id)).read(['x_picking_id']);
+    const originId = oneId(delivery?.x_picking_id);
+    await expect(invMgrEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_in',
+      x_origin_picking_id: originId,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+
+    const [customerLoc] = (await su.model('x_stock_location').search([['x_company_id', '=', companyId], ['x_usage', '=', 'customer']], { limit: 1 })).ids;
+    const [unlinkedReturn] = (await invMgrEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_in',
+      x_location_id: customerLoc,
+      x_location_dest_id: locStock,
+      x_company_id: companyId,
+    })).ids;
+    await invMgrEnv.model('x_stock_move').create({
+      x_picking_id: unlinkedReturn,
+      x_name: 'Unlinked high-price customer return',
+      x_product_id: productId,
+      x_qty: 1,
+      x_price_unit: 100_000,
+      x_location_id: customerLoc,
+      x_location_dest_id: locStock,
+      x_company_id: companyId,
+    });
+    await new ServerActionService(invMgrEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [unlinkedReturn!] });
+    expect(await su.model('x_move').searchRead([['x_stock_picking_id', '=', unlinkedReturn]], ['id'])).toHaveLength(0);
   });
 
   it('blocks delivery validation after the sales order is cancelled', async () => {
