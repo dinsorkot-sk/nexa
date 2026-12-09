@@ -1,7 +1,7 @@
 import { AccessError, EngineError, ValidationError, type AccessRule, type Env, type ModelDef, type Recordset } from '../contracts/index.js';
 import { extractDependencies, parseExpression, type ExprValue } from '../expr/index.js';
 import type { EnvImpl } from '../orm/env.js';
-import { checkRecordRules, userSecurity } from '../security/access.js';
+import { checkRecordRules, isElevatedModel, userSecurity } from '../security/access.js';
 import { assertSystem } from '../services/common.js';
 import { evaluateFor, readRecord } from '../services/record-scope.js';
 import { nextFromRecord } from '../services/sequence.js';
@@ -246,7 +246,9 @@ export class TransitionService {
       const def = compile(env, row as unknown as Row, policy, index);
       const stateField = policy!.stateField!;
 
-      if (!env.su) {
+      // an elevated automation (run_as 'system') that allowlists this model passes the group gate; record rules,
+      // guards and checks below still apply. Protected and reference models are never elevated (isElevatedModel).
+      if (!env.su && !isElevatedModel(env, model)) {
         const groups = (await userSecurity(env)).groups;
         if (def.groups.length && !def.groups.some((g) => groups.has(g))) throw new AccessError(`Transition '${key}' is not allowed for your groups`);
       }
