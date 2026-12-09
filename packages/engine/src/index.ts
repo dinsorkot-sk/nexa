@@ -11,7 +11,7 @@ export { backupOfflinePgliteTenant, recoverOfflinePgliteTenant } from './tenant/
 export { backupPgTenant, recoverPgTenant } from './tenant/pg-backup.js';
 export { planMigration, applyMigration, indexName, quoteIdent, type MigrationOp, type MigrationPlan, type PlanOptions } from './schema/sync.js';
 export {
-  MetadataStore, MetadataBatch, ensureMetadataTables, loadCustomDefs, combinedSource,
+  MetadataStore, ensureMetadataTables, loadCustomDefs, combinedSource,
   type CustomModelInput, type CustomModelExpressions, type MetadataWriter, type MetadataBatchOptions, type DestructiveOptions,
 } from './metadata/store.js';
 export { ensureSecurityTables, writeModuleSecurity, removeModuleSecurity } from './security/tables.js';

@@ -528,7 +528,10 @@ export class PacksService {
           completed = end;
           return;
         } catch (err) {
-          if (lockLost) throw err;
+          // A lost lock committed nothing; a schema-lock timeout would only time out again, so neither is replayed.
+          if (lockLost || err instanceof ConcurrencyError) throw err;
+          // The batch may have committed before a post-commit failure; replay from the database state.
+          try { await handle.registry.reload(); } catch { throw err; }
         }
       }
       for (let i = start; i < end; i++) {
