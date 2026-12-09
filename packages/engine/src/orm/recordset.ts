@@ -495,8 +495,9 @@ export class RecordsetImpl implements Recordset {
           throw new ValidationError('Request context cannot set defaults for company-dependent fields; supply explicit values');
         }
         await this.checkFieldWrite(Object.keys(v));
+        // request-context defaults are user input: an elevated run must not let them set a writeGroups field (H1)
         await this.checkFieldWrite([...this.meta.fields.keys()].filter((name) =>
-          !(name in v) && Object.hasOwn(this.env.context, 'default_' + name)));
+          !(name in v) && Object.hasOwn(this.env.context, 'default_' + name)), true);
         const defaulted = await this.withDefaults(v);
         await recordGuards()?.beforeCreate(this.env, this.model, [v], [defaulted]);
         const values = await roundNamedPrecision(this.env, this.meta.fields, await this.roundMonetaryValues(await this.delegateValues(defaulted, true)));
@@ -554,8 +555,11 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('write');
     if (this.ids.length === 0) return;
     await this.checkFieldWrite(Object.keys(vals));
-    await this.checkLockedFields(vals);
     await checkRecordRules(this.env, this.model, this.ids, 'write');
+    // after the record rules, so a record the user cannot see never reveals a locked value (L1)
+    const kept = await this.checkLockedFields(vals);
+    if (!kept) return;
+    vals = kept;
     const inverse = Object.keys(vals).map((name) => this.meta.fields.get(name) as ResolvedField | undefined)
       .filter((field): field is ResolvedField => !!field?.inverseExpr);
     if (inverse.length) {
@@ -875,11 +879,12 @@ export class RecordsetImpl implements Recordset {
     return out;
   }
 
-  private async checkFieldWrite(names: string[]): Promise<void> {
+  /** fromContext: the names come from request-context defaults, which elevation never bypasses. */
+  private async checkFieldWrite(names: string[], fromContext = false): Promise<void> {
     const hidden = await hiddenFields(this.env, this.model);
     for (const n of names) if (hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
     // an elevated automation (run_as 'system') on this model may write writeGroups fields (e.g. system-set links)
-    if (this.env.su || isElevatedModel(this.env, this.model)) return;
+    if (this.env.su || (!fromContext && isElevatedModel(this.env, this.model))) return;
     const fields = names.map((n) => this.meta.fields.get(n) ?? this.meta.companyDependentFields?.get(n)).filter((f) => f?.writeGroups?.length);
     if (!fields.length) return;
     const sec = await userSecurity(this.env);
@@ -889,20 +894,24 @@ export class RecordsetImpl implements Recordset {
   }
 
   /**
-   * lockAfterCreate fields (scalar and many2one links): a write may keep the stored value but may not change it,
-   * unless the caller is su or an elevated automation on this model. Create is never blocked here.
+   * lockAfterCreate fields (stored scalar and many2one links): a write may not change the stored value, unless the
+   * caller is su or an elevated automation on this model. Create is never blocked here. Returns the values still to
+   * write: a locked key that repeats the stored value is dropped (L2). Returns null when nothing is left to write.
    */
-  private async checkLockedFields(vals: Vals): Promise<void> {
-    if (this.env.su || isElevatedModel(this.env, this.model)) return;
+  private async checkLockedFields(vals: Vals): Promise<Vals | null> {
+    if (this.env.su || isElevatedModel(this.env, this.model)) return vals;
     const locked = Object.keys(vals).filter((n) => this.meta.fields.get(n)?.lockAfterCreate);
-    if (!locked.length) return;
+    if (!locked.length) return vals;
     const rows = await this.env.sudo().model(this.model).browse([...this.ids]).read(locked) as Record<string, unknown>[];
-    const key = (v: unknown): string => JSON.stringify(Array.isArray(v) ? v[0] ?? null : v && typeof v === 'object' && 'id' in v ? (v as { id: unknown }).id ?? null : v ?? null);
-    for (const row of rows) {
-      for (const n of locked) {
-        if (key(row[n]) !== key(vals[n])) throw new AccessError(`Field '${this.model}.${n}' is locked after creation`);
+    const out: Vals = { ...vals };
+    for (const n of locked) {
+      const f = this.meta.fields.get(n) as ResolvedField;
+      for (const row of rows) {
+        if (lockKey(f, row[n]) !== lockKey(f, vals[n])) throw new AccessError(`Field '${this.model}.${n}' is locked after creation`);
       }
+      delete out[n];
     }
+    return Object.keys(out).length || !Object.keys(vals).length ? out : null;
   }
 
   async onchange(values: Vals, field: string): Promise<Vals> {
@@ -1780,6 +1789,22 @@ export async function sqlCall<T>(fn: () => Promise<T>): Promise<T> {
 function nonNegInt(n: number, what: string): number {
   if (!Number.isInteger(n) || n < 0) throw new EngineError(`Invalid ${what} ${n}`);
   return n;
+}
+
+/**
+ * Comparable form of a stored or incoming value of a lockAfterCreate field (L3): a many2one is compared by id
+ * (read as [id, name], or as {id}), numeric fields by number ('10.00' equals 10), and empty values as null.
+ */
+function lockKey(f: ResolvedField, v: unknown): string {
+  let x: unknown = v;
+  if (Array.isArray(x)) x = x[0];
+  else if (x && typeof x === 'object' && 'id' in x) x = (x as { id: unknown }).id;
+  if (x === '' || (x === false && f.type !== 'boolean')) x = null;
+  if (f.type === 'boolean') return JSON.stringify(Boolean(x));
+  if (typeof x === 'string' && ['integer', 'float', 'monetary', 'many2one'].includes(f.type) && x.trim() !== '' && Number.isFinite(Number(x))) {
+    x = Number(x);
+  }
+  return JSON.stringify(x ?? null);
 }
 
 function coerce(f: ResolvedField, v: unknown): unknown {

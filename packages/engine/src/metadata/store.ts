@@ -391,6 +391,9 @@ function checkLiteralDefault(model: string, name: string, f: FieldDef): void {
   }
 }
 
+/** Field types a lockAfterCreate flag may apply to (see recordset.ts checkLockedFields). */
+const LOCKABLE_TYPES = new Set<string>(['char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one']);
+
 function validateField(model: string, name: string, f: FieldDef): void {
   if (!CUSTOM_FIELD_RE.test(name)) throw new ValidationError(`Custom field '${model}.${name}' must match ${CUSTOM_FIELD_RE}`);
   if (!FIELD_TYPES.has(f.type)) throw new ValidationError(`Unknown field type '${String(f.type)}'`);
@@ -458,8 +461,12 @@ function validateField(model: string, name: string, f: FieldDef): void {
   if (f.writeGroups?.length && f.required && f.default === undefined && f.defaultExpr === undefined) {
     throw new ValidationError(`'${model}.${name}' is required with writeGroups, so it needs a default (other users could not create records)`);
   }
-  if (f.lockAfterCreate !== undefined && typeof f.lockAfterCreate !== 'boolean') {
-    throw new ValidationError(`Invalid lockAfterCreate on '${model}.${name}'`);
+  if (f.lockAfterCreate !== undefined) {
+    if (typeof f.lockAfterCreate !== 'boolean') throw new ValidationError(`Invalid lockAfterCreate on '${model}.${name}'`);
+    // the write-time check compares one stored value, so it covers only stored, plain scalar and many2one fields
+    if (f.lockAfterCreate && (!LOCKABLE_TYPES.has(f.type) || f.companyDependent || f.compute || f.computeExpr || f.related || f.store === false)) {
+      throw new ValidationError(`lockAfterCreate on '${model}.${name}' needs a stored char, text, number, boolean, date, selection or many2one field`);
+    }
   }
   if (f.ratchet !== undefined && (f.ratchet !== 'up' || !RATCHET_TYPES.has(f.type))) {
     throw new ValidationError(`ratchet 'up' on '${model}.${name}' requires a date, datetime, integer, float or monetary field`);
