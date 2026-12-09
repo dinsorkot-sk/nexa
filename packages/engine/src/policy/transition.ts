@@ -247,8 +247,9 @@ export class TransitionService {
       const stateField = policy!.stateField!;
 
       // an elevated automation (run_as 'system') that allowlists this model passes the group gate; record rules,
-      // guards and checks below still apply. Protected and reference models are never elevated (isElevatedModel).
-      if (!env.su && !isElevatedModel(env, model)) {
+      // guards and checks below still apply. Approval steps never pass it: approve() records the triggering uid
+      // as the actor, so an elevated run would log a non-approver. Protected and reference models are never elevated.
+      if (!env.su && (def.approval || !isElevatedModel(env, model))) {
         const groups = (await userSecurity(env)).groups;
         if (def.groups.length && !def.groups.some((g) => groups.has(g))) throw new AccessError(`Transition '${key}' is not allowed for your groups`);
       }

@@ -65,6 +65,8 @@ export const studioField = z.object({
   checkCompany: z.boolean().optional(),
   writeGroups: z.array(z.string().min(1).max(200)).max(50).optional(),
   lockAfterCreate: z.boolean().optional(),
+  // refused rather than silently stripped: the option is spelled lockAfterCreate (N1)
+  lock_after_create: z.undefined({ error: 'Use lockAfterCreate, not lock_after_create' }).optional(),
   ratchet: z.literal('up').optional(),
   // restricts a COMPUTED field to these groups (the engine refuses it on any other field)
   groups: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
