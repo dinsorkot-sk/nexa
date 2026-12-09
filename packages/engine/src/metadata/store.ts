@@ -221,6 +221,84 @@ export interface CustomModelExpressions {
   constraints?: { name: string; expression: string; fields?: string[]; message?: string }[];
 }
 
+/** Additive metadata operations available on a live store or inside an atomic schema batch. */
+export interface MetadataWriter {
+  readonly models: ReadonlyMap<string, ResolvedModel>;
+  createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void>;
+  addField(model: string, name: string, def: FieldDef): Promise<void>;
+  setModelRecName(model: string, field: string | null): Promise<void>;
+  setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
+}
+
+export interface MetadataBatchOptions { summary?: string }
+
+interface MetadataBatchOperations {
+  createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void>;
+  addField(model: string, name: string, def: FieldDef): Promise<void>;
+  setModelRecName(model: string, field: string | null): Promise<void>;
+  setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
+}
+
+/** Staged additive metadata writer passed to `MetadataStore.batch`. */
+export class MetadataBatch implements MetadataWriter {
+  private open = true;
+  private failed = false;
+  private failure: unknown;
+  private tail: Promise<void> = Promise.resolve();
+  private operationCount = 0;
+
+  constructor(
+    private readonly currentModels: () => ReadonlyMap<string, ResolvedModel>,
+    private readonly operations: MetadataBatchOperations,
+  ) {}
+
+  get models(): ReadonlyMap<string, ResolvedModel> { return this.currentModels(); }
+
+  get hasOperations(): boolean { return this.operationCount > 0; }
+
+  createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void> {
+    return this.enqueue(() => this.operations.createModel(input, afterInsert));
+  }
+
+  addField(model: string, name: string, def: FieldDef): Promise<void> {
+    return this.enqueue(() => this.operations.addField(model, name, def));
+  }
+
+  setModelRecName(model: string, field: string | null): Promise<void> {
+    return this.enqueue(() => this.operations.setModelRecName(model, field));
+  }
+
+  setModelExpressions(model: string, input: CustomModelExpressions): Promise<void> {
+    return this.enqueue(() => this.operations.setModelExpressions(model, input));
+  }
+
+  /** @internal Wait for any operations the callback started without awaiting. */
+  async drain(): Promise<void> {
+    await this.tail;
+    if (this.failed) throw this.failure;
+  }
+
+  /** @internal Prevent a saved writer reference from mutating metadata after its transaction. */
+  close(): void { this.open = false; }
+
+  private enqueue(operation: () => Promise<void>): Promise<void> {
+    if (!this.open) return Promise.reject(new EngineError('Metadata batch is no longer open'));
+    this.operationCount++;
+    const result = this.tail.then(async () => {
+      if (this.failed) throw this.failure;
+      if (!this.open) throw new EngineError('Metadata batch is no longer open');
+      await operation();
+    });
+    this.tail = result.then(() => undefined, (error: unknown) => {
+      if (!this.failed) {
+        this.failed = true;
+        this.failure = error;
+      }
+    });
+    return result;
+  }
+}
+
 export interface SnapshotModel {
   name: string;
   description: string | null;
@@ -590,8 +668,10 @@ export function validateCustomExpressions(input: CustomModelExpressions): Custom
  * registry, migrate the schema; only after commit is the new registry swapped in. Any failure
  * rolls back the rows and DDL and keeps the previous registry.
  */
-export class MetadataStore {
+export class MetadataStore implements MetadataWriter {
   constructor(private readonly db: SqlDriver, private readonly registry: ModelRegistry, private readonly tenant = '') {}
+
+  get models(): ReadonlyMap<string, ResolvedModel> { return this.registry.models; }
 
   static for(handle: TenantHandle): MetadataStore {
     if (!(handle.registry instanceof ModelRegistry)) throw new EngineError('Tenant registry does not support metadata changes');
@@ -599,26 +679,7 @@ export class MetadataStore {
   }
 
   async createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void> {
-    if (!CUSTOM_MODEL_RE.test(input.name)) throw new ValidationError(`Custom model '${input.name}' must match ${CUSTOM_MODEL_RE}`);
-    const table = tableName(input.name);
-    if (table.length > 63) throw new ValidationError(`Custom model '${input.name}' produces a table name longer than 63 characters`);
-    if (!this.registry.models.has(input.name) && [...this.registry.models.values()].some((m) => m.table === table)) {
-      throw new ValidationError(`Custom model '${input.name}' conflicts with an existing table name`);
-    }
-    const fields = input.fields ?? {};
-    for (const [n, f] of Object.entries(fields)) validateField(input.name, n, f);
-    const expressions = modelExpressions(input.expressions ?? {});
-    if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
-    await this.change(async (tx) => {
-      const dup = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [input.name] });
-      if (dup.length || this.registry.models.has(input.name)) throw new ValidationError(`Model '${input.name}' already exists`);
-      await tx.query({
-        text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        params: [input.name, input.description ?? null, input.order ?? null, input.recName ?? null, JSON.stringify(expressions)],
-      });
-      for (const [n, f] of Object.entries(fields)) await this.insertField(tx, input.name, n, f);
-      await afterInsert?.(tx);
-    });
+    await this.batch((writer) => writer.createModel(input, afterInsert), { summary: 'Live metadata change' });
   }
 
   /**
@@ -626,44 +687,111 @@ export class MetadataStore {
    * to the default. The field must already exist on the model and be a stored char/text field.
    */
   async setModelRecName(model: string, field: string | null): Promise<void> {
-    await this.change(async (tx) => {
-      const target = this.registry.models.get(model);
-      const rows = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [model] });
-      if (!target || !rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
-      if (field !== null) checkRecName(model, field, target.def.fields[field]);
-      await tx.query({ text: `UPDATE nx_model SET rec_name = $2 WHERE name = $1`, params: [model, field] });
-    });
+    await this.batch((writer) => writer.setModelRecName(model, field), { summary: 'Live metadata change' });
   }
 
   async setModelExpressions(model: string, input: CustomModelExpressions): Promise<void> {
-    const expressions = modelExpressions(input);
-    await this.change(async (tx) => {
-      const rows = await tx.query({
-        text: `UPDATE nx_model SET expression_hooks = $2::jsonb WHERE name = $1 RETURNING id`,
-        params: [model, JSON.stringify(expressions)],
-      });
-      if (!rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
-    });
+    await this.batch((writer) => writer.setModelExpressions(model, input), { summary: 'Live metadata change' });
   }
 
   async addField(model: string, name: string, def: FieldDef): Promise<void> {
-    validateField(model, name, def);
-    await this.change(async (tx) => {
-      if (!this.registry.models.has(model)) throw new ValidationError(`Unknown model '${model}'`);
-      const target = this.registry.get(model);
-      if (target.fields.has(name) || target.companyDependentFields?.has(name)) {
-        throw new ValidationError(`Field '${model}.${name}' already exists`);
+    await this.batch((writer) => writer.addField(model, name, def), { summary: 'Live metadata change' });
+  }
+
+  /** Run additive metadata mutations as one locked transaction, migration, revision and registry swap. */
+  async batch<T>(fn: (writer: MetadataBatch) => Promise<T>, opts: MetadataBatchOptions = {}): Promise<T> {
+    let committedModels: Map<string, ResolvedModel> | undefined;
+    const value = await withDriverLock(this.db, () => this.db.transaction(async (tx) => {
+      const active = await this.ensureActiveRevisionTx(tx);
+      let staged = new Map(this.registry.models);
+      const initializers: ((models: Map<string, ResolvedModel>) => Promise<void>)[] = [];
+      const rebuild = async (): Promise<void> => {
+        staged = await this.registry.build();
+        for (const model of staged.values()) {
+          if (model.def.origin === 'custom' && model.table) compileOrder(model, undefined);
+        }
+      };
+      const queueBackfill = (model: string, name: string, def: FieldDef): void => {
+        if (def.computeExpr && def.store) {
+          initializers.push((models) => this.initializeStoredExpression(tx, models, model, name));
+        }
+      };
+      const writer = new MetadataBatch(() => staged, {
+        createModel: async (input, afterInsert) => {
+          if (!CUSTOM_MODEL_RE.test(input.name)) throw new ValidationError(`Custom model '${input.name}' must match ${CUSTOM_MODEL_RE}`);
+          const table = tableName(input.name);
+          if (table.length > 63) throw new ValidationError(`Custom model '${input.name}' produces a table name longer than 63 characters`);
+          if (!staged.has(input.name) && [...staged.values()].some((m) => m.table === table)) {
+            throw new ValidationError(`Custom model '${input.name}' conflicts with an existing table name`);
+          }
+          const fields = input.fields ?? {};
+          for (const [name, def] of Object.entries(fields)) validateField(input.name, name, def);
+          const expressions = modelExpressions(input.expressions ?? {});
+          if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
+          const dup = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [input.name] });
+          if (dup.length || staged.has(input.name)) throw new ValidationError(`Model '${input.name}' already exists`);
+          await tx.query({
+            text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+            params: [input.name, input.description ?? null, input.order ?? null, input.recName ?? null, JSON.stringify(expressions)],
+          });
+          for (const [name, def] of Object.entries(fields)) await this.insertField(tx, input.name, name, def, staged);
+          await afterInsert?.(tx);
+          await rebuild();
+          for (const [name, def] of Object.entries(fields)) queueBackfill(input.name, name, def);
+        },
+        addField: async (model, name, def) => {
+          validateField(model, name, def);
+          const target = staged.get(model);
+          if (!target) throw new ValidationError(`Unknown model '${model}'`);
+          if (target.fields.has(name) || target.companyDependentFields?.has(name)) {
+            throw new ValidationError(`Field '${model}.${name}' already exists`);
+          }
+          // a DB-level cascade would delete module-owned rows around ACLs, rules, hooks and immutability
+          if (def.ondelete === 'cascade' && target.def.origin !== 'custom') {
+            throw new ValidationError(`ondelete 'cascade' is only allowed on custom models; '${model}' is module-owned (use 'restrict' or 'set null')`);
+          }
+          await this.insertField(tx, model, name, def, staged);
+          await rebuild();
+          queueBackfill(model, name, def);
+        },
+        setModelRecName: async (model, field) => {
+          const target = staged.get(model);
+          const rows = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [model] });
+          if (!target || !rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
+          if (field !== null) checkRecName(model, field, target.def.fields[field]);
+          await tx.query({ text: `UPDATE nx_model SET rec_name = $2 WHERE name = $1`, params: [model, field] });
+          await rebuild();
+        },
+        setModelExpressions: async (model, input) => {
+          const expressions = modelExpressions(input);
+          const rows = await tx.query({
+            text: `UPDATE nx_model SET expression_hooks = $2::jsonb WHERE name = $1 RETURNING id`,
+            params: [model, JSON.stringify(expressions)],
+          });
+          if (!rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
+          await rebuild();
+        },
+      });
+
+      try {
+        const result = await fn(writer);
+        await writer.drain();
+        writer.close();
+        if (writer.hasOperations) {
+          await this.flushMetadata(tx, active.id, staged, {
+            initializers, summary: opts.summary ?? 'Live metadata batch',
+          });
+          committedModels = staged;
+        }
+        return result;
+      } catch (error) {
+        try { await writer.drain(); } catch { /* preserve the original batch failure */ }
+        writer.close();
+        throw error;
       }
-      // a DB-level cascade would delete module-owned rows around ACLs, rules, hooks and immutability
-      if (def.ondelete === 'cascade' && target.def.origin !== 'custom') {
-        throw new ValidationError(`ondelete 'cascade' is only allowed on custom models; '${model}' is module-owned (use 'restrict' or 'set null')`);
-      }
-      await this.insertField(tx, model, name, def);
-    }, {
-      initialize: def.computeExpr && def.store
-        ? (tx, models) => this.initializeStoredExpression(tx, models, model, name)
-        : undefined,
-    });
+    }));
+    if (committedModels) this.registry.swap(committedModels);
+    return value;
   }
 
   async removeField(model: string, name: string, opts: DestructiveOptions): Promise<void> {
@@ -802,9 +930,11 @@ export class MetadataStore {
     }
   }
 
-  private async insertField(tx: SqlDriver, model: string, name: string, f: FieldDef): Promise<void> {
+  private async insertField(
+    tx: SqlDriver, model: string, name: string, f: FieldDef, models: ReadonlyMap<string, ResolvedModel>,
+  ): Promise<void> {
     if (f.writeGroups?.length) {
-      const groups = this.registry.models.get('res.groups');
+      const groups = models.get('res.groups');
       if (!groups?.table) throw new ValidationError('writeGroups requires the base module');
       const marks = f.writeGroups.map((_, i) => `$${i + 1}`).join(', ');
       const found = await tx.query<{ code: string }>({ text: `SELECT code FROM "${groups.table}" WHERE code IN (${marks})`, params: f.writeGroups });
@@ -812,7 +942,7 @@ export class MetadataStore {
       const unknown = f.writeGroups.filter((g) => !have.has(g));
       if (unknown.length) throw new ValidationError(`Unknown group(s) in writeGroups: ${unknown.join(', ')}`);
     }
-    if (f.comodel && f.comodel !== model && !this.registry.models.has(f.comodel)) {
+    if (f.comodel && f.comodel !== model && !models.has(f.comodel)) {
       const known = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [f.comodel] });
       if (!known.length) throw new ValidationError(`Field '${model}.${name}' references unknown model '${f.comodel}'`);
     }
@@ -871,23 +1001,39 @@ export class MetadataStore {
       const models: Map<string, ResolvedModel> = await this.registry.build();
       // reject metadata that would break queries later (e.g. an invalid default order)
       for (const m of models.values()) if (m.def.origin === 'custom' && m.table) compileOrder(m, undefined);
-      const plan = await planMigration(models, tx, { dropTables });
-      const ops = plan.ops.filter((o) => !o.destructive || (target?.(o) ?? false));
-      await applyMigration({ ...plan, ops }, tx, { allowDestructive: destructive?.allowDestructive === true });
-      await initialize?.(tx, models);
-      await this.recordLiveRevisionTx(tx, active.id);
+      await this.flushMetadata(tx, active.id, models, {
+        destructive, target, dropTables, initialize,
+      });
       return models;
     });
     this.registry.swap(next);
   }
 
-  private async recordLiveRevisionTx(tx: SqlDriver, baseRevisionId: number): Promise<void> {
+  private async flushMetadata(
+    tx: SqlDriver,
+    baseRevisionId: number,
+    models: Map<string, ResolvedModel>,
+    options: MetadataChangeOptions & {
+      initializers?: ((models: Map<string, ResolvedModel>) => Promise<void>)[];
+      summary?: string;
+    } = {},
+  ): Promise<void> {
+    const { destructive, target, dropTables, initialize, initializers = [], summary = 'Live metadata change' } = options;
+    const plan = await planMigration(models, tx, { dropTables });
+    const ops = plan.ops.filter((op) => !op.destructive || (target?.(op) ?? false));
+    await applyMigration({ ...plan, ops }, tx, { allowDestructive: destructive?.allowDestructive === true });
+    await initialize?.(tx, models);
+    for (const run of initializers) await run(models);
+    await this.recordLiveRevisionTx(tx, baseRevisionId, summary);
+  }
+
+  private async recordLiveRevisionTx(tx: SqlDriver, baseRevisionId: number, summary = 'Live metadata change'): Promise<void> {
     const snapshot = await this.captureLiveSnapshot(tx);
     const [revision] = await tx.query<RevisionRow>({
       text: `INSERT INTO nx_metadata_revision (status, base_revision_id, summary, snapshot, published_at)
-             VALUES ('published', $1, 'Live metadata change', $2::jsonb, now())
+             VALUES ('published', $1, $3, $2::jsonb, now())
              RETURNING id, status, base_revision_id, author_id, summary, snapshot, created_at, published_at`,
-      params: [baseRevisionId, JSON.stringify(snapshot)],
+      params: [baseRevisionId, JSON.stringify(snapshot), summary],
     });
     await tx.query({ text: `UPDATE nx_metadata_state SET active_revision_id = $1 WHERE id = 1`, params: [revision!.id] });
   }

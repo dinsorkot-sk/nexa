@@ -10,7 +10,10 @@ export { PgliteTenantManager, type TenantManagerOptions } from './tenant/manager
 export { backupOfflinePgliteTenant, recoverOfflinePgliteTenant } from './tenant/pglite-backup.js';
 export { backupPgTenant, recoverPgTenant } from './tenant/pg-backup.js';
 export { planMigration, applyMigration, indexName, quoteIdent, type MigrationOp, type MigrationPlan, type PlanOptions } from './schema/sync.js';
-export { MetadataStore, ensureMetadataTables, loadCustomDefs, combinedSource, type CustomModelInput, type CustomModelExpressions, type DestructiveOptions } from './metadata/store.js';
+export {
+  MetadataStore, MetadataBatch, ensureMetadataTables, loadCustomDefs, combinedSource,
+  type CustomModelInput, type CustomModelExpressions, type MetadataWriter, type MetadataBatchOptions, type DestructiveOptions,
+} from './metadata/store.js';
 export { ensureSecurityTables, writeModuleSecurity, removeModuleSecurity } from './security/tables.js';
 export { securityModels, ACCESS_MANAGER } from './security/models.js';
 export { checkModelAccess, checkRecordRules, ruleDomain, combine as combineDomains, userSecurity } from './security/access.js';
