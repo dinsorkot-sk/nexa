@@ -1,7 +1,7 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AccessError, applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConcurrencyError, ConfigParameterService, EngineError, EnvImpl, ExternalIdService, MetadataStore, ModelRegistry, ModuleService, parseExpression, PgDriver, RecordsetImpl, parseSelector, resolveModels, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
+import { AccessError, applyPatches, assertSlug, compileDomain, menuSlug, SLUG_RE, ConcurrencyError, ConfigParameterService, EngineError, EnvImpl, ExternalIdService, MetadataStore, ModelRegistry, ModuleService, parseExpression, PgDriver, RecordsetImpl, parseSelector, resolveModels, validateViews, ValidationError, VIEW_TYPES, type Domain, type Env, type MetadataWriter, type Registry, type ResolvedModel, type SqlDriver, type TenantHandle, type ViewNode, type ViewPatch } from '@nexa/engine';
 import { z } from 'zod';
 import { loadEngineConfig } from './config';
 import { assertStudioTarget, createStudioField, createStudioModel, modelName, studioExpressions, studioField, studioModel, studioRecName } from './studio-ops';
@@ -232,6 +232,9 @@ export interface PackResult {
 }
 
 type PackStep = StarterPack['steps'][number];
+type SchemaStep = Extract<PackStep, { model: unknown } | { field: unknown } | { recName: unknown } | { expressions: unknown }>;
+/** Steps that only change metadata; a contiguous run of them is applied as one metadata batch. */
+const isSchemaStep = (s: PackStep): s is SchemaStep => 'model' in s || 'field' in s || 'recName' in s || 'expressions' in s;
 
 function stepLabel(step: PackStep, index: number): string {
   const label = 'model' in step ? `model ${step.model.name}`
@@ -307,7 +310,10 @@ async function recordPackVersion(env: Env, key: string, version: string): Promis
  * the ORM (ACL, record rules, constraints and policy guards apply). Re-applying is idempotent:
  * existing models and fields are kept, records are found again by their external id
  * (`pack_<name>.<id>`, per company `pack_<name>_c<company>.<id>`) and rewritten unless `noupdate`.
- * Each step commits on its own; after a failure, fix the cause and replay the same pack and parameters.
+ * Record, update, menu and view steps commit on their own. A contiguous run of model, field, recName and
+ * expressions steps commits as one metadata batch (one schema lock, migration, revision and registry reload);
+ * if a batch fails it is replayed step by step, so earlier steps commit and the error names the failing step.
+ * After a failure, fix the cause and replay the same pack and parameters.
  */
 @Injectable()
 export class PacksService {
@@ -415,68 +421,138 @@ export class PacksService {
       (raw, at) => this.ref(e, raw, module, companyModule, at), (arg, at) => this.search(e, arg, at));
 
     let completed = 0;
-    try {
-      for (const [index, s] of pack.steps.entries()) {
-        const where = stepLabel(s, index);
+    type SchemaCounts = { models: number; fields: number; updated: number; unchanged: number };
+    const newCounts = (): SchemaCounts => ({ models: 0, fields: 0, updated: 0, unchanged: 0 });
+    const addCounts = (c: SchemaCounts): void => {
+      result.created.models += c.models; result.created.fields += c.fields; result.updated += c.updated; result.unchanged += c.unchanged;
+    };
+
+    /** One metadata step. Reads go to `writer.models`: the staged map inside a batch, the live registry otherwise. */
+    const schemaStep = async (
+      s: SchemaStep, where: string, writer: MetadataWriter, getEnv: () => Promise<Env>, counts: SchemaCounts,
+    ): Promise<boolean> => {
+      if ('model' in s) {
+        const existing = writer.models.get(s.model.name);
+        if (existing) {
+          if (existing.def.origin !== 'custom') throw new ValidationError(`${where}: '${s.model.name}' exists and is not a custom model`);
+          counts.unchanged++;
+          return false;
+        }
+        await createStudioModel(handle, s.model, 1, writer);
+        counts.models++;
+        return true;
+      }
+      if ('field' in s) {
+        const existing = packField(writer.models.get(s.field.model), s.field.name);
+        if (existing) {
+          checkFieldDefinition(s.field, existing, where);
+          counts.unchanged++;
+          return false;
+        }
+        await createStudioField(await getEnv(), handle, s.field, writer);
+        counts.fields++;
+        return true;
+      }
+      if ('recName' in s) {
+        const { model, field } = s.recName;
+        const target = writer.models.get(model);
+        if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+        if ((target.def.recName ?? null) === field) {
+          counts.unchanged++;
+          return false;
+        }
+        await writer.setModelRecName(model, field);
+        counts.updated++;
+        return true;
+      }
+      if ('expressions' in s) {
+        const { model, onchange, constraints } = s.expressions;
+        const target = writer.models.get(model);
+        if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+        // Merge by key: the pack owns only the onchange fields and constraint names it declares;
+        // hooks added in Studio or by another pack are kept.
+        // custom models store onchange as NX-Expr strings only
+        const currentOnchange = Object.fromEntries(Object.entries(target.def.onchange ?? {})
+          .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+        const currentConstraints = (target.def.constraints ?? [])
+          .filter((c): c is typeof c & { expression: string } => typeof c.expression === 'string')
+          .map((c) => ({ name: c.name, expression: c.expression, ...(c.fields ? { fields: c.fields } : {}), ...(c.message ? { message: c.message } : {}) }));
+        const packNames = new Set((constraints ?? []).map((c) => c.name));
+        const mergedOnchange = { ...currentOnchange, ...(onchange ?? {}) };
+        const mergedConstraints = [...currentConstraints.filter((c) => !packNames.has(c.name)), ...(constraints ?? [])];
+        const next = {
+          ...(Object.keys(mergedOnchange).length ? { onchange: mergedOnchange } : {}),
+          ...(mergedConstraints.length ? { constraints: mergedConstraints } : {}),
+        };
+        const currentHooks = {
+          ...(Object.keys(currentOnchange).length ? { onchange: currentOnchange } : {}),
+          ...(currentConstraints.length ? { constraints: currentConstraints } : {}),
+        };
+        if (sameJson(currentHooks, next)) {
+          counts.unchanged++;
+          return false;
+        }
+        await writer.setModelExpressions(model, next);
+        counts.updated++;
+        return true;
+      }
+      throw new EngineError(`${where}: not a metadata step`);
+    };
+
+    /**
+     * Steps [start, end) are all metadata steps. Several of them run as ONE batch (one lock, migration,
+     * revision and registry swap). If the batch fails for any reason but a lost pack lock, nothing of it
+     * committed; the same steps are replayed one by one so earlier steps commit and the failure names
+     * the exact step. A lost lock stops at once: no replay, nothing committed, completed stays at start.
+     */
+    const runSchemaRun = async (start: number, end: number): Promise<void> => {
+      if (end - start > 1) {
+        const batchEnv = await current();
+        const counts = newCounts();
+        let lockLost = false;
+        const checkLock = async (): Promise<void> => {
+          if (!assertLocked) return;
+          try { await assertLocked(); } catch (err) { lockLost = true; throw err; }
+        };
+        try {
+          await MetadataStore.for(handle).batch(async (writer) => {
+            for (let i = start; i < end; i++) {
+              const step = pack.steps[i]! as SchemaStep;
+              await checkLock();
+              await schemaStep(step, stepLabel(step, i), writer, async () => batchEnv, counts);
+            }
+            await checkLock();
+          }, { summary: `Pack ${pack.name} steps ${start + 1}-${end}` });
+          addCounts(counts);
+          if (counts.models + counts.fields + counts.updated > 0) stale = true;
+          completed = end;
+          return;
+        } catch (err) {
+          if (lockLost) throw err;
+        }
+      }
+      for (let i = start; i < end; i++) {
+        const step = pack.steps[i]! as SchemaStep;
         await assertLocked?.();
-        if ('model' in s) {
-          const existing = handle.registry.models.get(s.model.name);
-          if (existing) {
-            if (existing.def.origin !== 'custom') throw new ValidationError(`${where}: '${s.model.name}' exists and is not a custom model`);
-            result.unchanged++;
-          } else {
-            await createStudioModel(handle, s.model);
-            result.created.models++; stale = true;
-          }
-        } else if ('field' in s) {
-          const existing = packField(handle.registry.models.get(s.field.model), s.field.name);
-          if (existing) {
-            checkFieldDefinition(s.field, existing, where);
-            result.unchanged++;
-          } else {
-            await createStudioField(await current(), handle, s.field);
-            result.created.fields++; stale = true;
-          }
-        } else if ('recName' in s) {
-          const { model, field } = s.recName;
-          const target = handle.registry.models.get(model);
-          if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
-          if ((target.def.recName ?? null) === field) {
-            result.unchanged++;
-          } else {
-            await MetadataStore.for(handle).setModelRecName(model, field);
-            result.updated++; stale = true;
-          }
-        } else if ('expressions' in s) {
-          const { model, onchange, constraints } = s.expressions;
-          const target = handle.registry.models.get(model);
-          if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
-          // Merge by key: the pack owns only the onchange fields and constraint names it declares;
-          // hooks added in Studio or by another pack are kept.
-          // custom models store onchange as NX-Expr strings only
-          const currentOnchange = Object.fromEntries(Object.entries(target.def.onchange ?? {})
-            .filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-          const currentConstraints = (target.def.constraints ?? [])
-            .filter((c): c is typeof c & { expression: string } => typeof c.expression === 'string')
-            .map((c) => ({ name: c.name, expression: c.expression, ...(c.fields ? { fields: c.fields } : {}), ...(c.message ? { message: c.message } : {}) }));
-          const packNames = new Set((constraints ?? []).map((c) => c.name));
-          const mergedOnchange = { ...currentOnchange, ...(onchange ?? {}) };
-          const mergedConstraints = [...currentConstraints.filter((c) => !packNames.has(c.name)), ...(constraints ?? [])];
-          const next = {
-            ...(Object.keys(mergedOnchange).length ? { onchange: mergedOnchange } : {}),
-            ...(mergedConstraints.length ? { constraints: mergedConstraints } : {}),
-          };
-          const currentHooks = {
-            ...(Object.keys(currentOnchange).length ? { onchange: currentOnchange } : {}),
-            ...(currentConstraints.length ? { constraints: currentConstraints } : {}),
-          };
-          if (sameJson(currentHooks, next)) {
-            result.unchanged++;
-          } else {
-            await MetadataStore.for(handle).setModelExpressions(model, next);
-            result.updated++; stale = true;
-          }
-        } else if ('record' in s) {
+        const counts = newCounts();
+        if (await schemaStep(step, stepLabel(step, i), MetadataStore.for(handle), current, counts)) stale = true;
+        addCounts(counts);
+        completed = i + 1;
+      }
+    };
+
+    try {
+      while (completed < pack.steps.length) {
+        const s = pack.steps[completed]!;
+        if (isSchemaStep(s)) {
+          let end = completed + 1;
+          while (end < pack.steps.length && isSchemaStep(pack.steps[end]!)) end++;
+          await runSchemaRun(completed, end);
+          continue;
+        }
+        const where = stepLabel(s, completed);
+        await assertLocked?.();
+        if ('record' in s) {
           const r = s.record;
           const ns = recordNamespace(r, module, companyModule, where);
           const e = await current();
