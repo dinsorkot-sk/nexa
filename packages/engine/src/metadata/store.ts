@@ -272,9 +272,17 @@ export class MetadataBatch implements MetadataWriter {
     return this.enqueue(() => this.operations.setModelExpressions(model, input));
   }
 
-  /** @internal Wait for any operations the callback started without awaiting. */
+  /**
+   * @internal Wait until every operation the callback started (awaited or not) has finished, then close the
+   * writer in the same tick as the last check, so no later operation can race with the flush on the same tx.
+   */
   async drain(): Promise<void> {
-    await this.tail;
+    let tail: Promise<void>;
+    do {
+      tail = this.tail;
+      await tail;
+    } while (tail !== this.tail);
+    this.open = false;
     if (this.failed) throw this.failure;
   }
 
@@ -699,9 +707,13 @@ export class MetadataStore implements MetadataWriter {
   }
 
   /** Run additive metadata mutations as one locked transaction, migration, revision and registry swap. */
-  async batch<T>(fn: (writer: MetadataBatch) => Promise<T>, opts: MetadataBatchOptions = {}): Promise<T> {
-    let committedModels: Map<string, ResolvedModel> | undefined;
-    const value = await withDriverLock(this.db, () => this.db.transaction(async (tx) => {
+  async batch<T>(fn: (writer: MetadataWriter) => Promise<T>, opts: MetadataBatchOptions = {}): Promise<T> {
+    // The registry swap must happen inside the lock callback, right after the commit (as changeLocked does):
+    // a driver may still throw after the callback (e.g. PgDriver.withSchemaLock on a lost lock connection), and the
+    // committed metadata must already be live in the registry by then.
+    return withDriverLock(this.db, async () => {
+      let committedModels: Map<string, ResolvedModel> | undefined;
+      const value = await this.db.transaction(async (tx) => {
       const active = await this.ensureActiveRevisionTx(tx);
       let staged = new Map(this.registry.models);
       const initializers: ((models: Map<string, ResolvedModel>) => Promise<void>)[] = [];
@@ -776,7 +788,6 @@ export class MetadataStore implements MetadataWriter {
       try {
         const result = await fn(writer);
         await writer.drain();
-        writer.close();
         if (writer.hasOperations) {
           await this.flushMetadata(tx, active.id, staged, {
             initializers, summary: opts.summary ?? 'Live metadata batch',
@@ -789,9 +800,10 @@ export class MetadataStore implements MetadataWriter {
         writer.close();
         throw error;
       }
-    }));
-    if (committedModels) this.registry.swap(committedModels);
-    return value;
+      });
+      if (committedModels) this.registry.swap(committedModels);
+      return value;
+    });
   }
 
   async removeField(model: string, name: string, opts: DestructiveOptions): Promise<void> {
