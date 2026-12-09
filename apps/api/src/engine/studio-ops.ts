@@ -64,6 +64,9 @@ export const studioField = z.object({
   ondelete: z.enum(['cascade', 'set null', 'restrict']).optional(),
   checkCompany: z.boolean().optional(),
   writeGroups: z.array(z.string().min(1).max(200)).max(50).optional(),
+  lockAfterCreate: z.boolean().optional(),
+  // refused rather than silently stripped: the option is spelled lockAfterCreate (N1)
+  lock_after_create: z.undefined({ error: 'Use lockAfterCreate, not lock_after_create' }).optional(),
   ratchet: z.literal('up').optional(),
   // restricts a COMPUTED field to these groups (the engine refuses it on any other field)
   groups: z.array(z.string().min(1).max(200)).min(1).max(20).optional(),
@@ -274,6 +277,7 @@ export async function createStudioField(
     ...(req.ondelete ? { ondelete: req.ondelete } : {}),
     ...(req.checkCompany !== undefined ? { checkCompany: req.checkCompany } : {}),
     ...(req.writeGroups ? { writeGroups: req.writeGroups } : {}),
+    ...(req.lockAfterCreate !== undefined ? { lockAfterCreate: req.lockAfterCreate } : {}),
     ...(req.ratchet ? { ratchet: req.ratchet } : {}),
     ...(req.groups ? { groups: req.groups } : {}),
     ...(req.store !== undefined ? { store: req.store } : {}),

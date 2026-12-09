@@ -66,6 +66,12 @@ export interface FieldDef {
   /** groups allowed to WRITE the field (others may still read it); e.g. res.users.login */
   writeGroups?: string[];
   /**
+   * Set on create, then locked: a later write may not change the stored value (scalar and many2one), unless the
+   * caller is su or an elevated automation on this model. Create is not restricted. Unlike `readonly`, which
+   * stays a UI hint, this is enforced in the ORM write path.
+   */
+  lockAfterCreate?: boolean;
+  /**
    * Monotonic constraint: the value may only increase (date/datetime/integer/float/monetary).
    * Enforced by the policy guard, not by the ORM write path itself.
    */
