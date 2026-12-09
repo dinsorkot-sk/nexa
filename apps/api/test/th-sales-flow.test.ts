@@ -60,14 +60,16 @@ beforeAll(async () => {
   expect(login.status).toBe(200);
   adminToken = login.body.accessToken as string;
 
-  const applyProductRes = await post('packs/th_product/apply', { params: { company: companyId } }, adminToken);
-  if (applyProductRes.status !== 200) throw new Error(`apply th_product failed ${applyProductRes.status}: ${JSON.stringify(applyProductRes.body)}`);
-  expect(applyProductRes.status).toBe(200);
+  for (const dep of ['th_accounting', 'th_product', 'th_inventory']) {
+    const depRes = await post(`packs/${dep}/apply`, { params: { company: companyId } }, adminToken);
+    if (depRes.status !== 200) throw new Error(`apply ${dep} failed ${depRes.status}: ${JSON.stringify(depRes.body)}`);
+    expect(depRes.status).toBe(200);
+  }
 
   const applyRes = await post('packs/th_sales/apply', { params: { company: companyId } }, adminToken);
   if (applyRes.status !== 200) throw new Error(`apply failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
   expect(applyRes.status).toBe(200);
-}, 120_000);
+}, 360_000);
 
 afterAll(async () => {
   await app?.close();
@@ -196,7 +198,7 @@ describe('th_sales V06-T2 E2E sales flow', () => {
 
     // 4. Create & validate delivery (as non-admin sales user)
     stage = '4:delivery';
-    await new ServerActionService(salesEnv).run('th_sales.create_delivery', { model: 'x_sale_order', ids: [orderId] });
+    // Confirm auto-creates the delivery + picking (automation_order_confirm_delivery); no manual create.
     const [soWithDeliv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_delivery_id']);
     const deliveryId = Array.isArray(soWithDeliv?.x_delivery_id) ? soWithDeliv.x_delivery_id[0] as number : soWithDeliv?.x_delivery_id as number;
     expect(deliveryId).toBeGreaterThan(0);
@@ -238,9 +240,9 @@ describe('th_sales V06-T2 E2E sales flow', () => {
       const e = err as Record<string, unknown>;
       throw new Error(`Failed at ${stage}: ${e?.message ?? String(err)} | detail=${e?.detail ?? ''} | constraint=${e?.constraint ?? ''}`);
     }
-  }, 60_000);
+  }, 240_000);
 
-  it('rejects applying th_sales without th_product and rejects upgrading 1.2.0 to 1.3.0 (freshFrom)', async () => {
+  it('rejects th_sales until th_product, th_accounting, th_inventory are applied, and rejects 1.3.0 -> 1.4.0 (freshFrom)', async () => {
     const engine = app.get(EngineService);
     const packs = app.get(PacksService);
     const guardHandle = await engine.tenant(GUARD_TENANT);
@@ -251,14 +253,27 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     const salesPack = await packs.load('th_sales');
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/requires th_product >= 1\.0\.0; apply th_product first/i);
+    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.1\.0, th_inventory >= 2\.0\.0; apply th_product, th_accounting, th_inventory first/i);
 
     const productPack = await packs.load('th_product');
     await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), productPack, { company: guardCompanyId! });
 
-    await new ConfigParameterService(guardEnv).set('pack.th_sales.version', '1.2.0');
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/cannot be applied over an older install \(1\.2\.0\)/i);
-  }, 60_000);
+    ).rejects.toThrow(/requires th_accounting >= 1\.1\.0, th_inventory >= 2\.0\.0; apply th_accounting, th_inventory first/i);
+
+    const accountingPack = await packs.load('th_accounting');
+    await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), accountingPack, { company: guardCompanyId! });
+    await expect(
+      packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
+    ).rejects.toThrow(/requires th_inventory >= 2\.0\.0; apply th_inventory first/i);
+
+    const inventoryPack = await packs.load('th_inventory');
+    await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), inventoryPack, { company: guardCompanyId! });
+
+    await new ConfigParameterService(guardEnv).set('pack.th_sales.version', '1.3.0');
+    await expect(
+      packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
+    ).rejects.toThrow(/cannot be applied over an older install \(1\.3\.0\)/i);
+  }, 240_000);
 });

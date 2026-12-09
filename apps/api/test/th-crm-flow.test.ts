@@ -47,7 +47,8 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     })).ids;
 
     const freshEnv = async () => handle.env({ uid: 1 });
-    for (const packName of ['th_product', 'th_sales', 'th_crm'] as const) {
+    // th_sales >= 1.4.0 requires th_accounting >= 1.1.0 and th_inventory >= 2.0.0 (plus th_product)
+    for (const packName of ['th_accounting', 'th_product', 'th_inventory', 'th_sales', 'th_crm'] as const) {
       const pack = await packs.load(packName);
       await packs.apply(handle, freshEnv, pack, { company: companyA! });
     }
@@ -114,7 +115,7 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     [stageLostId] = (await su.model('x_crm_stage').search([['x_name', '=', 'Lost']], { limit: 1 })).ids;
     expect(stageNewId).toBeGreaterThan(0);
     expect(stageLostId).toBeGreaterThan(0);
-  }, 180_000);
+  }, 360_000);
 
   afterAll(async () => {
     await engine?.onApplicationShutdown();
