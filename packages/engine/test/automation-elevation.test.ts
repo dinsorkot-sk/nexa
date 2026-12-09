@@ -3,10 +3,31 @@ import {
   AccessError, AutomationRuleService, PgliteTenantManager, ServerActionService, ValidationError,
   ensureSecurityTables, securityModels, writeModuleSecurity, type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
+import { configModels } from '../src/base/config-models.js';
+import { TransitionService, transitionModels } from '../src/policy/transition.js';
+import { validateCustomField } from '../src/metadata/store.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
 const models: ModelDef[] = [
   ...securityModels,
+  ...configModels,
+  ...transitionModels.filter((m) => !configModels.some((c) => c.name === m.name)),
+  // lifecycle doc: alice has ACL on it but not the el.manager group, so posting needs elevation
+  { name: 'el.doc', origin: 'module', fields: {
+    name: { type: 'char' }, note: { type: 'char' },
+    state: { type: 'selection', selection: [['draft', 'Draft'], ['done', 'Done']], default: 'draft' },
+    link_id: { type: 'many2one', comodel: 'el.order', lockAfterCreate: true },
+    sys_id: { type: 'many2one', comodel: 'el.order', writeGroups: ['base.group_system'] },
+    amount: { type: 'float', lockAfterCreate: true },
+  } },
+  // shared master (SHARED_MASTER in security/records.ts): a lifecycle on company_type, so a transition can be attempted
+  { name: 'res.partner', origin: 'module', fields: {
+    name: { type: 'char' },
+    company_type: { type: 'selection', selection: [['person', 'Individual'], ['company', 'Company']], default: 'person' },
+  } },
+  { name: 'el.rate', origin: 'module', referenceData: true, fields: {
+    name: { type: 'char' }, state: { type: 'selection', selection: [['draft', 'Draft'], ['done', 'Done']], default: 'draft' },
+  } },
   { name: 'el.order', origin: 'module', fields: {
     name: { type: 'char' }, note: { type: 'char' }, owner_id: { type: 'many2one', comodel: 'res.users' },
     company_id: { type: 'many2one', comodel: 'res.company' },
@@ -48,14 +69,28 @@ beforeAll(async () => {
   const [group] = (await root.model('res.groups').create({ name: 'Users', code: 'el.user' })).ids;
   [aliceUid] = (await root.model('res.users').create({ name: 'Alice', login: 'alice', company_id: companyA, group_ids: [group] })).ids;
   // alice may use orders only: no ACL on el.ledger or el.secret, so anything she reaches there is elevation
+  await root.model('res.groups').create({ name: 'Managers', code: 'el.manager' });
   await writeModuleSecurity(tenant.driver, 'el', [
     { model: 'el.order', group: 'el.user', perms: all },
+    { model: 'el.doc', group: 'el.user', perms: all },
   ], [
     { name: 'el ledger companies', model: 'el.ledger', groups: [], perms: all, domain: [['company_id', 'in', { $ctx: 'company_ids' }]] },
+    // records named HIDDEN are invisible to alice (PR #74 L1: a locked write must fail on the rule, not the lock)
+    { name: 'el doc hides HIDDEN', model: 'el.doc', groups: [], perms: all, domain: [['name', '!=', 'HIDDEN']] },
   ]);
   alice = tenant.env({ uid: aliceUid });
 
+  for (const model of ['el.doc', 'el.rate']) {
+    await root.model('ir.lifecycle').create({ model, state_field: 'state', initial_state: 'draft' });
+    await root.model('ir.transition').create({ model, key: 'post', from: ['draft'], to: 'done', groups: ['el.manager'] });
+  }
+  // an approval step: approve() records the acting uid, so only a real approver may run it
+  await root.model('ir.transition').create({ model: 'el.doc', key: 'approve', from: ['draft'], to: 'done', groups: ['el.manager'], approval: { flow: 'f', step: 1 } });
+  await root.model('ir.lifecycle').create({ model: 'res.partner', state_field: 'company_type', initial_state: 'person' });
+  await root.model('ir.transition').create({ model: 'res.partner', key: 'post', from: ['person'], to: 'company', groups: ['el.manager'] });
+
   const actions = new ServerActionService(root);
+  await actions.define({ key: 'el.mk_doc', model: 'el.order', type: 'create_record', targetModel: 'el.doc', values: { name: "'auto'" } });
   await actions.define({ key: 'el.touch_ledger', model: 'el.ledger', type: 'update_record', values: { note: "'touched'" } });
   // automation-only actions: alice reaches el.ledger only through them
   await actions.define({ key: 'el.ledger_entry', model: 'el.order', type: 'script', automationOnly: true, code: `
@@ -176,5 +211,152 @@ describe('automation elevation (run_as system)', () => {
     await expect(rules.define({ ...base, runAs: 'system' })).rejects.toThrow(/needs elevated_models/);
     await expect(rules.define({ ...base, elevatedModels: ['el.ledger'] })).rejects.toThrow(/needs run_as 'system'/);
     await expect(new AutomationRuleService(alice).define({ ...base, runAs: 'system', elevatedModels: ['el.ledger'] })).rejects.toThrow(AccessError);
+  });
+});
+
+/** Alice's env with elevation on exactly these models (what an elevated rule run gets). */
+function elevated(models: string[]): Env {
+  return (alice as unknown as { withElevatedModels(m: ReadonlySet<string>): Env }).withElevatedModels(new Set(models));
+}
+const idOf = (v: unknown): unknown => (Array.isArray(v) ? v[0] : v);
+const stateOf = async (model: string, id: number) =>
+  (await tenant.env({ uid: 1 }).model(model).browse(id).read(['state']))[0]!.state;
+const linkOf = async (id: number) => idOf((await tenant.env({ uid: 1 }).model('el.doc').browse(id).read(['link_id']))[0]!.link_id);
+const sysOf = async (id: number) => idOf((await tenant.env({ uid: 1 }).model('el.doc').browse(id).read(['sys_id']))[0]!.sys_id);
+
+describe('elevated transitions and server-side field locks', () => {
+  it('an elevated env passes the transition group gate only for an allowlisted model', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'T1' })).ids[0]!;
+    await expect(new TransitionService(alice).run('el.doc', [d], 'post')).rejects.toThrow(/not allowed for your groups/);
+    expect(await stateOf('el.doc', d)).toBe('draft');
+
+    await new TransitionService(elevated(['el.doc'])).run('el.doc', [d], 'post');
+    expect(await stateOf('el.doc', d)).toBe('done');
+  });
+
+  it('refuses an elevated transition on a model outside the allowlist', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'T2' })).ids[0]!;
+    await expect(new TransitionService(elevated(['el.order'])).run('el.doc', [d], 'post')).rejects.toThrow(/not allowed for your groups/);
+    expect(await stateOf('el.doc', d)).toBe('draft');
+  });
+
+  it('never skips the group gate for a reference model, even when listed', async () => {
+    // protected models (res.users, mail.*, ir.*) cannot carry a lifecycle at all (policy/lifecycle.ts), so only reference data is reachable here
+    const rate = (await root.model('el.rate').create({ name: 'R' })).ids[0]!;
+    await expect(new TransitionService(elevated(['el.rate'])).run('el.rate', [rate], 'post')).rejects.toThrow(/not allowed for your groups/);
+    expect(await stateOf('el.rate', rate)).toBe('draft');
+  });
+
+  it('lockAfterCreate: a link is set on create, a normal write may not repoint it, a same-value write is allowed', async () => {
+    const a = await order();
+    const b = await order();
+    const d = (await alice.model('el.doc').create({ name: 'L1', link_id: a })).ids[0]!;
+    await expect(alice.model('el.doc').browse(d).write({ link_id: b })).rejects.toThrow(/locked after creation/);
+    expect(await linkOf(d)).toBe(a);
+    await alice.model('el.doc').browse(d).write({ link_id: a, note: 'still fine' });
+    expect(await linkOf(d)).toBe(a);
+  });
+
+  it('lockAfterCreate: an elevated run on the model may repoint the link', async () => {
+    const a = await order();
+    const b = await order();
+    const d = (await alice.model('el.doc').create({ name: 'L2', link_id: a })).ids[0]!;
+    await elevated(['el.doc']).model('el.doc').browse(d).write({ link_id: b });
+    expect(await linkOf(d)).toBe(b);
+  });
+
+  it('writeGroups: a normal user cannot set a system-only link on create or write', async () => {
+    const a = await order();
+    await expect(alice.model('el.doc').create({ name: 'W1', sys_id: a })).rejects.toThrow(/read-only for you/);
+    const d = (await alice.model('el.doc').create({ name: 'W2' })).ids[0]!;
+    await expect(alice.model('el.doc').browse(d).write({ sys_id: a })).rejects.toThrow(/read-only for you/);
+    expect(await sysOf(d)).toBeNull();
+  });
+
+  it('writeGroups: an elevated run on the model sets the system-only link on create and write', async () => {
+    const a = await order();
+    const env = elevated(['el.doc']);
+    const d = (await env.model('el.doc').create({ name: 'W3', sys_id: a })).ids[0]!;
+    expect(await sysOf(d)).toBe(a);
+    const b = await order();
+    await env.model('el.doc').browse(d).write({ sys_id: b });
+    expect(await sysOf(d)).toBe(b);
+  });
+});
+
+// Regression tests for the PR #74 review (H1, M1, M2, L1-L3, L4); the first three ports the reviewer's PoC.
+describe('PR #74 review regressions', () => {
+  it('H1: request-context defaults cannot set a system-only link on a record an elevated rule creates', async () => {
+    const rules = new AutomationRuleService(root);
+    await rules.define({ key: 'el.mk_on_write', model: 'el.order', trigger: 'on_write', filter: [['note', '=', 'go']],
+      action: 'el.mk_doc', runAs: 'system', elevatedModels: ['el.doc'] });
+    try {
+      const victim = await order();
+      const ord = await order();
+      const count = () => tenant.env({ uid: 1 }).model('el.doc').searchCount([['name', '=', 'auto']]);
+      // the rule itself works: with no context defaults it creates the record, and nothing is set on sys_id
+      await alice.model('el.order').browse(ord).write({ note: 'go' });
+      expect(await count()).toBe(1);
+      const [auto] = await tenant.env({ uid: 1 }).model('el.doc').searchRead([['name', '=', 'auto']], ['sys_id']);
+      expect(idOf(auto!.sys_id)).toBeFalsy();
+
+      // a direct create with the same context default is refused for alice ...
+      await expect(alice.withContext({ default_sys_id: victim }).model('el.doc').create({ name: 'direct' })).rejects.toThrow(/read-only for you/);
+      // ... and the same default may not reach the record the elevated rule creates
+      await expect(alice.withContext({ default_sys_id: victim }).model('el.order').browse(ord).write({ note: 'go' }))
+        .rejects.toThrow(/read-only for you/);
+      expect(await count()).toBe(1);
+    } finally {
+      await rules.define({ key: 'el.mk_on_write', model: 'el.order', trigger: 'on_write', action: 'el.mk_doc', enabled: false });
+    }
+  });
+
+  it('M2: lockAfterCreate is refused at definition time on many2many, one2many, json and company-dependent fields', () => {
+    const at = (name: string, f: Parameters<typeof validateCustomField>[2]) => () => validateCustomField('el.doc', name, f);
+    // custom field names carry the x_ prefix, so each case fails on the lock rule and not on the name
+    expect(at('x_tags', { type: 'many2many', comodel: 'el.order', lockAfterCreate: true })).toThrow(/needs a stored/);
+    expect(at('x_lines', { type: 'one2many', comodel: 'el.order', inverseName: 'doc_id', lockAfterCreate: true })).toThrow(/needs a stored/);
+    expect(at('x_data', { type: 'json', lockAfterCreate: true })).toThrow(/needs a stored/);
+    expect(at('x_code', { type: 'char', companyDependent: true, lockAfterCreate: true })).toThrow(/needs a stored/);
+    expect(at('x_code', { type: 'char', lockAfterCreate: true })).not.toThrow();
+    expect(at('x_link', { type: 'many2one', comodel: 'el.order', lockAfterCreate: true })).not.toThrow();
+  });
+
+  it('M1: an elevated run cannot complete an approval step, and no approval event is recorded', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'AP' })).ids[0]!;
+    await expect(new TransitionService(alice).run('el.doc', [d], 'approve')).rejects.toThrow(/not allowed for your groups/);
+    await expect(new TransitionService(elevated(['el.doc'])).run('el.doc', [d], 'approve')).rejects.toThrow(/not allowed for your groups/);
+    expect(await stateOf('el.doc', d)).toBe('draft');
+    expect(await root.model('ir.approval.event').searchCount([['record_id', '=', d]])).toBe(0);
+  });
+
+  it('L4: an elevated env still passes the group gate on res.partner (a shared master), so a transition is refused', async () => {
+    const p = (await root.model('res.partner').create({ name: 'P' })).ids[0]!;
+    await expect(new TransitionService(elevated(['res.partner'])).run('res.partner', [p], 'post')).rejects.toThrow(/not allowed for your groups/);
+    const [row] = await tenant.env({ uid: 1 }).model('res.partner').browse(p).read(['company_type']);
+    expect(row!.company_type).toBe('person');
+  });
+
+  it('L1: a locked write on a record the user cannot see fails on the record rule, never reveals the lock', async () => {
+    const a = await order();
+    const b = await order();
+    const h = (await root.model('el.doc').create({ name: 'HIDDEN', link_id: a })).ids[0]!;
+    const wrong = await alice.model('el.doc').browse(h).write({ link_id: b }).then(() => null, (e: Error) => e);
+    const right = await alice.model('el.doc').browse(h).write({ link_id: a }).then(() => null, (e: Error) => e);
+    expect(wrong).toBeInstanceOf(Error);
+    expect(wrong!.message).not.toMatch(/locked/);
+    expect(right?.message).toBe(wrong!.message);
+    expect(await linkOf(h)).toBe(a);
+  });
+
+  it('L2/L3: a locked key that repeats the stored value is dropped; the other fields still write; numeric text compares as a number', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'N1', amount: 10 })).ids[0]!;
+    // '10.00' is the same number as 10: the key is dropped (never written) and the note still is
+    await alice.model('el.doc').browse(d).write({ amount: '10.00' as unknown as number, note: 'kept' });
+    const [row] = await tenant.env({ uid: 1 }).model('el.doc').browse(d).read(['amount', 'note']);
+    expect(row).toEqual(expect.objectContaining({ amount: 10, note: 'kept' }));
+    // a repeated value with nothing else to write is a no-op, not an error
+    await alice.model('el.doc').browse(d).write({ amount: 10 });
+    await expect(alice.model('el.doc').browse(d).write({ amount: 11 })).rejects.toThrow(/locked after creation/);
   });
 });

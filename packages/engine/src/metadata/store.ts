@@ -79,7 +79,7 @@ interface FieldRow {
   required: boolean; readonly: boolean; index: boolean; unique: boolean;
   default_value: unknown; selection: [string, string][] | null; comodel: string | null;
   inverse_name: string | null; relation_table: string | null; ondelete: OnDelete | null;
-  field_options: Pick<FieldDef, 'digits' | 'translate' | 'companyDependent' | 'copy' | 'aggregator' | 'currencyField' | 'computeExpr' | 'inverseExpr' | 'searchExpr' | 'defaultExpr' | 'depends' | 'store' | 'tracking' | 'checkCompany' | 'writeGroups' | 'ratchet' | 'groups'>;
+  field_options: Pick<FieldDef, 'digits' | 'translate' | 'companyDependent' | 'copy' | 'aggregator' | 'currencyField' | 'computeExpr' | 'inverseExpr' | 'searchExpr' | 'defaultExpr' | 'depends' | 'store' | 'tracking' | 'checkCompany' | 'writeGroups' | 'lockAfterCreate' | 'ratchet' | 'groups'>;
 }
 
 function rowToField(r: FieldRow): FieldDef {
@@ -99,6 +99,7 @@ function rowToField(r: FieldRow): FieldDef {
   if (r.field_options?.tracking !== undefined) f.tracking = r.field_options.tracking;
   if (r.field_options?.checkCompany !== undefined) f.checkCompany = r.field_options.checkCompany;
   if (r.field_options?.writeGroups !== undefined) f.writeGroups = r.field_options.writeGroups;
+  if (r.field_options?.lockAfterCreate !== undefined) f.lockAfterCreate = r.field_options.lockAfterCreate;
   if (r.field_options?.ratchet !== undefined) f.ratchet = r.field_options.ratchet;
   if (r.field_options?.groups !== undefined) f.groups = r.field_options.groups;
   if (r.string !== null) f.string = r.string;
@@ -390,6 +391,9 @@ function checkLiteralDefault(model: string, name: string, f: FieldDef): void {
   }
 }
 
+/** Field types a lockAfterCreate flag may apply to (see recordset.ts checkLockedFields). */
+const LOCKABLE_TYPES = new Set<string>(['char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one']);
+
 function validateField(model: string, name: string, f: FieldDef): void {
   if (!CUSTOM_FIELD_RE.test(name)) throw new ValidationError(`Custom field '${model}.${name}' must match ${CUSTOM_FIELD_RE}`);
   if (!FIELD_TYPES.has(f.type)) throw new ValidationError(`Unknown field type '${String(f.type)}'`);
@@ -456,6 +460,13 @@ function validateField(model: string, name: string, f: FieldDef): void {
   }
   if (f.writeGroups?.length && f.required && f.default === undefined && f.defaultExpr === undefined) {
     throw new ValidationError(`'${model}.${name}' is required with writeGroups, so it needs a default (other users could not create records)`);
+  }
+  if (f.lockAfterCreate !== undefined) {
+    if (typeof f.lockAfterCreate !== 'boolean') throw new ValidationError(`Invalid lockAfterCreate on '${model}.${name}'`);
+    // the write-time check compares one stored value, so it covers only stored, plain scalar and many2one fields
+    if (f.lockAfterCreate && (!LOCKABLE_TYPES.has(f.type) || f.companyDependent || f.compute || f.computeExpr || f.related || f.store === false)) {
+      throw new ValidationError(`lockAfterCreate on '${model}.${name}' needs a stored char, text, number, boolean, date, selection or many2one field`);
+    }
   }
   if (f.ratchet !== undefined && (f.ratchet !== 'up' || !RATCHET_TYPES.has(f.type))) {
     throw new ValidationError(`ratchet 'up' on '${model}.${name}' requires a date, datetime, integer, float or monetary field`);
@@ -534,6 +545,7 @@ export function fieldDefToSnapshot(model: string, name: string, f: FieldDef): Sn
       ...(f.tracking !== undefined ? { tracking: f.tracking } : {}),
       ...(f.checkCompany !== undefined ? { checkCompany: f.checkCompany } : {}),
       ...(f.writeGroups !== undefined ? { writeGroups: f.writeGroups } : {}),
+      ...(f.lockAfterCreate !== undefined ? { lockAfterCreate: f.lockAfterCreate } : {}),
       ...(f.ratchet !== undefined ? { ratchet: f.ratchet } : {}),
       ...(f.groups !== undefined ? { groups: f.groups } : {}),
     },
@@ -816,7 +828,7 @@ export class MetadataStore {
         JSON.stringify({
           digits: f.digits, translate: f.translate, companyDependent: f.companyDependent, copy: f.copy, aggregator: f.aggregator, currencyField: f.currencyField,
           computeExpr: f.computeExpr, inverseExpr: f.inverseExpr, searchExpr: f.searchExpr, defaultExpr: f.defaultExpr, depends: f.depends, store: f.store, tracking: f.tracking,
-          checkCompany: f.checkCompany, writeGroups: f.writeGroups, ratchet: f.ratchet, groups: f.groups,
+          checkCompany: f.checkCompany, writeGroups: f.writeGroups, lockAfterCreate: f.lockAfterCreate, ratchet: f.ratchet, groups: f.groups,
         }),
       ],
     });

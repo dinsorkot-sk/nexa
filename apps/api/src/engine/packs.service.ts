@@ -281,6 +281,9 @@ function checkFieldDefinition(f: z.infer<typeof studioField>, existing: NonNulla
   const same = existing.type === f.type && f.comodel === existing.comodel && f.inverseName === existing.inverseName
     && f.computeExpr === existing.computeExpr && Boolean(f.required) === Boolean(existing.required)
     && Boolean(f.companyDependent) === Boolean(existing.companyDependent)
+    // a re-apply cannot add or drop a lock or a write group on a live field: that would fail open or closed silently
+    && Boolean(f.lockAfterCreate) === Boolean(existing.lockAfterCreate)
+    && sameJson(f.writeGroups ?? [], existing.writeGroups ?? [])
     && sameJson((f.selection ?? []).map(([key]) => key), (existing.selection ?? []).map(([key]) => key));
   if (!same) throw new ValidationError(`${where}: field '${f.model}.${f.name}' exists with a different definition`);
 }
