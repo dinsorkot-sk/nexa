@@ -5,8 +5,9 @@ Status: Accepted (user chose the "Thai starter pack" phase, 2026-11-27). Builds 
 ## Context
 
 The Sales → ledger proofs (T3a/T3b) configure a tenant through roughly 200 HTTP calls kept in test
-code. A real tenant needs the same configuration without copying test code. That configuration is
-metadata and records, not code, so it should stay within the no-code surfaces ADR 0004 defines.
+code. A real tenant needs the same configuration without copying test code. That configuration
+belongs in versioned pack data and uses the generic no-code surfaces ADR 0004 defines; bounded
+server-action scripts are allowed as executable pack data under the limits below.
 
 ## Decision
 
@@ -18,8 +19,15 @@ metadata and records, not code, so it should stay within the no-code surfaces AD
   - `record`: a record upserted by external id;
   - `update`: a write to an existing record.
 
-  Values may use `$ref`, `$param`, `$search` and `$jsonText`. Packs are data only: no scripts and no
-  code. The format is documented in `apps/api/packs/README.md`.
+  Values may use `$ref`, `$param`, `$search` and `$jsonText`. A pack may also define
+  `ir.actions.server` and `ir.automation` records whose bounded, sandboxed action code is JavaScript
+  executed in QuickJS or whose expressions use NX-Expr. Scripts are pack content, not engine code:
+  they run only through generic engine primitives such as server actions and automations, while
+  expressions run through the NX-Expr evaluator. Server actions enforce source, time, row and nesting
+  limits (defaults: 50,000 characters, 5 seconds, 1,000 rows and depth 5). The engine contains no
+  pack-specific business logic. Pack uploads remain out of scope; shipped pack content is versioned
+  with the API release. The format is documented in
+  `apps/api/packs/README.md`.
 - **Surface.** Two endpoints, for Settings administrators only:
   - `GET /api/packs` lists the packs;
   - `POST /api/packs/:name/apply` applies one, with parameters such as `company`.
@@ -65,5 +73,8 @@ by another pack. This is idempotent, does not add an uninstall path, and is docu
 - No pack has been uninstalled yet; uninstall is not provided.
 - Pack-created records are ordinary data: administrators can change them, and a re-apply restores
   everything not marked `noupdate`.
+- Pack scripts are executable configuration and therefore remain inside the shipped-pack trust
+  boundary. The QuickJS sandbox and its execution limits apply; packs do not gain direct engine-code
+  or filesystem access.
 - Packs ship with the API release. Uploading third-party packs is out of scope: it would make pack
   content a trust boundary.
