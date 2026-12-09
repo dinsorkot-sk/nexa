@@ -442,6 +442,69 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(rl.byCode['5110']?.x_credit ?? 0).toBeCloseTo(Math.max(variance, 0), 2);
     expect(rl.byCode['5110']?.x_debit ?? 0).toBeCloseTo(Math.max(-variance, 0), 2);
     expect(poValue + Math.max(-variance, 0)).toBeCloseTo(stockValue + Math.max(variance, 0), 2);
+
+    await expect(new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] }))
+      .rejects.toThrow(/already been returned/i);
+    const reversalAgain = await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id']);
+    expect(reversalAgain).toHaveLength(1);
+  });
+
+  it('blocks forged GR/IR return provenance and ignores a caller supplied return price', async () => {
+    const { pickId } = await receiveOrder('PO-BR-RET-GUARD', 2, 100, 0);
+    await expect(invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_out',
+      x_origin_picking_id: pickId,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+    await expect(invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_in',
+      x_origin_picking_id: pickId,
+      x_company_id: companyId + 99_999,
+    })).rejects.toThrow();
+
+    const [vendLoc] = (await su.model('x_stock_location').search([['x_company_id', '=', companyId], ['x_usage', '=', 'supplier']], { limit: 1 })).ids;
+    const [fakeReturn] = (await invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_out',
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).ids;
+    await expect(invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Forged source move',
+      x_product_id: productId,
+      x_qty: 2,
+      x_price_unit: 100_000,
+      x_origin_move_id: (await su.model('x_stock_move').search([['x_picking_id', '=', pickId]], { limit: 1 })).ids[0],
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+    await expect(invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Wrong product source move',
+      x_product_id: productId + 99_999,
+      x_qty: 2,
+      x_price_unit: 100_000,
+      x_origin_move_id: (await su.model('x_stock_move').search([['x_picking_id', '=', pickId]], { limit: 1 })).ids[0],
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+
+    await invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Unlinked high-price return',
+      x_product_id: productId,
+      x_qty: 1,
+      x_price_unit: 100_000,
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [fakeReturn!] });
+    const entries = await su.model('x_move').searchRead([['x_stock_picking_id', '=', fakeReturn]], ['id']);
+    expect(entries).toHaveLength(0);
   });
 
   it('H1: an inventory-only user validates an internal transfer and a plain incoming transfer; neither touches GR/IR', async () => {
