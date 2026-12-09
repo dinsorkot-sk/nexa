@@ -20,8 +20,16 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
   protected models (including every `ir.*` model, `res.users`, `res.groups`, `res.company`, and mail
   content models), reference data, and shared `res.partner` master data. The allowlist belongs to the
   `Env` for one rule run. Nested caller-run automations clear an inherited allowlist; elevation does
-  not flow to another rule. Each elevated run writes an audit row with the triggering user, rule,
-  action, records and allowlist. This is scoped elevation, never `sudo`.
+  not flow to another rule. Each elevated run inserts an `automation_elevated` audit row (triggering
+  user, rule, action, records and allowlist) inside the same transaction as the action. A run that
+  rolls back leaves no audit row, so only committed runs persist an entry. This is scoped elevation,
+  never `sudo`.
+- **Server actions can be automation-only.** `ir.actions.server.automation_only` (default false) marks
+  an action that may run only while an automation rule is on the call stack. A button, API call or
+  direct script that starts it is refused with an access error before the action body runs; the same
+  action started by an automation rule, or by another action inside that rule's run, is allowed.
+  The flag does not grant any access by itself. It only limits who may start the action, and elevation
+  stays governed by the rule's `run_as` and `elevated_models`.
 - **`lockAfterCreate` protects stored identity fields.** It is valid only for stored, non-computed,
   non-related, non-company-dependent scalar fields (char, text, integer, float, monetary, boolean,
   date, datetime or selection) and many2one links. Create may set the field. Later writes that would
@@ -52,7 +60,8 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
 ## Consequences
 
 - Pack authors must keep elevation allowlists as small as the action requires and use audit rows to
-  trace elevated work.
+  trace committed elevated work; failed, rolled-back runs leave no audit row. Actions that must never
+  be called directly (for example internal posting steps) should set `automation_only`.
 - A field protected by `lockAfterCreate` must receive its final link or scalar value at creation,
   unless a deliberately elevated automation on that model performs a later correction.
 - A pack author must raise `freshFrom` when a re-apply would otherwise preserve incompatible old
