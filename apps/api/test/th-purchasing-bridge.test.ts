@@ -17,6 +17,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
   let depCompanyId: number;
   let buyerId: number;
   let buyerEnv: Env;
+  let invEnv: Env;
   let vendorId: number;
   let currencyId: number | undefined;
   let uomUnitId: number;
@@ -25,6 +26,8 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
 
   // many2one reads come back as [id, name] or as a bare id depending on the path
   const oneId = (v: unknown): number => Number(Array.isArray(v) ? v[0] : v);
+  // Fresh system env per post-action read: a shared env keeps the record it read before a system automation changed it
+  const sys = () => handle.env({ uid: 1 });
 
   beforeAll(async () => {
     vi.stubEnv('NEXA_DB', 'pglite');
@@ -61,6 +64,18 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
       group_ids: [{ op: 'set', ids: [purchGroupId!] }],
     })).ids;
     buyerEnv = handle.env({ uid: buyerId!, companyIds: [companyId!] });
+
+    // Warehouse user for Inventory steps: th_inventory.user only. The buyer never gets an inventory group.
+    const [invGroupId] = (await su.model('res.groups').search([['code', '=', 'th_inventory.user']], { limit: 1 })).ids;
+    expect(invGroupId).toBeGreaterThan(0);
+    const [invUserId] = (await su.model('res.users').create({
+      name: 'Stock Only Bridge',
+      login: 'bridge.stock@nexa.test',
+      company_id: companyId,
+      company_ids: [companyId!],
+      group_ids: [{ op: 'set', ids: [invGroupId!] }],
+    })).ids;
+    invEnv = handle.env({ uid: invUserId!, companyIds: [companyId!] });
 
     const locs = await su.model('x_stock_location').searchRead([['x_company_id', '=', companyId]], ['id', 'x_usage']);
     locStock = locs.find((l) => l.x_usage === 'internal')!.id as number;
@@ -115,7 +130,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     await new ConfigParameterService(depEnv).set('pack.th_inventory.version', '1.9.0');
     await expect(
       packs.apply(depHandle, freshDep, await packs.load('th_purchasing'), { company: depCompanyId! }),
-    ).rejects.toThrow(/requires th_inventory >= 2\.0\.0 \(installed 1\.9\.0\)/);
+    ).rejects.toThrow(/requires th_inventory >= 2\.1\.0 \(installed 1\.9\.0\)/);
   });
 
   it('PO 10 @ 100 -> receipt stock 1000 + GR/IR 1000; bill 10 @ 105 -> GR/IR 1000, variance 50, AP 1050, no revaluation', async () => {
@@ -150,10 +165,10 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(rec?.x_state).toBe('draft');
     const pickId = oneId(rec?.x_picking_id);
     expect(pickId).toBeGreaterThan(0);
-    const [pick] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_picking_type', 'x_state']);
+    const [pick] = await sys().model('x_stock_picking').browse(pickId).read(['x_picking_type', 'x_state']);
     expect(pick?.x_picking_type).toBe('incoming');
     expect(pick?.x_state).toBe('draft');
-    const [inMove] = await buyerEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pickId]], ['x_qty', 'x_price_unit']);
+    const [inMove] = await su.model('x_stock_move').searchRead([['x_picking_id', '=', pickId]], ['x_qty', 'x_price_unit']);
     expect(inMove?.x_qty).toBeCloseTo(10, 4);
     expect(inMove?.x_price_unit).toBeCloseTo(100, 4);
     expect(await quantOnStock()).toBeUndefined();
@@ -162,7 +177,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     await new ServerActionService(buyerEnv).run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [recId] });
     const [recDone] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_state', 'x_gl_move_id']);
     expect(recDone?.x_state).toBe('done');
-    const [pickDone] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_state']);
+    const [pickDone] = await sys().model('x_stock_picking').browse(pickId).read(['x_state']);
     expect(pickDone?.x_state).toBe('done');
 
     const q1 = await quantOnStock();
@@ -327,8 +342,11 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const recGl = oneId(recDone?.x_gl_move_id);
     expect(recGl).toBeGreaterThan(0);
 
-    await buyerEnv.model('x_purchase_receipt').browse(recId).write({ x_gl_move_id: false });
-    await new ServerActionService(buyerEnv).run('th_purchasing.receipt_post', { model: 'x_purchase_receipt', ids: [recId] });
+    // x_gl_move_id is system-only (writeGroups): clear it as system, the on_write rule then re-posts as system
+    await su.model('x_purchase_receipt').browse(recId).write({ x_gl_move_id: false });
+    // receipt_post is automation_only: a direct call is refused, the re-post comes from the on_write rule above
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.receipt_post', { model: 'x_purchase_receipt', ids: [recId] }))
+      .rejects.toThrow(/runs only from an automation rule/i);
     const grnMoves = await su.model('x_move').searchRead([['x_stock_picking_id', '=', pickId]], ['id']);
     expect(grnMoves.length).toBe(1);
     const [recAgain] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
@@ -343,8 +361,10 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const billGl = oneId(billDone?.x_gl_move_id);
     expect(billGl).toBeGreaterThan(0);
 
-    await buyerEnv.model('x_purchase_bill').browse(billId).write({ x_gl_move_id: false });
-    await new ServerActionService(buyerEnv).run('th_purchasing.bill_gl_post', { model: 'x_purchase_bill', ids: [billId] });
+    await su.model('x_purchase_bill').browse(billId).write({ x_gl_move_id: false });
+    // bill_gl_post is automation_only: the on_write rule above re-posts it; a direct call must be refused
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.bill_gl_post', { model: 'x_purchase_bill', ids: [billId] }))
+      .rejects.toThrow(/runs only from an automation rule/i);
     const billMoves = await su.model('x_move').searchRead([['x_ref', '=', `BILL #${billId} ${String(billDone?.x_name)}`]], ['id']);
     expect(billMoves.length).toBe(1);
     const [billAgain] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_gl_move_id']);
@@ -367,8 +387,8 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [rec] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_picking_id']);
     const pickId = oneId(rec?.x_picking_id);
 
-    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] });
-    const [pick] = await buyerEnv.model('x_stock_picking').browse(pickId).read(['x_state']);
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] });
+    const [pick] = await sys().model('x_stock_picking').browse(pickId).read(['x_state']);
     expect(pick?.x_state).toBe('done');
 
     const grn = await su.model('x_move').searchRead([['x_stock_picking_id', '=', pickId]], ['id']);
@@ -377,7 +397,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(grnLines.count).toBe(2);
     expect(grnLines.byCode['1130']?.x_debit).toBeCloseTo(600, 2);
     expect(grnLines.byCode['2110']?.x_credit).toBeCloseTo(600, 2);
-    const [recAfter] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
+    const [recAfter] = await sys().model('x_purchase_receipt').browse(recId).read(['x_gl_move_id']);
     expect(oneId(recAfter?.x_gl_move_id)).toBe(grn[0]!.id);
 
     // X4: the PO cannot be cancelled once its transfer is done
@@ -395,12 +415,12 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [recDone] = await buyerEnv.model('x_purchase_receipt').browse(recId).read(['x_state']);
     expect(recDone?.x_state).toBe('done');
 
-    await new ServerActionService(buyerEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
-    const returns = await su.model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id', 'x_state']);
+    await new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
+    const returns = await sys().model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id', 'x_state']);
     expect(returns.length).toBe(1);
     const retId = Number(returns[0]!.id);
 
-    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
     // fresh env: the su env caches the picking as draft from the earlier read
     const [retDone] = await handle.env({ uid: 1 }).model('x_stock_picking').searchRead([['id', '=', retId]], ['x_state']);
     expect(retDone?.x_state).toBe('done');
@@ -422,19 +442,73 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(rl.byCode['5110']?.x_credit ?? 0).toBeCloseTo(Math.max(variance, 0), 2);
     expect(rl.byCode['5110']?.x_debit ?? 0).toBeCloseTo(Math.max(-variance, 0), 2);
     expect(poValue + Math.max(-variance, 0)).toBeCloseTo(stockValue + Math.max(variance, 0), 2);
+
+    await expect(new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] }))
+      .rejects.toThrow(/already been returned/i);
+    const reversalAgain = await su.model('x_move').searchRead([['x_stock_picking_id', '=', retId]], ['id']);
+    expect(reversalAgain).toHaveLength(1);
+  });
+
+  it('blocks forged GR/IR return provenance and ignores a caller supplied return price', async () => {
+    const { pickId } = await receiveOrder('PO-BR-RET-GUARD', 2, 100, 0);
+    await expect(invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_out',
+      x_origin_picking_id: pickId,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+    await expect(invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_in',
+      x_origin_picking_id: pickId,
+      x_company_id: companyId + 99_999,
+    })).rejects.toThrow();
+
+    const [vendLoc] = (await su.model('x_stock_location').search([['x_company_id', '=', companyId], ['x_usage', '=', 'supplier']], { limit: 1 })).ids;
+    const [fakeReturn] = (await invEnv.model('x_stock_picking').create({
+      x_picking_type: 'return_out',
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).ids;
+    await expect(invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Forged source move',
+      x_product_id: productId,
+      x_qty: 2,
+      x_price_unit: 100_000,
+      x_origin_move_id: (await su.model('x_stock_move').search([['x_picking_id', '=', pickId]], { limit: 1 })).ids[0],
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+    await expect(invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Wrong product source move',
+      x_product_id: productId + 99_999,
+      x_qty: 2,
+      x_price_unit: 100_000,
+      x_origin_move_id: (await su.model('x_stock_move').search([['x_picking_id', '=', pickId]], { limit: 1 })).ids[0],
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    })).rejects.toThrow();
+
+    await invEnv.model('x_stock_move').create({
+      x_picking_id: fakeReturn,
+      x_name: 'Unlinked high-price return',
+      x_product_id: productId,
+      x_qty: 1,
+      x_price_unit: 100_000,
+      x_location_id: locStock,
+      x_location_dest_id: vendLoc,
+      x_company_id: companyId,
+    });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [fakeReturn!] });
+    const entries = await su.model('x_move').searchRead([['x_stock_picking_id', '=', fakeReturn]], ['id']);
+    expect(entries).toHaveLength(0);
   });
 
   it('H1: an inventory-only user validates an internal transfer and a plain incoming transfer; neither touches GR/IR', async () => {
-    const [invGroupId] = (await su.model('res.groups').search([['code', '=', 'th_inventory.user']], { limit: 1 })).ids;
-    expect(invGroupId).toBeGreaterThan(0);
-    const [invUserId] = (await su.model('res.users').create({
-      name: 'Stock Only Bridge',
-      login: 'bridge.stock@nexa.test',
-      company_id: companyId,
-      company_ids: [companyId!],
-      group_ids: [{ op: 'set', ids: [invGroupId!] }],
-    })).ids;
-    const invEnv = handle.env({ uid: invUserId!, companyIds: [companyId!] });
+    // invEnv is the shared warehouse user created in beforeAll
 
     const [shelfId] = (await su.model('x_stock_location').create({ x_name: 'Shelf H1', x_usage: 'internal', x_company_id: companyId })).ids;
     const [vendLoc] = (await su.model('x_stock_location').search([['x_company_id', '=', companyId], ['x_usage', '=', 'supplier']], { limit: 1 })).ids;
@@ -507,7 +581,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     await new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [poId!] });
     await expect(new ServerActionService(buyerEnv).run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [recId] }))
       .rejects.toThrow(/cancelled/i);
-    await expect(new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] }))
+    await expect(new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] }))
       .rejects.toThrow(/cancelled/i);
     const [pickAfter] = await handle.env({ uid: 1 }).model('x_stock_picking').searchRead([['id', '=', pickId]], ['x_state']);
     expect(pickAfter?.x_state).toBe('draft');
@@ -529,7 +603,7 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [zeroPo] = await buyerEnv.model('x_purchase_order').browse(zeroPoId!).read(['x_receipt_id']);
     const [zeroRec] = await buyerEnv.model('x_purchase_receipt').browse(oneId(zeroPo?.x_receipt_id)).read(['x_picking_id']);
     const zeroPick = oneId(zeroRec?.x_picking_id);
-    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [zeroPick] });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [zeroPick] });
     const [zeroPickDone] = await handle.env({ uid: 1 }).model('x_stock_picking').searchRead([['id', '=', zeroPick]], ['x_state']);
     expect(zeroPickDone?.x_state).toBe('done');
     await expect(new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [zeroPoId!] }))
@@ -554,9 +628,9 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const pickId = oneId(rec?.x_picking_id);
 
     // Inventory receives 9 of the 10 ordered, then validates the transfer
-    const [mv] = await buyerEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pickId]], ['id']);
-    await buyerEnv.model('x_stock_move').browse(Number(mv!.id)).write({ x_qty: 9 });
-    await new ServerActionService(buyerEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] });
+    const [mv] = await invEnv.model('x_stock_move').searchRead([['x_picking_id', '=', pickId]], ['id']);
+    await invEnv.model('x_stock_move').browse(Number(mv!.id)).write({ x_qty: 9 });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [pickId] });
     const [pickDone] = await handle.env({ uid: 1 }).model('x_stock_picking').searchRead([['id', '=', pickId]], ['x_state']);
     expect(pickDone?.x_state).toBe('done');
 
@@ -594,5 +668,44 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     await new ServerActionService(buyerEnv).run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [draftId!] });
     const [draftDone] = await buyerEnv.model('x_purchase_order').browse(draftId!).read(['x_state']);
     expect(draftDone?.x_state).toBe('cancel');
+  });
+  it('matches and posts a hand-made bill with no receipt link; the price variance still goes to 5110', async () => {
+    const { poId } = await receiveOrder('PO-BR-NOLINK', 10, 100, 0);
+    const [poLineId] = (await buyerEnv.model('x_purchase_order_line').search([['x_order_id', '=', poId]])).ids;
+
+    // Hand-made bill with no receipt link: the match reads the PO's receipt and must not write the locked link
+    const [billId] = (await buyerEnv.model('x_purchase_bill').create({
+      x_name: 'VB-NOLINK-001',
+      x_order_id: poId,
+      x_partner_id: vendorId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_order_line_id: poLineId, x_name: 'Bridge Widget', x_qty: 10, x_price_unit: 105, x_tax_rate: 0, x_company_id: companyId },
+      }],
+    })).ids;
+    const [created] = await sys().model('x_purchase_bill').browse(billId!).read(['x_receipt_id']);
+    expect(oneId(created?.x_receipt_id)).toBe(0);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_check_match', { model: 'x_purchase_bill', ids: [billId!] });
+    const [matched] = await sys().model('x_purchase_bill').browse(billId!).read(['x_match_status', 'x_receipt_id']);
+    expect(matched?.x_match_status).toBe('matched');
+    expect(oneId(matched?.x_receipt_id)).toBe(0);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId!] });
+    const [billDone] = await sys().model('x_purchase_bill').browse(billId!).read(['x_state', 'x_gl_move_id', 'x_amount_total', 'x_receipt_id']);
+    expect(billDone?.x_state).toBe('posted');
+    expect(billDone?.x_amount_total).toBeCloseTo(1050, 2);
+    expect(oneId(billDone?.x_receipt_id)).toBe(0);
+
+    // The bill GL reads the receipt through the PO, so the 105 price still lands in 5110
+    const billGl = oneId(billDone?.x_gl_move_id);
+    expect(billGl).toBeGreaterThan(0);
+    const bg = await glLinesByCode(billGl);
+    expect(bg.count).toBe(3);
+    expect(bg.byCode['2110']?.x_debit).toBeCloseTo(1000, 2);
+    expect(bg.byCode['5110']?.x_debit).toBeCloseTo(50, 2);
+    expect(bg.byCode['5110']?.x_credit).toBeCloseTo(0, 2);
+    expect(bg.byCode['2100']?.x_credit).toBeCloseTo(1050, 2);
   });
 });
