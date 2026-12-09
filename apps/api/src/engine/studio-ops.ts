@@ -3,7 +3,7 @@
  * protected-model rules and the create operations. Callers must already have checked that the
  * actor is a Settings administrator.
  */
-import { isThread, MetadataStore, ValidationError, type Env, type FieldDef, type TenantHandle } from '@nexa/engine';
+import { EnvImpl, isThread, MetadataStore, ModelRegistry, ValidationError, type Env, type FieldDef, type MetadataWriter, type ResolvedModel, type TenantHandle } from '@nexa/engine';
 import { z } from 'zod';
 
 export const modelName = z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/).max(120);
@@ -110,7 +110,11 @@ export const STUDIO_PROTECTED_MODELS = new Set([
  */
 export const STUDIO_FIELD_ONLY_MODELS = new Set(['res.company']);
 export function assertStudioTarget(handle: TenantHandle, model: string, opts: { field?: boolean } = {}): void {
-  const target = handle.registry.models.get(model);
+  assertStudioTargetIn(handle.registry.models, model, opts);
+}
+/** Same check against an explicit model map, such as the staged map of a metadata batch. */
+export function assertStudioTargetIn(models: ReadonlyMap<string, ResolvedModel>, model: string, opts: { field?: boolean } = {}): void {
+  const target = models.get(model);
   if (!target) throw new ValidationError(`Unknown model '${model}'`);
   const protectedModel = STUDIO_PROTECTED_MODELS.has(model) && !(opts.field && STUDIO_FIELD_ONLY_MODELS.has(model));
   if (target.def.abstract || !target.table || protectedModel || model.startsWith('ir.') || model.startsWith('nx.')) {
@@ -128,11 +132,15 @@ async function resolveDraftId(store: MetadataStore, actorUid: number, req: { dra
   return null;
 }
 
-/** Create a Studio model with its window action, Settings menu and Settings-only access. */
+/**
+ * Create a Studio model with its window action, Settings menu and Settings-only access. Pass the `writer` of a
+ * metadata batch to stage the model (and those side rows, in the batch transaction) instead of committing at once.
+ */
 export async function createStudioModel(
   handle: TenantHandle,
   req: StudioModelRequest,
   actorUid = 1,
+  writer?: MetadataWriter,
 ): Promise<{ model: string; revisionId?: number; draft?: boolean }> {
   const key = req.name;
   const store = MetadataStore.for(handle);
@@ -160,7 +168,7 @@ export async function createStudioModel(
     return { model: req.name, revisionId, draft: true };
   }
   try {
-    await store.createModel(
+    await (writer ?? store).createModel(
       { name: req.name, ...(req.description ? { description: req.description } : {}) },
       async (tx) => {
     await tx.query({
@@ -203,16 +211,29 @@ export async function setStudioRecName(
   return { model: req.model, field: req.field };
 }
 
-/** Add a Studio field after the Studio target, option and relation checks. */
+/** An Env that sees `models` (a staged map), for checks that read `env.registry`; it shares the connection of `env`. */
+function envForModels(env: Env, models: ReadonlyMap<string, ResolvedModel>): Env {
+  const registry = new ModelRegistry(async () => []);
+  registry.swap(new Map(models));
+  const base = env as EnvImpl;
+  return new EnvImpl({ tenant: env.tenant, uid: env.uid, companyIds: env.companyIds, context: env.context, registry, db: base.db });
+}
+
+/**
+ * Add a Studio field after the Studio target, option and relation checks. Pass the `writer` of a metadata batch
+ * to check against the staged models and stage the field; otherwise the live registry is used and it commits at once.
+ */
 export async function createStudioField(
   env: Env,
   handle: TenantHandle,
   req: StudioFieldRequest,
+  writer?: MetadataWriter,
 ): Promise<{ model: string; field: string; revisionId?: number; draft?: boolean }> {
   const store = MetadataStore.for(handle);
+  const models = writer?.models ?? handle.registry.models;
   const revisionId = await resolveDraftId(store, env.uid, req);
-  if (revisionId === null || handle.registry.models.has(req.model)) {
-    assertStudioTarget(handle, req.model, { field: true });
+  if (revisionId === null || models.has(req.model)) {
+    assertStudioTargetIn(models, req.model, { field: true });
   } else if (!req.model.startsWith('x_')) {
     throw new ValidationError(`Studio cannot modify the model '${req.model}'`);
   }
@@ -224,7 +245,7 @@ export async function createStudioField(
     // Every internal user can read res.company, so these fields must not hold secrets.
     throw new ValidationError(`Studio fields on '${req.model}' must be optional, non-unique, non-computed, without checkCompany or ondelete 'restrict', and not one2many/many2many`);
   }
-  if (req.tracking && !isThread(env, req.model)) {
+  if (req.tracking && !isThread(writer ? envForModels(env, models) : env, req.model)) {
     throw new ValidationError(`Tracking requires '${req.model}' to inherit mail.thread`);
   }
   if (typeof req.digits === 'string') {
@@ -238,7 +259,7 @@ export async function createStudioField(
       throw new ValidationError(`Metadata revision ${revisionId} is not a draft`);
     }
     const draftComodel = draft?.snapshot.models.some((model) => model.name === req.comodel);
-    const comodel = handle.registry.models.get(req.comodel!);
+    const comodel = models.get(req.comodel!);
     if (!draftComodel && (!comodel || comodel.def.abstract)) {
       throw new ValidationError(`Unknown related model '${req.comodel}'`);
     }
@@ -291,7 +312,7 @@ export async function createStudioField(
     return { model: req.model, field: req.name, revisionId, draft: true };
   }
   try {
-    await store.addField(req.model, req.name, field);
+    await (writer ?? store).addField(req.model, req.name, field);
   } catch (err) {
     // defensive: a raw unique violation while building the index is a validation error, not a 500.
     // A stored-compute backfill collision is already a ValidationError ("Duplicate value…") from the ORM.
