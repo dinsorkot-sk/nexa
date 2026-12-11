@@ -39,6 +39,26 @@ async function product(env: ReturnType<typeof root>, args: {
   });
 }
 
+type ArchNode = { tag?: string; attrs?: { name?: string }; children?: ArchNode[] };
+
+/** Field names of the x_sale_invoice list and form views, in document order. */
+async function invoiceViewFields(driver: TenantHandle['driver']) {
+  const rows = await driver.query<{ type: string; arch: unknown }>({
+    text: "SELECT type, arch FROM nx_view WHERE module = 'pack_th_sales' AND model = 'x_sale_invoice' AND type IN ('list', 'form')",
+    params: [],
+  });
+  const fieldNames = (node: ArchNode): string[] => [
+    ...(node.tag === 'field' && node.attrs?.name ? [node.attrs.name] : []),
+    ...(node.children ?? []).flatMap(fieldNames),
+  ];
+  const arch = (type: string) => {
+    const row = rows.find((r) => r.type === type);
+    if (!row) throw new Error(`No ${type} view for x_sale_invoice`);
+    return fieldNames((typeof row.arch === 'string' ? JSON.parse(row.arch) : row.arch) as ArchNode);
+  };
+  return { list: arch('list'), form: arch('form') };
+}
+
 describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
   let unitA: number;
   let dozenA: number;
@@ -637,6 +657,17 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
         expect((await invoiceFor(env, (await makeOrder({ currency: cur.THB, pricelist: usdList, product: p! })).id)).currency).toBe(cur.THB);
       });
 
+      it('uses the company currency when the pricelist has no currency', async () => {
+        const env = root();
+        const [p] = (await product(env, { name: 'INV null list', company: companyA, price: 100, uom: unitA })).ids;
+        const [list] = (await env.model('x_pricelist').create({ x_name: 'INV no-currency list', x_company_id: companyA, x_currency_id: false })).ids;
+        const [row] = await env.model('x_pricelist').browse(list!).read(['x_currency_id']);
+        expect(row!.x_currency_id).toBeFalsy();
+        const invoice = await invoiceFor(env, (await makeOrder({ pricelist: list!, product: p! })).id);
+        expect(invoice.currency).toBe(cur.THB);
+        expect(invoice.total).toBe(100);
+      });
+
       it('leaves the currency empty when nothing can be resolved', async () => {
         const env = root();
         const [p] = (await product(env, { name: 'INV none', company: companyA, price: 10, uom: unitA })).ids;
@@ -667,27 +698,14 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
         expect(byCompany.currency).toBe(cur.THB);
         // no FX repricing on invoices: the currency cannot be changed afterwards, by the seller
         const reason = (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
-        expect(await reason(sales.model('x_sale_invoice').browse(byOrder.invoiceId).write({ x_currency_id: cur.JPY }))).toMatch(/lock|read-only|frozen|not allowed/i);
+        expect(await reason(sales.model('x_sale_invoice').browse(byOrder.invoiceId).write({ x_currency_id: cur.JPY }))).toBe("Field 'x_sale_invoice.x_currency_id' is locked after creation");
         expect(idOf((await admin.model('x_sale_invoice').browse(byOrder.invoiceId).read(['x_currency_id']))[0]!.x_currency_id)).toBe(cur.USD);
       });
 
       it('shows the currency in the invoice list and form', async () => {
-        const rows = await handle.driver.query<{ xml_id: string; type: string; arch: unknown }>({
-          text: "SELECT xml_id, type, arch FROM nx_view WHERE module = 'pack_th_sales' AND model = 'x_sale_invoice' AND type IN ('list', 'form')",
-          params: [],
-        });
-        const fieldNames = (node: any): string[] => [
-          ...(node?.tag === 'field' ? [node.attrs?.name as string] : []),
-          ...((node?.children ?? []) as unknown[]).flatMap(fieldNames),
-        ];
-        const arch = (type: string) => {
-          const row = rows.find((r) => r.type === type)!;
-          return fieldNames(typeof row.arch === 'string' ? JSON.parse(row.arch) : row.arch);
-        };
-        const list = arch('list');
+        const { list, form } = await invoiceViewFields(handle.driver);
         expect(list).toContain('x_currency_id');
         expect(list.indexOf('x_currency_id')).toBe(list.indexOf('x_amount_total') + 1);
-        const form = arch('form');
         expect(form).toContain('x_currency_id');
         expect(form.indexOf('x_currency_id')).toBe(form.indexOf('x_company_id') - 1);
       });
@@ -1178,6 +1196,28 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, ()
     const [row] = await env.model('x_sale_invoice').browse(invoice!).read(['x_name', 'x_currency_id']);
     expect(row).toMatchObject({ x_name: 'INV/OLD' });
     expect(row!.x_currency_id).toBeFalsy();
+    // the views show the field again after the upgrade
+    const views = await invoiceViewFields(upHandle.driver);
+    expect(views.list).toContain('x_currency_id');
+    expect(views.form).toContain('x_currency_id');
+    // a new order created after the upgrade gets its invoice currency
+    const [unit] = (await env.model('x_uom').search([['x_company_id', '=', company], ['x_name', '=', 'Units']])).ids;
+    const [item] = (await env.model('x_product').create({ x_name: 'Upgrade item', x_list_price: 50, x_uom_id: unit, x_company_id: company })).ids;
+    const [fresh1] = (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: user, x_company_id: company,
+      x_line_ids: [{ op: 'create', values: { x_name: '', x_product_id: item, x_uom_id: unit, x_qty: 2, x_company_id: company } }],
+    })).ids;
+    const actions = new ServerActionService(env);
+    await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [fresh1] });
+    await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [fresh1] });
+    const [linked] = await env.model('x_sale_order').browse(fresh1!).read(['x_invoice_id']);
+    const newInvoice = (Array.isArray(linked!.x_invoice_id) ? linked!.x_invoice_id[0] : linked!.x_invoice_id) as number;
+    const [companyRow] = await env.model('res.company').browse(company!).read(['currency_id']);
+    const [created] = await env.model('x_sale_invoice').browse(newInvoice).read(['x_currency_id', 'x_amount_total']);
+    const asId = (v: unknown) => (Array.isArray(v) ? v[0] : v);
+    expect(asId(companyRow!.currency_id)).toBeTruthy();
+    expect(asId(created!.x_currency_id)).toBe(asId(companyRow!.currency_id));
+    expect(created!.x_amount_total).toBe(100);
     // the old row is still valid: it can still be edited without a currency
     await env.model('x_sale_invoice').browse(invoice!).write({ x_name: 'INV/OLD-2' });
     expect((await env.model('x_sale_invoice').browse(invoice!).read(['x_name']))[0]).toMatchObject({ x_name: 'INV/OLD-2' });
