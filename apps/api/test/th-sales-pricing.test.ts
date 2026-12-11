@@ -279,4 +279,107 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       x_line_ids: [{ op: 'create', values: { x_name: '', x_tax_id: taxB, x_company_id: companyA } }],
     })).rejects.toThrow(/Tax must belong/);
   });
+
+  it('reprices automatic lines and totals when the order pricelist changes or is cleared', async () => {
+    const env = root();
+    const [productId] = (await product(env, { name: 'Reprice Widget', company: companyA, price: 100, uom: unitA })).ids;
+    const [listA] = (await env.model('x_pricelist').create({ x_name: 'Reprice A', x_discount_percent: 10, x_company_id: companyA })).ids;
+    const [listB] = (await env.model('x_pricelist').create({ x_name: 'Reprice B', x_company_id: companyA })).ids;
+    await env.model('x_pricelist_item').create({
+      x_pricelist_id: listB, x_product_id: productId, x_min_qty: 1,
+      x_compute_price: 'fixed', x_fixed_price: 80, x_company_id: companyA,
+    });
+    const [orderId] = (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA, x_pricelist_id: listA,
+      x_line_ids: [{ op: 'create', values: { x_name: '', x_product_id: productId, x_uom_id: unitA, x_qty: 2, x_company_id: companyA } }],
+    })).ids;
+    const orders = env.model('x_sale_order').browse(orderId!);
+    const state = async () => {
+      const [line] = await env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['x_price_unit', 'x_discount', 'x_price_subtotal']);
+      const [order] = await orders.read(['x_amount_untaxed']);
+      return { line, untaxed: order!.x_amount_untaxed };
+    };
+    expect(await state()).toMatchObject({ line: { x_price_unit: 100, x_discount: 10, x_price_subtotal: 180 }, untaxed: 180 });
+
+    await orders.write({ x_pricelist_id: listB });
+    expect(await state()).toMatchObject({ line: { x_price_unit: 80, x_discount: 0, x_price_subtotal: 160 }, untaxed: 160 });
+
+    await orders.write({ x_pricelist_id: null });
+    expect(await state()).toMatchObject({ line: { x_price_unit: 100, x_discount: 0, x_price_subtotal: 200 }, untaxed: 200 });
+
+    await orders.write({ x_pricelist_id: listA });
+    expect(await state()).toMatchObject({ line: { x_price_unit: 100, x_discount: 10, x_price_subtotal: 180 }, untaxed: 180 });
+  });
+
+  it('keeps a manual price and a manual discount through pricelist changes, independently', async () => {
+    const env = root();
+    const [productId] = (await product(env, { name: 'Manual Survivor', company: companyA, price: 100, uom: unitA })).ids;
+    const [listA] = (await env.model('x_pricelist').create({ x_name: 'Survivor A', x_discount_percent: 10, x_company_id: companyA })).ids;
+    const [listB] = (await env.model('x_pricelist').create({ x_name: 'Survivor B', x_company_id: companyA })).ids;
+    await env.model('x_pricelist_item').create({
+      x_pricelist_id: listB, x_product_id: productId, x_min_qty: 1,
+      x_compute_price: 'fixed', x_fixed_price: 80, x_company_id: companyA,
+    });
+    const line = (values: Record<string, unknown>) => ({
+      op: 'create', values: { x_name: '', x_product_id: productId, x_uom_id: unitA, x_qty: 1, x_company_id: companyA, ...values },
+    });
+    const [orderId] = (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA, x_pricelist_id: listA,
+      x_line_ids: [
+        line({ x_name: 'auto' }),
+        line({ x_name: 'manual price', x_price_unit: 70, x_price_manual: true }),
+        line({ x_name: 'manual discount', x_discount: 25, x_discount_manual: true }),
+        line({ x_name: 'both manual', x_price_unit: 60, x_price_manual: true, x_discount: 5, x_discount_manual: true }),
+      ],
+    })).ids;
+    const orders = env.model('x_sale_order').browse(orderId!);
+    const byName = async () => {
+      const rows = await env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['x_name', 'x_price_unit', 'x_discount']);
+      return Object.fromEntries(rows.map((r) => [r.x_name as string, { price: r.x_price_unit, discount: r.x_discount }]));
+    };
+    expect(await byName()).toEqual({
+      auto: { price: 100, discount: 10 },
+      'manual price': { price: 70, discount: 10 },
+      'manual discount': { price: 100, discount: 25 },
+      'both manual': { price: 60, discount: 5 },
+    });
+
+    await orders.write({ x_pricelist_id: listB });
+    expect(await byName()).toEqual({
+      auto: { price: 80, discount: 0 },
+      'manual price': { price: 70, discount: 0 },
+      'manual discount': { price: 80, discount: 25 },
+      'both manual': { price: 60, discount: 5 },
+    });
+
+    await orders.write({ x_pricelist_id: null });
+    expect(await byName()).toEqual({
+      auto: { price: 100, discount: 0 },
+      'manual price': { price: 70, discount: 0 },
+      'manual discount': { price: 100, discount: 25 },
+      'both manual': { price: 60, discount: 5 },
+    });
+  });
+
+  it('validates the pricelist company on an order without lines', async () => {
+    const env = root([companyA, companyB]);
+    const [listA] = (await env.model('x_pricelist').create({ x_name: 'Empty order A', x_company_id: companyA })).ids;
+    const [listB] = (await env.model('x_pricelist').create({ x_name: 'Empty order B', x_company_id: companyB })).ids;
+    // A plain message keeps a failed expectation from serializing the whole recordset.
+    const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
+    const base = { x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA };
+
+    expect(await rejection(env.model('x_sale_order').create({ ...base, x_pricelist_id: listB }))).toMatch(/Pricelist must belong/);
+
+    const [ok] = (await env.model('x_sale_order').create({ ...base, x_pricelist_id: listA })).ids;
+    const [noList] = (await env.model('x_sale_order').create(base)).ids;
+    expect(await rejection(env.model('x_sale_order').browse(ok!).write({ x_pricelist_id: listB }))).toMatch(/Pricelist must belong/);
+    expect(await rejection(env.model('x_sale_order').browse(noList!).write({ x_pricelist_id: listB }))).toMatch(/Pricelist must belong/);
+    expect(await rejection(env.model('x_sale_order').browse(ok!).write({ x_company_id: companyB }))).toMatch(/Pricelist must belong/);
+
+    // a rejected write leaves the order as it was, and a same-company or empty pricelist is still accepted
+    expect((await env.model('x_sale_order').browse(ok!).read(['x_pricelist_id', 'x_company_id']))[0]).toMatchObject({ x_pricelist_id: listA, x_company_id: companyA });
+    await env.model('x_sale_order').browse(noList!).write({ x_pricelist_id: listA });
+    await env.model('x_sale_order').browse(noList!).write({ x_pricelist_id: null });
+  });
 });
