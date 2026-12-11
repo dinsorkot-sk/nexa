@@ -55,6 +55,8 @@ const toast = useToast();
 const config = useRuntimeConfig();
 const { tenant } = useTenantResolver();
 const { formatDate } = useFormatters();
+const { t } = useI18n();
+const { setArchived } = useArchive();
 
 const actionXmlId = computed(() => String(route.params.actionXmlId || ''));
 const rawId = computed(() => String(route.params.id || ''));
@@ -79,6 +81,13 @@ const fieldsMeta = ref<Record<string, FieldMeta>>({});
 const formValues = ref<Record<string, unknown>>({});
 const o2mCommands = ref<Record<string, One2ManyCommand[]>>({});
 const buttons = ref<ButtonInfo[]>([]);
+
+// Archive: the flag field is only known for a model that opted in (fields_get marks it). It is never part of a save; the
+// Archive / Unarchive button is the only way to change it from this page.
+const archiveField = computed(() => archiveFieldOf(fieldsMeta.value));
+const isArchived = computed(() => !isNew.value && isArchivedRow(formValues.value, archiveField.value));
+const archiveConfirmOpen = ref(false);
+const archiving = ref(false);
 
 // Workflow confirmation modal
 const confirmModalOpen = ref(false);
@@ -283,9 +292,9 @@ async function loadForm(): Promise<void> {
       formValues.value = initial;
       buttons.value = [];
     } else if (numericId.value !== null) {
-      const readFields = [...new Set([...archFieldNames, 'display_name', 'write_date'])].filter(
+      const readFields = readFieldsWithFlag([...new Set([...archFieldNames, 'display_name', 'write_date'])].filter(
         (f) => f === 'display_name' || f === 'write_date' || Boolean(merged[f]),
-      );
+      ), archiveFieldOf(merged));
       const [readRes] = await Promise.all([
         api.post<{ records: Array<Record<string, unknown>> }>(
           `/model/${action.model}/read`,
@@ -348,7 +357,7 @@ function buildWritePayload(): Record<string, unknown> {
       payload[key] = formValues.value[key];
     }
   }
-  return payload;
+  return withoutArchiveFlag(payload, archiveField.value);
 }
 
 async function handleSave(): Promise<void> {
@@ -425,6 +434,22 @@ async function executeButton(btn: ButtonInfo): Promise<void> {
   }
 }
 
+async function runArchive(archived: boolean): Promise<void> {
+  if (!modelName.value || numericId.value === null || !archiveField.value) return;
+  archiving.value = true;
+  formError.value = null;
+  archiveConfirmOpen.value = false;
+  try {
+    await setArchived(modelName.value, archiveField.value, [numericId.value], archived);
+    toast.add({ title: t(archived ? 'archive.archivedToast' : 'archive.unarchivedToast'), color: 'success' });
+    await loadForm();
+  } catch (err: unknown) {
+    formError.value = err instanceof Error ? err.message : t('archive.failedTitle');
+  } finally {
+    archiving.value = false;
+  }
+}
+
 async function handlePrintPdf(): Promise<void> {
   if (isNew.value || numericId.value === null) return;
   printing.value = true;
@@ -485,6 +510,13 @@ async function handlePrintPdf(): Promise<void> {
               variant="subtle"
               size="sm"
             />
+            <UBadge
+              v-if="isArchived"
+              :label="t('archive.archivedBadge')"
+              color="warning"
+              variant="subtle"
+              size="sm"
+            />
           </div>
           <p v-if="!isNew && formValues.write_date" class="text-xs text-muted">
             Last updated {{ formatDate(String(formValues.write_date), 'th-TH') }}
@@ -505,6 +537,18 @@ async function handlePrintPdf(): Promise<void> {
             :loading="buttonRunning === buttonKey(btn)"
             :title="buttonState(btn).message"
             @click="onButtonClick(btn)"
+          />
+
+          <UButton
+            v-if="archiveField"
+            :label="isArchived ? t('archive.unarchive') : t('archive.archive')"
+            :icon="isArchived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
+            color="neutral"
+            variant="outline"
+            size="sm"
+            :loading="archiving"
+            :disabled="archiving || saving"
+            @click="isArchived ? runArchive(false) : (archiveConfirmOpen = true)"
           />
 
           <UButton
@@ -558,6 +602,15 @@ async function handlePrintPdf(): Promise<void> {
       :description="formError"
     />
 
+    <UAlert
+      v-if="isArchived && !loading && !loadError"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-archive"
+      :title="t('archive.archivedBadge')"
+      :description="t('archive.archivedBanner')"
+    />
+
     <UCard v-if="loading">
       <div class="flex items-center justify-center py-12 text-sm text-muted">
         Loading form...
@@ -593,7 +646,7 @@ async function handlePrintPdf(): Promise<void> {
                   :field-name="item.name"
                   :field-meta="fieldsMeta[item.name]!"
                   :model-value="formValues[item.name]"
-                  :disabled="Boolean(item.readonly)"
+                  :disabled="Boolean(item.readonly) || item.name === archiveField"
                   :node-groups="item.groups"
                   @change="handleFieldChange"
                 />
@@ -633,7 +686,7 @@ async function handlePrintPdf(): Promise<void> {
                         :field-name="item.name"
                         :field-meta="fieldsMeta[item.name]!"
                         :model-value="formValues[item.name]"
-                        :disabled="Boolean(item.readonly)"
+                        :disabled="Boolean(item.readonly) || item.name === archiveField"
                         :node-groups="item.groups"
                         @change="handleFieldChange"
                       />
@@ -652,6 +705,29 @@ async function handlePrintPdf(): Promise<void> {
         :record-id="numericId"
       />
     </template>
+
+    <UModal
+      v-model:open="archiveConfirmOpen"
+      :title="t('archive.confirmTitle')"
+      :description="t('archive.confirmDescription')"
+    >
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <UButton
+            :label="t('common.cancel')"
+            color="neutral"
+            variant="ghost"
+            @click="archiveConfirmOpen = false"
+          />
+          <UButton
+            :label="t('archive.archive')"
+            color="warning"
+            :loading="archiving"
+            @click="runArchive(true)"
+          />
+        </div>
+      </template>
+    </UModal>
 
     <UModal
       v-model:open="confirmModalOpen"
