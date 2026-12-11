@@ -724,12 +724,25 @@ export class PacksService {
           if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
           if (field !== null) {
             const f = meta.fields.get(field);
-            if (!f || f.type !== 'boolean' || f.store === false || f.compute || f.computeExpr || f.related || f.companyDependent) {
-              throw new ValidationError(`Archive field '${model}.${field}' must be a stored boolean field`);
+            // steps are checked in pack order, so a field added by a LATER step is not there yet
+            if (!f) {
+              throw new ValidationError(`Archive field '${model}.${field}' does not exist yet; put the activeField step after the field step that adds it`);
+            }
+            if (f.type !== 'boolean' || f.store === false || f.compute || f.computeExpr || f.related || f.companyDependent) {
+              throw new ValidationError(`Archive field '${model}.${field}' must be a stored boolean field, defined by an earlier step`);
             }
             // a record that omits the flag would store NULL and be hidden by the active filter at once
             if (f.default !== true) throw new ValidationError(`Archive field '${model}.${field}' must have default: true, so new records are not archived`);
+            // users archive a record by writing the flag, so it must stay writable for them
+            if (f.readonly) throw new ValidationError(`Archive field '${model}.${field}' must not be readonly: users archive records by writing it`);
+            if (f.writeGroups?.length) throw new ValidationError(`Archive field '${model}.${field}' must not have writeGroups: the groups would decide who can archive`);
+            // switching to another field would leave rows archived under the old flag visible again; clearing first makes that explicit
+            const current = meta.def.activeField;
+            if (current !== undefined && current !== field) {
+              throw new ValidationError(`'${model}' already archives with '${current}'; clear it first with { activeField: { model: '${model}', field: null } }, because rows archived under '${current}' become visible again when the flag changes`);
+            }
           }
+          models.set(model, { ...meta, def: { ...meta.def, activeField: field ?? undefined } });
         } else if ('expressions' in step) {
           const { model, onchange, constraints } = step.expressions;
           const meta = packModel(registry, model, where);

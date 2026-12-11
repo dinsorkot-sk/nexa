@@ -5,6 +5,7 @@ import { ensureMetadataTables, MetadataStore, ModelRegistry, ValidationError, ty
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
+import { studioDraftRegistry } from '../src/engine/engine.controller';
 import { EngineService } from '../src/engine/engine.service';
 import { PacksService, parseStarterPack, type StarterPack } from '../src/engine/packs.service';
 
@@ -35,7 +36,9 @@ const itemSteps = (model: string, flagExtra: Record<string, unknown> = { default
 ];
 
 async function get(path: string, token: string) {
-  const response = await fetch(new URL(`/api/${path}`, base), { headers: { authorization: `Bearer ${token}` } });
+  const request = () => fetch(new URL(`/api/${path}`, base), { headers: { authorization: `Bearer ${token}` } });
+  // the server closes idle keep-alive sockets; a slow test between two calls can leave the client a reset one
+  const response = await request().catch(() => request());
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 }
 
@@ -89,12 +92,69 @@ describe('pack step activeField (#52)', { timeout: 120_000 }, () => {
     };
     await refuse('nodefault', [], 'x_active', /Archive field 'x_pa_nodefault\.x_active' must have default: true/, {});
     await refuse('falsedefault', [], 'x_active', /must have default: true/, { default: false });
-    await refuse('missing', [], 'x_missing', /Archive field 'x_pa_missing\.x_missing' must be a stored boolean field/);
-    await refuse('char', [], 'x_name', /Archive field 'x_pa_char\.x_name' must be a stored boolean field/);
+    await refuse('missing', [], 'x_missing', /Archive field 'x_pa_missing\.x_missing' does not exist yet; put the activeField step after the field step that adds it/);
+    await refuse('char', [], 'x_name', /Archive field 'x_pa_char\.x_name' must be a stored boolean field, defined by an earlier step/);
     await refuse('computed', [], 'x_calc', /Archive field 'x_pa_computed\.x_calc' must be a stored boolean field/);
     await expect(apply(main, makePack('pa_bad_module', [{ activeField: { model: 'res.partner', field: 'x_flag' } }])))
       .rejects.toThrow(/'res\.partner' is not a custom model of this tenant/);
     await expect(apply(main, makePack('pa_bad_unknown', [{ activeField: { model: 'x_pa_nope', field: 'x_flag' } }]))).rejects.toThrow(/x_pa_nope/);
+  });
+
+  it('refuses an activeField step that comes before the step that adds its field, and accepts it after', async () => {
+    const model = 'x_pa_order';
+    await expect(apply(main, makePack('pa_order_bad', [
+      { model: { name: model, description: model } },
+      { activeField: { model, field: 'x_active' } },
+      { field: { model, name: 'x_active', type: 'boolean', default: true } },
+    ]))).rejects.toThrow(/Archive field 'x_pa_order\.x_active' does not exist yet; put the activeField step after the field step that adds it/);
+    expect(main.registry.models.has(model)).toBe(false);
+    await apply(main, makePack('pa_order_ok', [
+      { model: { name: model, description: model } },
+      { field: { model, name: 'x_active', type: 'boolean', default: true } },
+      { activeField: { model, field: 'x_active' } },
+    ]));
+    expect(main.registry.get(model).def.activeField).toBe('x_active');
+  });
+
+  it('refuses a readonly flag and a flag with writeGroups, because users archive by writing it', async () => {
+    await expect(apply(main, makePack('pa_ro', [...itemSteps('x_pa_ro', { default: true, readonly: true }), { activeField: { model: 'x_pa_ro', field: 'x_active' } }])))
+      .rejects.toThrow(/Archive field 'x_pa_ro\.x_active' must not be readonly: users archive records by writing it/);
+    expect(main.registry.models.has('x_pa_ro')).toBe(false);
+    await expect(apply(main, makePack('pa_wg', [
+      ...itemSteps('x_pa_wg', { default: true, writeGroups: ['base.group_system'] }), { activeField: { model: 'x_pa_wg', field: 'x_active' } },
+    ]))).rejects.toThrow(/Archive field 'x_pa_wg\.x_active' must not have writeGroups/);
+    expect(main.registry.models.has('x_pa_wg')).toBe(false);
+  });
+
+  it('refuses a switch from one flag field to another, and allows clearing first, which makes archived rows visible', async () => {
+    const steps = [
+      ...itemSteps('x_pa_sw'),
+      { field: { model: 'x_pa_sw', name: 'x_other', type: 'boolean', default: true } },
+      { activeField: { model: 'x_pa_sw', field: 'x_active' } },
+      { record: { id: 'sw_live', model: 'x_pa_sw', values: { x_name: 'Live' } } },
+      { record: { id: 'sw_old', model: 'x_pa_sw', values: { x_name: 'Old', x_active: false } } },
+    ];
+    await apply(main, makePack('pa_sw_a', steps));
+    const names = async () => (await main.env({ uid: 1 }).model('x_pa_sw').searchRead([], ['x_name'], { order: 'id asc' })).map((r) => r.x_name);
+    expect(await names()).toEqual(['Live']);
+    const switchTo = makePack('pa_sw_b', [{ activeField: { model: 'x_pa_sw', field: 'x_other' } }]);
+    const message = /'x_pa_sw' already archives with 'x_active'; clear it first with \{ activeField: \{ model: 'x_pa_sw', field: null \} \}, because rows archived under 'x_active' become visible again/;
+    await expect(apply(main, switchTo)).rejects.toThrow(message);
+    expect(main.registry.get('x_pa_sw').def.activeField).toBe('x_active');
+    expect(await names()).toEqual(['Live']);
+    // the same switch inside one pack is refused too, before any step of that pack is applied
+    await expect(apply(main, makePack('pa_sw_c', [
+      ...itemSteps('x_pa_sw2'), { field: { model: 'x_pa_sw2', name: 'x_other', type: 'boolean', default: true } },
+      { activeField: { model: 'x_pa_sw2', field: 'x_active' } }, { activeField: { model: 'x_pa_sw2', field: 'x_other' } },
+    ]))).rejects.toThrow(/'x_pa_sw2' already archives with 'x_active'/);
+    expect(main.registry.models.has('x_pa_sw2')).toBe(false);
+    // re-applying the same flag is not a switch
+    expect((await apply(main, makePack('pa_sw_d', [{ activeField: { model: 'x_pa_sw', field: 'x_active' } }]))).unchanged).toBe(1);
+    // clearing first, then the other field: the archived row is visible, archived state is not carried
+    const cleared = await apply(main, makePack('pa_sw_e', [{ activeField: { model: 'x_pa_sw', field: null } }, { activeField: { model: 'x_pa_sw', field: 'x_other' } }]));
+    expect(cleared.updated).toBe(2);
+    expect(main.registry.get('x_pa_sw').def.activeField).toBe('x_other');
+    expect(await names()).toEqual(['Live', 'Old']);
   });
 
   it('refuses an existing field that lacks default true, even when the pack field step matches it', async () => {
@@ -273,6 +333,46 @@ describe('pack step activeField (#52)', { timeout: 120_000 }, () => {
     const again = await apply(target, parsed);
     expect(again.created).toEqual({ models: 0, fields: 0, records: 0, menus: 0, views: 0 });
     expect(again.updated).toBe(0);
+  });
+
+  it('leaves a Studio flag that the step would refuse out of the export, so the exported pack still applies', async () => {
+    const source = await engine.tenant(SRC);
+    const store = MetadataStore.for(source);
+    const flagged = (name: string, flag: Record<string, unknown>) => store.createModel({
+      name, activeField: 'x_flag', fields: { x_name: { type: 'char' }, x_flag: { type: 'boolean', ...flag } },
+    });
+    await flagged('x_pa_nd_none', {});
+    await flagged('x_pa_nd_ro', { default: true, readonly: true });
+    await flagged('x_pa_nd_wg', { default: true, writeGroups: ['base.group_system'] });
+    await flagged('x_pa_nd_ok', { default: true });
+    const exported = await get('packs/export', admin);
+    const steps = (exported.body as unknown as StarterPack).steps;
+    // only the flag the step accepts is exported; the models and their fields stay
+    expect(steps.filter((s) => 'activeField' in s).map((s) => (s as { activeField: { model: string } }).activeField.model)).toEqual(expect.arrayContaining(['x_pa_nd_ok']));
+    for (const name of ['x_pa_nd_none', 'x_pa_nd_ro', 'x_pa_nd_wg']) {
+      expect(steps.some((s) => 'activeField' in s && s.activeField.model === name)).toBe(false);
+      expect(steps.some((s) => 'model' in s && s.model.name === name)).toBe(true);
+      expect(steps.some((s) => 'field' in s && s.field.model === name && s.field.name === 'x_flag')).toBe(true);
+    }
+    // the exported pack passes the preflight of a tenant that has none of these models
+    const parsed = parseStarterPack(JSON.stringify(exported.body), 'export.json');
+    const target = await engine.tenant(DST);
+    await apply(target, parsed);
+    expect(target.registry.get('x_pa_nd_ok').def.activeField).toBe('x_flag');
+    for (const name of ['x_pa_nd_none', 'x_pa_nd_ro', 'x_pa_nd_wg']) expect(target.registry.get(name).def.activeField).toBeUndefined();
+  });
+
+  it('maps active_field of a draft snapshot into the draft registry used by Studio draft previews', async () => {
+    const store = MetadataStore.for(main);
+    await store.createModel({ name: 'x_pa_snap', fields: { x_name: { type: 'char' }, x_flag: { type: 'boolean', default: true } } });
+    const draft = await store.createDraft({ summary: 'draft registry flag' });
+    await store.updateDraft(draft.id, (snapshot) => { snapshot.models.find((m) => m.name === 'x_pa_snap')!.active_field = 'x_flag'; });
+    const snapshot = (await store.getRevision(draft.id))!.snapshot;
+    expect(snapshot.models.find((m) => m.name === 'x_pa_snap')!.active_field).toBe('x_flag');
+    const registry = await studioDraftRegistry(main, snapshot);
+    expect(registry.models.get('x_pa_snap')!.def.activeField).toBe('x_flag');
+    // the live registry is not touched by the draft
+    expect(main.registry.get('x_pa_snap').def.activeField).toBeUndefined();
   });
 
   it('keeps the flag in the Studio snapshot mapping used by the registry rebuild', async () => {
