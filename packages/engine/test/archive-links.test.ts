@@ -403,4 +403,32 @@ describe('scripts, actions, automations and copy around the archived-link guard'
     expect(await docTax(cleared)).toBeNull();
     expect(await root.model('x_lk_doc').searchCount([['x_name', '=', 'doc'], ['x_tax_id', '=', archivedTax]])).toBe(copies + 1);
   });
+
+  // a value that cannot be a row id is not looked up: it fails in coerce() as for a many2one that is not opted in, never in the database
+  it.each([[1.5], [Number.NaN], [Number.POSITIVE_INFINITY]])('reports %s on an opted-in many2one as it does on a plain one, on create and on write', async (bad) => {
+    const doc = await newDoc();
+    const plain = new ValidationError("Field 'x_plain_id' expects an integer");
+    const opted = new ValidationError("Field 'x_tax_id' expects an integer");
+    await expect(refused(alice.model('x_lk_doc').create({ x_name: 'doc', x_plain_id: bad }))).rejects.toThrow(plain);
+    await expect(refused(alice.model('x_lk_doc').create({ x_name: 'doc', x_tax_id: bad }))).rejects.toThrow(opted);
+    await expect(refused(alice.model('x_lk_doc').browse([doc]).write({ x_plain_id: bad }))).rejects.toThrow(plain);
+    await expect(refused(alice.model('x_lk_doc').browse([doc]).write({ x_tax_id: bad }))).rejects.toThrow(opted);
+    // inside a batch create too: the prefetch and the per-row check use the same filter
+    await expect(refused(alice.model('x_lk_doc').create([{ x_name: 'a', x_tax_id: activeTax }, { x_name: 'b', x_tax_id: bad }]))).rejects.toThrow(opted);
+  });
+
+  // coerce() accepts 1e20 as an integer, so the plain many2one hands it to the database too; the opted-in one must fail the same way
+  it.each([[-1], [0], [999_999], [1e20]])('treats %s on an opted-in many2one like a plain one', async (odd) => {
+    const outcome = async (call: Promise<unknown>): Promise<string> => {
+      try { await call; return 'ok'; } catch (err) { return err instanceof Error ? `${err.constructor.name}: ${err.message}` : String(err); }
+    };
+    const doc = await newDoc();
+    const same = (plain: string) => plain.replaceAll('x_plain_id', 'x_tax_id').replaceAll('x_lk_plain', 'x_lk_tax');
+    const created = await outcome(alice.model('x_lk_doc').create({ x_name: 'doc', x_tax_id: odd }));
+    expect(created).toBe(same(await outcome(alice.model('x_lk_doc').create({ x_name: 'doc', x_plain_id: odd }))));
+    const written = await outcome(alice.model('x_lk_doc').browse([doc]).write({ x_tax_id: odd }));
+    expect(written).toBe(same(await outcome(alice.model('x_lk_doc').browse([doc]).write({ x_plain_id: odd }))));
+    // the archived-link lookup adds no database error of its own: a number that is no row id never reaches it
+    for (const result of [created, written]) expect(result).not.toMatch(/invalid input syntax/);
+  });
 });
