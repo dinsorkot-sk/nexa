@@ -5,6 +5,7 @@ import type { ResolvedField } from './registry.js';
 import { roundMonetary } from './decimal.js';
 import { createExpressionHelpers, extractDependencies, type ExprValue } from '../expr/index.js';
 import { userSecurity } from '../security/access.js';
+import { activeFieldOf } from './active-field.js';
 import { localClock } from './clock.js';
 import { evaluateEnvExpression, registeredSyncHelpers, roundFieldValue } from './expr-helpers.js';
 
@@ -52,8 +53,9 @@ function triggerIndex(models: ReadonlyMap<string, ResolvedModel>): Map<string, T
             add(pf.comodel!, { field: pf.inverseName, target: m.name, computed: f.name, prefix: parts.slice(0, k + 1).join('.') });
           }
           // expressions see only active x2many rows (like a user read): archiving one changes the value
-          if (f.computeExpr && (pf.type === 'one2many' || pf.type === 'many2many') && models.get(pf.comodel!)!.fields.has('active')) {
-            add(pf.comodel!, { field: 'active', target: m.name, computed: f.name, prefix: parts.slice(0, k + 1).join('.') });
+          const archiveField = f.computeExpr && (pf.type === 'one2many' || pf.type === 'many2many') ? activeFieldOf(models.get(pf.comodel!)!) : null;
+          if (archiveField) {
+            add(pf.comodel!, { field: archiveField, target: m.name, computed: f.name, prefix: parts.slice(0, k + 1).join('.') });
           }
           if (pf.type === 'many2many') {
             // '*' fires only when comodel records are created/deleted ('all'): deletion drops relation rows
@@ -360,7 +362,7 @@ export async function expressionRecord(records: RecordsetImpl, id: number, paths
       const rows = await records.env.model(model).browse(ids).read([name]);
       const values = new Map(rows.map((row) => [row.id as number, row[name]]));
       if (!child.children.size) {
-        if (records.env.su && (field.type === 'one2many' || field.type === 'many2many') && records.env.registry.get(field.comodel!).fields.has('active')) {
+        if (records.env.su && (field.type === 'one2many' || field.type === 'many2many') && activeFieldOf(records.env.registry.get(field.comodel!))) {
           const linked = [...new Set([...values.values()].flatMap((v) => Array.isArray(v) ? v as number[] : []))];
           const active = new Set(linked.length ? (await records.env.withContext({ activeTest: true }).model(field.comodel!).search([['id', 'in', linked]])).ids : []);
           for (const [recordId, v] of values) if (Array.isArray(v)) values.set(recordId, (v as number[]).filter((target) => active.has(target)));
@@ -380,7 +382,7 @@ export async function expressionRecord(records: RecordsetImpl, id: number, paths
         targets.forEach((target) => allTargets.add(target));
       }
       // a superuser read returns every linked row; keep only active ones, like a user read (and Odoo)
-      if (records.env.su && field.type !== 'many2one' && allTargets.size && records.env.registry.get(field.comodel).fields.has('active')) {
+      if (records.env.su && field.type !== 'many2one' && allTargets.size && activeFieldOf(records.env.registry.get(field.comodel))) {
         const active = new Set((await records.env.withContext({ activeTest: true }).model(field.comodel).search([['id', 'in', [...allTargets]]])).ids);
         for (const [recordId, targets] of relationIds) relationIds.set(recordId, targets.filter((target) => active.has(target)));
         for (const target of [...allTargets]) if (!active.has(target)) allTargets.delete(target);

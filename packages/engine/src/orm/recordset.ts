@@ -15,6 +15,7 @@ import { extractDependencies, type ExprValue } from '../expr/index.js';
 import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
 import { recNameField } from './rec-name.js';
+import { activeFieldOf } from './active-field.js';
 import { companyColumns, companyDomainColumns, companyForValues, writeCompanyValues } from './company-values.js';
 import {
   capturePeriodCompanyWrite, checkCreatedPeriodRules, checkPeriodDeleteEffects, checkPeriodDependents, checkPeriodRelationWrite, checkRecordBeforeWrite,
@@ -204,6 +205,8 @@ export class RecordsetImpl implements Recordset {
     const hidden = await hiddenFields(this.env, this.model);
     const selected = fields ?? [...this.meta.fields.keys(), ...(this.meta.companyDependentFields?.keys() ?? [])];
     const result: Record<string, Record<string, unknown>> = {};
+    // only an opted-in archive flag is advertised; the legacy `active` column keeps its plain description
+    const archive = this.meta.def.activeField ? activeFieldOf(this.meta) : null;
     for (const name of selected) {
       if (name === 'display_name' && !this.meta.fields.has(name)) continue;
       const field = this.field(name);
@@ -217,6 +220,7 @@ export class RecordsetImpl implements Recordset {
         ...(field.selection ? { selection: field.selection } : {}),
         ...(field.translate ? { translate: true } : {}),
         ...(field.companyDependent ? { companyDependent: true } : {}),
+        ...(name === archive ? { archive: true } : {}),
         ...(field.digits ? { digits: await fieldDigits(this.env, field) } : {}),
       };
     }
@@ -314,10 +318,10 @@ export class RecordsetImpl implements Recordset {
   }
 
   private activeDomain(domain: Domain): Domain {
-    const active = this.meta.fields.get('active');
-    if (this.env.context.activeTest === false || active?.type !== 'boolean' || !isColumn(active)) return domain;
-    if (domain.some((term) => Array.isArray(term) && term[0] === 'active')) return domain;
-    return combine('&', [domain, [['active', '=', true]]]);
+    const active = activeFieldOf(this.meta);
+    if (this.env.context.activeTest === false || !active) return domain;
+    if (domain.some((term) => Array.isArray(term) && term[0] === active)) return domain;
+    return combine('&', [domain, [[active, '=', true]]]);
   }
 
   /** Default field set: stored columns + x2many; non-stored computed fields only on request. */
