@@ -185,6 +185,9 @@ const step = z.union([
   z.strictObject({ field: studioField }),
   // names the records of a model the pack created (put it after the model's fields)
   z.strictObject({ recName: studioRecName }),
+  // marks the stored boolean field that archives records of a model the pack created (put it after the model's fields);
+  // null clears the flag. The field must default to true, otherwise records created without it would be archived at once.
+  z.strictObject({ activeField: z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable() }) }),
   z.strictObject({ expressions: studioExpressions.omit({ draft: true, revisionId: true }) }),
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
@@ -232,14 +235,15 @@ export interface PackResult {
 }
 
 type PackStep = StarterPack['steps'][number];
-type SchemaStep = Extract<PackStep, { model: unknown } | { field: unknown } | { recName: unknown } | { expressions: unknown }>;
+type SchemaStep = Extract<PackStep, { model: unknown } | { field: unknown } | { recName: unknown } | { activeField: unknown } | { expressions: unknown }>;
 /** Steps that only change metadata; a contiguous run of them is applied as one metadata batch. */
-const isSchemaStep = (s: PackStep): s is SchemaStep => 'model' in s || 'field' in s || 'recName' in s || 'expressions' in s;
+const isSchemaStep = (s: PackStep): s is SchemaStep => 'model' in s || 'field' in s || 'recName' in s || 'activeField' in s || 'expressions' in s;
 
 function stepLabel(step: PackStep, index: number): string {
   const label = 'model' in step ? `model ${step.model.name}`
     : 'field' in step ? `field ${step.field.model}.${step.field.name}`
     : 'recName' in step ? `recName ${step.recName.model}`
+    : 'activeField' in step ? `activeField ${step.activeField.model}`
     : 'expressions' in step ? `expressions ${step.expressions.model}`
     : 'record' in step ? `record ${step.record.id}`
     : 'menu' in step ? `menu ${step.menu.id}`
@@ -310,7 +314,7 @@ async function recordPackVersion(env: Env, key: string, version: string): Promis
  * the ORM (ACL, record rules, constraints and policy guards apply). Re-applying is idempotent:
  * existing models and fields are kept, records are found again by their external id
  * (`pack_<name>.<id>`, per company `pack_<name>_c<company>.<id>`) and rewritten unless `noupdate`.
- * Record, update, menu and view steps commit on their own. A contiguous run of model, field, recName and
+ * Record, update, menu and view steps commit on their own. A contiguous run of model, field, recName, activeField and
  * expressions steps commits as one metadata batch (one schema lock, migration, revision and registry reload);
  * if a batch fails it is replayed step by step, so earlier steps commit and the error names the failing step.
  * After a failure, fix the cause and replay the same pack and parameters.
@@ -462,6 +466,19 @@ export class PacksService {
           return false;
         }
         await writer.setModelRecName(model, field);
+        counts.updated++;
+        return true;
+      }
+      if ('activeField' in s) {
+        const { model, field } = s.activeField;
+        const target = writer.models.get(model);
+        if (!target || target.def.origin !== 'custom') throw new ValidationError(`${where}: '${model}' is not a custom model of this tenant`);
+        if ((target.def.activeField ?? null) === field) {
+          counts.unchanged++;
+          return false;
+        }
+        // staged in the same batch as the field steps: the writer backfills NULL to TRUE once the column exists
+        await writer.setModelActiveField(model, field);
         counts.updated++;
         return true;
       }
@@ -700,6 +717,18 @@ export class PacksService {
             if (!f || (f.type !== 'char' && f.type !== 'text') || f.store === false || f.computeExpr || f.companyDependent) {
               throw new ValidationError(`Record name field '${model}.${field}' must be a stored text (char or text) field`);
             }
+          }
+        } else if ('activeField' in step) {
+          const { model, field } = step.activeField;
+          const meta = packModel(registry, model, where);
+          if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
+          if (field !== null) {
+            const f = meta.fields.get(field);
+            if (!f || f.type !== 'boolean' || f.store === false || f.compute || f.computeExpr || f.related || f.companyDependent) {
+              throw new ValidationError(`Archive field '${model}.${field}' must be a stored boolean field`);
+            }
+            // a record that omits the flag would store NULL and be hidden by the active filter at once
+            if (f.default !== true) throw new ValidationError(`Archive field '${model}.${field}' must have default: true, so new records are not archived`);
           }
         } else if ('expressions' in step) {
           const { model, onchange, constraints } = step.expressions;

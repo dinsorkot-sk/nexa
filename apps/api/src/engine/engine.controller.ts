@@ -263,9 +263,9 @@ async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot
   const mixins = new Map<string, string[]>();
   for (const { model, mixin } of snapshot.mixins) mixins.set(model, [...(mixins.get(model) ?? []), mixin]);
   const customNames = new Set(snapshot.models.map(({ name }) => name));
-  const custom: ModelDef[] = snapshot.models.map(({ name, rec_name, order }) => ({
+  const custom: ModelDef[] = snapshot.models.map(({ name, rec_name, active_field, order }) => ({
     name, origin: 'custom', fields: fields.get(name) ?? {}, extends: mixins.get(name),
-    recName: rec_name ?? undefined, order: order ?? undefined,
+    recName: rec_name ?? undefined, activeField: active_field ?? undefined, order: order ?? undefined,
   }));
   for (const name of new Set([...fields.keys(), ...mixins.keys()])) {
     if (!customNames.has(name)) custom.push({
@@ -567,8 +567,8 @@ export class EngineController {
   @Get('studio/models')
   async studioModels(@CallerParam() c: Caller) {
     const { handle } = await this.studio(c);
-    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, fields, onchange, constraints }) => ({
-      name, description, recName, onchange, constraints, fields: [
+    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, activeField, fields, onchange, constraints }) => ({
+      name, description, recName, activeField, onchange, constraints, fields: [
         ...Object.entries(fields), ...(handle.registry.models.get(name)?.companyDependentFields?.entries() ?? []),
       ].map(([field, def]) => ({
         name: field, type: def.type, string: def.string ?? field, comodel: def.comodel,
@@ -673,6 +673,12 @@ export class EngineController {
     for (const m of customModels) {
       if (m.recName && m.recName.startsWith('x_')) {
         steps.push({ recName: { model: m.name, field: m.recName } });
+      }
+    }
+
+    for (const m of customModels) {
+      if (m.activeField && m.activeField.startsWith('x_')) {
+        steps.push({ activeField: { model: m.name, field: m.activeField } });
       }
     }
 
