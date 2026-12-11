@@ -382,4 +382,170 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     await env.model('x_sale_order').browse(noList!).write({ x_pricelist_id: listA });
     await env.model('x_sale_order').browse(noList!).write({ x_pricelist_id: null });
   });
+
+  describe('order currency (#51)', () => {
+    const cur: Record<string, number> = {};
+    const DATE = '2026-03-01';
+
+    beforeAll(async () => {
+      const env = root([companyA, companyB]);
+      for (const code of ['THB', 'USD', 'JPY', 'EUR', 'GBP', 'CHF']) {
+        const [row] = await env.withContext({ activeTest: false }).model('res.currency').searchRead([['name', '=', code]], ['id']);
+        cur[code] = row!.id as number;
+        await env.model('res.currency').browse(cur[code]!).write({ active: true });
+      }
+      await env.model('res.company').browse(companyA).write({ currency_id: cur.THB });
+      const rate = (code: string, name: string, value: number, company: number | false) =>
+        env.model('res.currency.rate').create({ currency_id: cur[code], name, rate: value, company_id: company });
+      await rate('THB', '2026-01-01', 1, companyA);
+      await rate('USD', '2026-01-01', 0.04, companyA); // 1 USD = 25 THB
+      await rate('USD', '2026-06-01', 0.05, companyA); // 1 USD = 20 THB, from June
+      await rate('JPY', '2026-01-01', 5, companyA); // 1 THB = 5 JPY
+      await rate('EUR', '2025-12-01', 0.1, companyA); // the company rate wins over a newer company-less row
+      await rate('EUR', '2026-01-01', 0.02, false);
+      await rate('EUR', '2026-01-01', 0.5, companyB);
+      await rate('GBP', '2026-01-01', 0.025, false); // company-less only
+    });
+
+    const listOf = async (name: string, currency: number | null, discount = 0) => {
+      const [id] = (await root().model('x_pricelist').create({
+        x_name: name, x_company_id: companyA, x_discount_percent: discount, ...(currency ? { x_currency_id: currency } : {}),
+      })).ids;
+      return id!;
+    };
+    const makeOrder = async (args: {
+      env?: ReturnType<typeof root>; currency?: number | null; pricelist?: number | null; date?: string; product: number; extra?: Record<string, unknown>[]; seller?: number;
+    }) => {
+      const env = args.env ?? root();
+      const line = (values: Record<string, unknown>) => ({ op: 'create', values: { x_name: '', x_uom_id: unitA, x_qty: 1, x_company_id: companyA, ...values } });
+      const [id] = (await env.model('x_sale_order').create({
+        x_partner_id: partner, x_user_id: args.seller ?? defaultUser, x_company_id: companyA, x_date: args.date ?? DATE,
+        ...(args.currency ? { x_currency_id: args.currency } : {}), ...(args.pricelist ? { x_pricelist_id: args.pricelist } : {}),
+        x_line_ids: [line({ x_product_id: args.product, x_name: 'auto' }), ...(args.extra ?? []).map(line)],
+      })).ids;
+      return { env, id: id! };
+    };
+    const lines = async (env: ReturnType<typeof root>, orderId: number) => {
+      const rows = await env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['x_name', 'x_price_unit', 'x_discount', 'x_price_subtotal']);
+      return Object.fromEntries(rows.map((r) => [r.x_name as string, { price: r.x_price_unit, discount: r.x_discount, subtotal: r.x_price_subtotal }]));
+    };
+    const priceOf = async (env: ReturnType<typeof root>, orderId: number) => ((await lines(env, orderId)).auto as { price: number }).price;
+    const fixedRule = (list: number, productId: number, price: number) => root().model('x_pricelist_item').create({
+      x_pricelist_id: list, x_product_id: productId, x_min_qty: 1, x_compute_price: 'fixed', x_fixed_price: price, x_company_id: companyA,
+    });
+
+    it('converts a fixed pricelist price into the order currency at the order-date rate', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX fixed', company: companyA, price: 100, uom: unitA })).ids;
+      const usdList = await listOf('FX USD fixed', cur.USD!);
+      await fixedRule(usdList, p!, 10);
+      // USD 10 into a THB order: 10 * rate(THB) / rate(USD at the order date) = 10 * 1 / 0.04
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, pricelist: usdList, product: p! })).id)).toBe(250);
+      // a later rate row only applies from its own date
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, pricelist: usdList, product: p!, date: '2026-07-01' })).id)).toBe(200);
+      // the pricelist currency itself needs no conversion
+      expect(await priceOf(env, (await makeOrder({ currency: cur.USD, pricelist: usdList, product: p! })).id)).toBe(10);
+      // the UoM ratio applies before conversion: 12 * USD 10 -> THB
+      const { id } = await makeOrder({ currency: cur.THB, pricelist: usdList, product: p!, extra: [{ x_product_id: p, x_uom_id: dozenA, x_name: 'dozen' }] });
+      expect((await lines(env, id)).dozen).toMatchObject({ price: 3000 });
+    });
+
+    it('converts the product list price (company currency) into the order currency', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX product', company: companyA, price: 100, uom: unitA })).ids;
+      const thbList = await listOf('FX THB percent', cur.THB, 10);
+      const usdList = await listOf('FX USD percent', cur.USD!, 10);
+      const withList = await makeOrder({ currency: cur.USD, pricelist: thbList, product: p! });
+      expect((await lines(env, withList.id)).auto).toMatchObject({ price: 4, discount: 10 });
+      // no pricelist: THB product into a USD order
+      expect(await priceOf(env, (await makeOrder({ currency: cur.USD, product: p! })).id)).toBe(4);
+      // an order without a currency follows the pricelist currency, so the THB price is quoted in USD (percent stays a percent)
+      expect((await lines(env, (await makeOrder({ pricelist: usdList, product: p! })).id)).auto).toMatchObject({ price: 4, discount: 10 });
+      // a THB product priced for THB stays as it is, even with a non-company pricelist currency on the order
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, pricelist: usdList, product: p! })).id)).toBe(100);
+    });
+
+    it('reprices automatic lines when the currency, pricelist or date changes and keeps manual ones', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX reprice', company: companyA, price: 100, uom: unitA })).ids;
+      const usdList = await listOf('FX reprice USD', cur.USD!);
+      await fixedRule(usdList, p!, 10);
+      const { id } = await makeOrder({
+        currency: cur.THB, pricelist: usdList, product: p!,
+        extra: [
+          { x_product_id: p, x_name: 'manual price', x_price_unit: 70, x_price_manual: true },
+          { x_product_id: p, x_name: 'manual discount', x_discount: 25, x_discount_manual: true },
+        ],
+      });
+      const order = env.model('x_sale_order').browse(id);
+      expect(await lines(env, id)).toMatchObject({ auto: { price: 250, subtotal: 250 }, 'manual price': { price: 70 }, 'manual discount': { price: 250, discount: 25 } });
+
+      await order.write({ x_currency_id: cur.USD });
+      expect(await lines(env, id)).toMatchObject({ auto: { price: 10, subtotal: 10 }, 'manual price': { price: 70 }, 'manual discount': { price: 10, discount: 25 } });
+
+      await order.write({ x_pricelist_id: null }); // THB product price into the USD order
+      expect(await lines(env, id)).toMatchObject({ auto: { price: 4 }, 'manual price': { price: 70 }, 'manual discount': { price: 4, discount: 25 } });
+
+      await order.write({ x_pricelist_id: usdList, x_currency_id: cur.THB });
+      expect((await lines(env, id)).auto).toMatchObject({ price: 250 });
+
+      await order.write({ x_date: '2026-07-01' }); // the June rate now applies
+      expect(await lines(env, id)).toMatchObject({ auto: { price: 200 }, 'manual price': { price: 70 }, 'manual discount': { price: 200, discount: 25 } });
+    });
+
+    it('rounds the converted price to the order currency rounding', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX rounding', company: companyA, price: 10.3, uom: unitA })).ids;
+      expect(await priceOf(env, (await makeOrder({ currency: cur.JPY, product: p! })).id)).toBe(52); // 51.5 yen, 0 decimals, half away from zero
+      const thbList = await listOf('FX rounding list', cur.THB);
+      await fixedRule(thbList, p!, 0.5);
+      expect(await priceOf(env, (await makeOrder({ currency: cur.USD, pricelist: thbList, product: p! })).id)).toBe(0.02); // 0.5 THB = 0.02 USD
+    });
+
+    it('prefers a company rate, falls back to the company-less rate, then to 1', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX rate scope', company: companyA, price: 100, uom: unitA })).ids;
+      // EUR: the company rate (0.1) beats the newer company-less one (0.02) and company B's (0.5)
+      expect(await priceOf(env, (await makeOrder({ currency: cur.EUR, product: p! })).id)).toBe(10);
+      // GBP has only a company-less rate
+      expect(await priceOf(env, (await makeOrder({ currency: cur.GBP, product: p! })).id)).toBe(2.5);
+      // CHF has no rate at all: treated as 1, like the engine currency_convert helper
+      expect(await priceOf(env, (await makeOrder({ currency: cur.CHF, product: p! })).id)).toBe(100);
+    });
+
+    it('leaves same-currency and no-currency orders as before', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX regression', company: companyA, price: 19.999, uom: unitA })).ids;
+      const thbList = await listOf('FX regression THB', cur.THB, 5);
+      await fixedRule(thbList, p!, 90.555);
+      // no currency, no pricelist: the product price, rounded to cents
+      expect(await priceOf(env, (await makeOrder({ product: p! })).id)).toBe(20);
+      // no currency with a THB pricelist (the company currency), and the same with THB on the order
+      expect(await priceOf(env, (await makeOrder({ pricelist: thbList, product: p! })).id)).toBe(90.56);
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, pricelist: thbList, product: p! })).id)).toBe(90.56);
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, product: p! })).id)).toBe(20);
+      // a pricelist without any rule keeps the default discount
+      const other = (await product(env, { name: 'FX regression 2', company: companyA, price: 50, uom: unitA })).ids[0]!;
+      expect((await lines(env, (await makeOrder({ currency: cur.THB, pricelist: thbList, product: other })).id)).auto).toMatchObject({ price: 50, discount: 5 });
+    });
+
+    it('reprices for a sales user without elevation', async () => {
+      const admin = root([companyA, companyB]);
+      const [salesGroup] = (await admin.model('res.groups').search([['code', '=', 'th_sales.user']])).ids;
+      const [user] = (await admin.model('res.users').create({
+        name: 'FX seller', login: `fx_seller_${Date.now()}@example.test`, company_id: companyA,
+        company_ids: [companyA], group_ids: salesGroup ? [salesGroup] : [],
+      })).ids;
+      const [p] = (await product(admin, { name: 'FX seller product', company: companyA, price: 100, uom: unitA })).ids;
+      const usdList = await listOf('FX seller USD', cur.USD!);
+      await fixedRule(usdList, p!, 10);
+      const sales = handle.env({ uid: user!, companyIds: [companyA] });
+      const { id } = await makeOrder({ env: sales, seller: user, currency: cur.THB, pricelist: usdList, product: p! });
+      expect(await priceOf(sales, id)).toBe(250);
+      await sales.model('x_sale_order').browse(id).write({ x_currency_id: cur.USD });
+      expect(await priceOf(sales, id)).toBe(10);
+      await sales.model('x_sale_order').browse(id).write({ x_currency_id: cur.JPY });
+      expect(await priceOf(sales, id)).toBe(1250); // USD 10 * rate(JPY) / rate(USD) = 10 * 5 / 0.04
+    });
+  });
 });
