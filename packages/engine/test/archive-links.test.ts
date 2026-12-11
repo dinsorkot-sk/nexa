@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  AccessError, MetadataStore, ModuleCatalog, PgliteTenantManager, ServerActionService, ValidationError, baseModule,
+  AccessError, AutomationRuleService, MetadataStore, ModuleCatalog, PgliteTenantManager, ServerActionService, ValidationError, baseModule,
   type Env, type TenantHandle,
 } from '../src/index.js';
 
@@ -56,6 +56,8 @@ beforeAll(async () => {
     fields: { x_name: { type: 'char' }, x_flag: { type: 'boolean' }, x_tpl_id: { type: 'many2one', comodel: 'x_lk_tpl' } },
   });
   await store.addField('x_lk_tpl', 'x_variant_ids', { type: 'one2many', comodel: 'x_lk_var', inverseName: 'x_tpl_id' });
+  await store.addField('x_lk_doc', 'x_var_id', { type: 'many2one', comodel: 'x_lk_var' });
+  await store.addField('x_lk_doc', 'x_rel_tax_id', { type: 'many2one', comodel: 'x_lk_tax', computeExpr: 'x_tax_id' });
   await store.addField('x_lk_doc', 'x_line_ids', { type: 'one2many', comodel: 'x_lk_line', inverseName: 'x_doc_id' });
   for (const model of ['x_lk_tax', 'x_lk_plain', 'x_lk_doc', 'x_lk_line', 'x_lk_tpl', 'x_lk_var']) {
     await h.driver.query({
@@ -256,5 +258,149 @@ describe('what archived records still do for other readers and writers', () => {
       env.model('x_lk_var').claim([['x_tpl_id', '=', ${tpl}]], { limit: 10 });
     ` }).then(() => new ServerActionService(alice).run('archivelinks.claim')) as number[];
     expect(ids).toEqual([live]);
+  });
+});
+
+describe('what the guard tells a caller who cannot read the archived record', () => {
+  // a new env per call: the access rights and record rules of a user are cached on its env
+  const fresh = (): Env => h.env({ uid: alice.uid });
+  const nameFree = (id: number): ValidationError => new ValidationError(`'x_lk_tax #${id}' is archived; choose an active record or unarchive it.`);
+
+  it('names the record only when the caller can read it', async () => {
+    await expect(refused(newDoc({ x_tax_id: archivedTax }, fresh()))).rejects.toThrow(new ValidationError("'Old VAT' is archived; choose an active record or unarchive it."));
+    await h.driver.query({ text: `DELETE FROM nx_access WHERE module = 'test' AND model = 'x_lk_tax'`, params: [] });
+    try {
+      // no read right on the comodel: the message is the name-free fallback, not the stored name
+      await expect(refused(newDoc({ x_tax_id: archivedTax }, fresh()))).rejects.toThrow(nameFree(archivedTax));
+      await expect(refused(newDoc({ x_tax_id: archivedTwo }, fresh()))).rejects.toThrow(nameFree(archivedTwo));
+      await expect(refused(fresh().model('x_lk_doc').browse([await newDoc({})]).write({ x_tax_id: archivedTax }))).rejects.toThrow(nameFree(archivedTax));
+      // the caller is still told the state of the id, so the superuser path (which reads the name) is unchanged
+      expect((await root.model('x_lk_tax').browse([archivedTax]).read(['x_name']))[0]!.x_name).toBe('Old VAT');
+    } finally {
+      await h.driver.query({
+        text: `INSERT INTO nx_access (module, model, group_code, perm_read, perm_write, perm_create, perm_unlink) VALUES ('test', 'x_lk_tax', NULL, true, true, true, true)`,
+        params: [],
+      });
+    }
+    await expect(refused(newDoc({ x_tax_id: archivedTax }, fresh()))).rejects.toThrow(/'Old VAT' is archived/);
+  });
+
+  it('does not show the name of a record a record rule hides from the caller', async () => {
+    const [rule] = (await root.model('ir.rule').create({
+      name: 'archivelinks hide old vat', model_name: 'x_lk_tax', domain_force: JSON.stringify([['x_name', '!=', 'Old VAT']]),
+    })).ids;
+    try {
+      await expect(refused(newDoc({ x_tax_id: archivedTax }, fresh()))).rejects.toThrow(nameFree(archivedTax));
+      // a record the rule lets through keeps its name
+      await expect(refused(newDoc({ x_tax_id: archivedTwo }, fresh()))).rejects.toThrow(/'Older VAT' is archived/);
+    } finally {
+      await root.model('ir.rule').browse([rule!]).unlink();
+    }
+    await expect(refused(newDoc({ x_tax_id: archivedTax }, fresh()))).rejects.toThrow(/'Old VAT' is archived/);
+  });
+});
+
+describe('fields that are not columns', () => {
+  it('leaves a non-stored related many2one to its own refusal instead of the archived-link guard', async () => {
+    await expect(refused(newDoc({ x_rel_tax_id: archivedTax }))).rejects.toThrow(/is computed and cannot be written/);
+  });
+});
+
+describe('archived-link lookups of a batch create', () => {
+  let live = 0;
+  beforeAll(async () => {
+    live = (await root.model('x_lk_var').create({ x_name: 'Batch live', x_flag: true })).ids[0]!;
+  });
+  /** the "which of these ids are archived" lookups sent to the database while `call` runs, as the table they read */
+  const archivedLookups = async (call: () => Promise<unknown>): Promise<string[]> => {
+    const spy = vi.spyOn(h.driver, 'query');
+    try {
+      await call();
+      return spy.mock.calls.map(([sql]) => (sql as { text: string }).text)
+        .filter((text) => text.includes('IS NOT TRUE')).map((text) => /FROM "(\w+)"/.exec(text)![1]!).sort();
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  const rows = (count: number, extra: (i: number) => Record<string, unknown> = () => ({})): Record<string, unknown>[] => Array.from({ length: count }, (_, i) => ({
+    x_name: `batch ${i}`, x_tax_id: i % 2 ? activeTax : otherTax, x_tax2_id: activeTax, x_var_id: live, ...extra(i),
+  }));
+
+  it('asks once per comodel for 50 rows, however many link fields and rows there are', async () => {
+    const lookups = await archivedLookups(() => alice.model('x_lk_doc').create(rows(50)));
+    expect(lookups).toEqual(['x_lk_tax', 'x_lk_var']);
+    expect(await root.model('x_lk_doc').searchCount([['x_name', '=like', 'batch %']])).toBeGreaterThanOrEqual(50);
+  });
+
+  it('refuses the first archived row of a batch with the same message, and creates nothing', async () => {
+    const before = await root.model('x_lk_doc').searchCount([]);
+    const lookups = await archivedLookups(() => refused(alice.model('x_lk_doc').create(rows(50, (i) => (i === 30 ? { x_tax_id: archivedTax } : i === 40 ? { x_tax_id: archivedTwo } : {}))))
+      .catch((err: unknown) => { expect(err).toEqual(new ValidationError("'Old VAT' is archived; choose an active record or unarchive it.")); }));
+    expect(lookups).toEqual(['x_lk_tax', 'x_lk_var']);
+    expect(await root.model('x_lk_doc').searchCount([])).toBe(before);
+  });
+
+  it('still checks a link that comes from a default, and the links of a superuser batch are not looked up', async () => {
+    await expect(refused(alice.withContext({ default_x_tax_id: archivedTax }).model('x_lk_doc').create([{ x_name: 'with default' }])))
+      .rejects.toThrow(/'Old VAT' is archived/);
+    expect(await archivedLookups(() => root.model('x_lk_doc').create(rows(5)))).toEqual([]);
+    expect(await archivedLookups(() => alice.withContext({ allowArchivedLinks: true }).model('x_lk_doc').create(rows(5)))).toEqual([]);
+  });
+});
+
+describe('scripts, actions, automations and copy around the archived-link guard', () => {
+  const define = (def: Record<string, unknown>): Promise<unknown> => new ServerActionService(root).define(def as never);
+  const runAs = (env: Env, key: string, scope?: { model: string; ids: number[] }): Promise<unknown> => new ServerActionService(env).run(key, scope);
+
+  it('keeps the script bypass in a script that another script calls', async () => {
+    await define({ key: 'archivelinks.inner', type: 'script', code: `env.model('x_lk_doc').create({ x_name: 'inner', x_tax_id: ${archivedTax} });` });
+    await define({ key: 'archivelinks.outer', type: 'script', code: `call_action('archivelinks.inner');` });
+    const [id] = await runAs(alice, 'archivelinks.outer') as number[];
+    // the called script created the record, so a failing call would have thrown; the result of call_action is its own value
+    expect(await root.model('x_lk_doc').searchCount([['x_name', '=', 'inner'], ['x_tax_id', '=', archivedTax]])).toBeGreaterThanOrEqual(1);
+    expect(id === undefined || typeof id === 'number').toBe(true);
+  });
+
+  it('keeps a non-script action called from a script guarded for the caller', async () => {
+    const doc = await newDoc({ x_tax_id: activeTax });
+    await define({ key: 'archivelinks.relink', model: 'x_lk_doc', type: 'update_record', values: { x_tax_id: String(archivedTax) } });
+    await define({ key: 'archivelinks.callrelink', type: 'script', code: `call_action('archivelinks.relink', { ids: [${doc}] });` });
+    await expect(refused(runAs(alice, 'archivelinks.callrelink'))).rejects.toThrow(/'Old VAT' is archived/);
+    expect(await docTax(doc)).toBe(activeTax);
+    // run directly by a superuser or from the same script's own write, the link is allowed: only the caller's rights decide
+    await runAs(root, 'archivelinks.relink', { model: 'x_lk_doc', ids: [doc] });
+    expect(await docTax(doc)).toBe(archivedTax);
+  });
+
+  it('lets an automation fired by a script write inherit the bypass, and guards one fired by a user write', async () => {
+    const doc = await newDoc({ x_tax_id: activeTax });
+    await define({ key: 'archivelinks.autorelink', model: 'x_lk_doc', type: 'update_record', values: { x_tax_id: String(archivedTax) } });
+    await new AutomationRuleService(root).define({ key: 'archivelinks.auto', model: 'x_lk_doc', trigger: 'on_write', action: 'archivelinks.autorelink' });
+    try {
+      // a user write fires the rule as the user: the relink is refused and the user's write is rolled back with it
+      await expect(refused(alice.model('x_lk_doc').browse([doc]).write({ x_note: 'by user' }))).rejects.toThrow(/'Old VAT' is archived/);
+      expect(await docTax(doc)).toBe(activeTax);
+      // a script write carries allowArchivedLinks into the rule run: pinned as the accepted behaviour, scripts are pack-authored
+      await define({ key: 'archivelinks.touch', type: 'script', code: `env.model('x_lk_doc').write([${doc}], { x_note: 'by script' });` });
+      await runAs(alice, 'archivelinks.touch');
+      expect(await docTax(doc)).toBe(archivedTax);
+    } finally {
+      await h.driver.query({ text: `DELETE FROM nx_automation WHERE key = 'archivelinks.auto'`, params: [] });
+    }
+  });
+
+  it('refuses copy() of a record with an archived link for a normal user, and lets a superuser, a fresh link or a clear through', async () => {
+    const doc = await newDoc({ x_tax_id: activeTax });
+    await h.driver.query({ text: `UPDATE "x_lk_doc" SET x_tax_id = $2 WHERE id = $1`, params: [doc, archivedTax] });
+    await expect(refused(alice.model('x_lk_doc').browse([doc]).copy())).rejects.toThrow(/'Old VAT' is archived/);
+    const copies = await root.model('x_lk_doc').searchCount([['x_name', '=', 'doc'], ['x_tax_id', '=', archivedTax]]);
+    const asRoot = (await root.model('x_lk_doc').browse([doc]).copy()).ids[0]!;
+    expect(await docTax(asRoot)).toBe(archivedTax);
+    // overriding the archived link in the copy is a new, active link
+    const fixed = (await alice.model('x_lk_doc').browse([doc]).copy({ x_tax_id: activeTax })).ids[0]!;
+    expect(await docTax(fixed)).toBe(activeTax);
+    const cleared = (await alice.model('x_lk_doc').browse([doc]).copy({ x_tax_id: null })).ids[0]!;
+    expect(await docTax(cleared)).toBeNull();
+    expect(await root.model('x_lk_doc').searchCount([['x_name', '=', 'doc'], ['x_tax_id', '=', archivedTax]])).toBe(copies + 1);
   });
 });
