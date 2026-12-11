@@ -502,15 +502,59 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(await priceOf(env, (await makeOrder({ currency: cur.USD, pricelist: thbList, product: p! })).id)).toBe(0.02); // 0.5 THB = 0.02 USD
     });
 
-    it('prefers a company rate, falls back to the company-less rate, then to 1', async () => {
+    it('prefers a company rate and falls back to the company-less rate', async () => {
       const env = root();
       const [p] = (await product(env, { name: 'FX rate scope', company: companyA, price: 100, uom: unitA })).ids;
       // EUR: the company rate (0.1) beats the newer company-less one (0.02) and company B's (0.5)
       expect(await priceOf(env, (await makeOrder({ currency: cur.EUR, product: p! })).id)).toBe(10);
       // GBP has only a company-less rate
       expect(await priceOf(env, (await makeOrder({ currency: cur.GBP, product: p! })).id)).toBe(2.5);
-      // CHF has no rate at all: treated as 1, like the engine currency_convert helper
-      expect(await priceOf(env, (await makeOrder({ currency: cur.CHF, product: p! })).id)).toBe(100);
+    });
+
+    it('fails loudly instead of using 1 when a non-company currency has no exchange rate', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX no rate', company: companyA, price: 100, uom: unitA })).ids;
+      const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
+      const orderCount = async () => (await env.model('x_sale_order').search([])).ids.length;
+      const before = await orderCount();
+      // CHF has no rate row at all
+      expect(await rejection(makeOrder({ currency: cur.CHF, product: p! }))).toMatch(/No exchange rate for CHF on 2026-03-01/);
+      // USD has rows, but none on or before the order date
+      expect(await rejection(makeOrder({ currency: cur.USD, product: p!, date: '2025-06-01' }))).toMatch(/No exchange rate for USD on 2025-06-01/);
+      expect(await orderCount()).toBe(before); // the failed create is atomic
+      // the company currency is the pricing base: it needs no rate row, even before the first row
+      expect(await priceOf(env, (await makeOrder({ currency: cur.THB, product: p!, date: '2025-06-01' })).id)).toBe(100);
+      // a rejected currency change leaves the order and its lines as they were
+      const { id } = await makeOrder({ currency: cur.USD, product: p! });
+      expect(await priceOf(env, id)).toBe(4);
+      expect(await rejection(env.model('x_sale_order').browse(id).write({ x_currency_id: cur.CHF }))).toMatch(/No exchange rate for CHF/);
+      expect((await env.model('x_sale_order').browse(id).read(['x_currency_id']))[0]).toMatchObject({ x_currency_id: cur.USD });
+      expect(await priceOf(env, id)).toBe(4);
+      // a rejected date change (before the first USD rate) also rolls back
+      expect(await rejection(env.model('x_sale_order').browse(id).write({ x_date: '2025-06-01' }))).toMatch(/No exchange rate for USD on 2025-06-01/);
+      expect((await env.model('x_sale_order').browse(id).read(['x_date']))[0]).toMatchObject({ x_date: DATE });
+    });
+
+    it('reprices back when the order currency is cleared, and only while the order is draft or sent', async () => {
+      const env = root();
+      const [p] = (await product(env, { name: 'FX states', company: companyA, price: 100, uom: unitA })).ids;
+      const { id } = await makeOrder({ currency: cur.USD, product: p! });
+      const order = env.model('x_sale_order').browse(id);
+      expect(await priceOf(env, id)).toBe(4);
+      await order.write({ x_currency_id: null }); // no currency: the company-currency price again
+      expect(await priceOf(env, id)).toBe(100);
+
+      const sent = await makeOrder({ currency: cur.USD, product: p! });
+      // the pack has no transition into 'sent' (x_state is transition-only), so the fixture sets it directly
+      await handle.driver.query({ text: "UPDATE x_sale_order SET x_state = 'sent' WHERE id = $1", params: [sent.id] });
+      await env.model('x_sale_order').browse(sent.id).write({ x_currency_id: cur.THB });
+      expect(await priceOf(env, sent.id)).toBe(100);
+
+      const cancelled = await makeOrder({ currency: cur.USD, product: p! });
+      await new ServerActionService(env).run('th_sales.cancel', { model: 'x_sale_order', ids: [cancelled.id] });
+      expect((await env.model('x_sale_order').browse(cancelled.id).read(['x_state']))[0]).toMatchObject({ x_state: 'cancel' });
+      await env.model('x_sale_order').browse(cancelled.id).write({ x_currency_id: cur.THB });
+      expect(await priceOf(env, cancelled.id)).toBe(4); // a cancelled order keeps its prices
     });
 
     it('leaves same-currency and no-currency orders as before', async () => {
@@ -546,6 +590,11 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(await priceOf(sales, id)).toBe(10);
       await sales.model('x_sale_order').browse(id).write({ x_currency_id: cur.JPY });
       expect(await priceOf(sales, id)).toBe(1250); // USD 10 * rate(JPY) / rate(USD) = 10 * 5 / 0.04
+      // no pricelist: the company currency (res.company) is read without elevation too
+      const plain = await makeOrder({ env: sales, seller: user, currency: cur.USD, product: p! });
+      expect(await priceOf(sales, plain.id)).toBe(4);
+      await sales.model('x_sale_order').browse(plain.id).write({ x_currency_id: cur.THB });
+      expect(await priceOf(sales, plain.id)).toBe(100);
     });
   });
 });
