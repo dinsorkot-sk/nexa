@@ -66,6 +66,9 @@ type SeedLine = { productId: number; uomId?: number; qty?: number; price?: numbe
  * snapshot filled, price from the product, totals computed; the product tax, not price-included). Creating a line
  * through the engine costs about 45 ms, so fixtures of hundreds of lines use this instead. A typed price or discount
  * marks the line manual. The parity test in 'bulk repricing (#80)' keeps this in step with the real thing.
+ * Seeded rows have empty create_uid, write_uid and dates, and the stored totals of the order stay 0 until its first
+ * write recomputes them, so a test reads order totals only after a write.
+ * Every seeded line has a product, so x_product_tax_auto is true, also when the product has no tax (as line_sync does).
  */
 async function seedLines(driver: TenantHandle['driver'], orderId: number, company: number, lines: SeedLine[]) {
   await driver.query({
@@ -76,7 +79,7 @@ async function seedLines(driver: TenantHandle['driver'], orderId: number, compan
         x_company_key, x_order_company_key, x_pricelist_company_key, x_product_company_key, x_tax_company_key,
         x_uom_company_key, x_product_uom_category_key, x_line_uom_category_key)
       SELECT $1::int, $2::int, p.id, u.id, r.qty, p.x_name, c.price, c.disc, p.x_tax_id, COALESCE(t.x_amount, 0),
-        false, r.price IS NOT NULL, r.disc IS NOT NULL, p.x_tax_id IS NOT NULL, false, true, p.id,
+        false, r.price IS NOT NULL, r.disc IS NOT NULL, true, false, true, p.id,
         COALESCE(p.x_tax_id, 0), c.price, c.disc, s.sub, x.tax, (s.sub + x.tax)::float8::numeric, 0,
         $2::int, $2::int, (SELECT pl.x_company_id FROM x_sale_order o JOIN x_pricelist pl ON pl.id = o.x_pricelist_id WHERE o.id = $1::int),
         p.x_company_id, t.x_company_id, u.x_company_id, bu.x_category, u.x_category
@@ -1261,6 +1264,13 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       const seeded = await newOrder(env);
       await addLines(env, created, 0, 12, prods);
       await seedLines(handle.driver, seeded, companyA, Array.from({ length: 12 }, (_, i) => seed(i, prods)));
+      // a product without a tax (the flag is still automatic) and a non-unit UoM (the price is converted)
+      const [bare] = (await product(env, { name: 'T86 parity bare', company: companyA, price: 33, uom: unitA })).ids;
+      await env.model('x_sale_order_line').create([
+        { x_order_id: created, x_name: '', x_product_id: bare, x_uom_id: unitA, x_qty: 1, x_company_id: companyA },
+        { x_order_id: created, x_name: '', x_product_id: prods[2], x_uom_id: dozenA, x_qty: 2, x_company_id: companyA },
+      ]);
+      await seedLines(handle.driver, seeded, companyA, [{ productId: bare! }, { productId: prods[2]!, uomId: dozenA, qty: 2 }]);
       const dump = async (orderId: number) => (await handle.driver.query<Record<string, unknown>>({
         text: 'SELECT * FROM x_sale_order_line WHERE x_order_id = $1 ORDER BY id', params: [orderId],
       })).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !['id', 'x_order_id', 'create_date', 'write_date', 'create_uid', 'write_uid'].includes(key))));
