@@ -617,10 +617,10 @@ describe('PacksService batched schema runs (#57)', { timeout: 120_000 }, () => {
     expect(afterAll6.revisions.map((r) => r.summary)).toEqual([
       'Initial live state',
       'Pack th_accounting steps 3-132',
-      'Pack th_product steps 1-42',
+      'Pack th_product steps 1-46',
       'Pack th_inventory steps 3-113',
-      'Pack th_sales steps 3-72',
-      'Pack th_sales steps 127-189',
+      'Pack th_sales steps 3-73',
+      'Pack th_sales steps 128-190',
       'Live metadata change',
       'Pack th_crm steps 2-42',
       'Pack th_purchasing steps 3-88',
