@@ -244,8 +244,8 @@ const studioView = z.object({
 type StudioViewRequest = z.infer<typeof studioView>;
 type DraftSnapshot = NonNullable<Awaited<ReturnType<MetadataStore['getRevision']>>>['snapshot'];
 
-/** Resolve draft fields and relations without swapping the tenant's live registry. */
-async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot): Promise<Registry> {
+/** Resolve draft fields and relations without swapping the tenant's live registry. Exported for its test. */
+export async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot): Promise<Registry> {
   const fields = new Map<string, Record<string, FieldDef>>();
   for (const field of snapshot.fields) {
     const modelFields = fields.get(field.model) ?? {};
@@ -263,9 +263,9 @@ async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot
   const mixins = new Map<string, string[]>();
   for (const { model, mixin } of snapshot.mixins) mixins.set(model, [...(mixins.get(model) ?? []), mixin]);
   const customNames = new Set(snapshot.models.map(({ name }) => name));
-  const custom: ModelDef[] = snapshot.models.map(({ name, rec_name, order }) => ({
+  const custom: ModelDef[] = snapshot.models.map(({ name, rec_name, active_field, order }) => ({
     name, origin: 'custom', fields: fields.get(name) ?? {}, extends: mixins.get(name),
-    recName: rec_name ?? undefined, order: order ?? undefined,
+    recName: rec_name ?? undefined, activeField: active_field ?? undefined, order: order ?? undefined,
   }));
   for (const name of new Set([...fields.keys(), ...mixins.keys()])) {
     if (!customNames.has(name)) custom.push({
@@ -567,8 +567,8 @@ export class EngineController {
   @Get('studio/models')
   async studioModels(@CallerParam() c: Caller) {
     const { handle } = await this.studio(c);
-    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, fields, onchange, constraints }) => ({
-      name, description, recName, onchange, constraints, fields: [
+    return { models: (await MetadataStore.for(handle).list()).map(({ name, description, recName, activeField, fields, onchange, constraints }) => ({
+      name, description, recName, activeField, onchange, constraints, fields: [
         ...Object.entries(fields), ...(handle.registry.models.get(name)?.companyDependentFields?.entries() ?? []),
       ].map(([field, def]) => ({
         name: field, type: def.type, string: def.string ?? field, comodel: def.comodel,
@@ -604,7 +604,7 @@ export class EngineController {
     return { packs: await this.packs.list() };
   }
 
-  /** Export the tenant's custom Studio models, fields, recName, and custom views as a Starter Pack JSON. */
+  /** Export the tenant's custom Studio models, fields, recName, activeField, and custom views as a Starter Pack JSON. */
   @Get('packs/export')
   async exportPack(@CallerParam() c: Caller) {
     const { env, handle } = await this.studio(c);
@@ -674,6 +674,16 @@ export class EngineController {
       if (m.recName && m.recName.startsWith('x_')) {
         steps.push({ recName: { model: m.name, field: m.recName } });
       }
+    }
+
+    for (const m of customModels) {
+      if (!m.activeField || !m.activeField.startsWith('x_')) continue;
+      // Studio lets a flag exist that the pack step refuses (no default true, readonly, or restricted writeGroups). Such a flag is
+      // left out (its model and field steps stay), so the exported pack still applies; the importing tenant has no archive there.
+      const flag = m.fields[m.activeField];
+      const applicable = flag !== undefined && flag.type === 'boolean' && flag.store !== false && !flag.computeExpr && !flag.companyDependent &&
+        flag.default === true && !flag.readonly && !flag.writeGroups?.length;
+      if (applicable) steps.push({ activeField: { model: m.name, field: m.activeField } });
     }
 
     const hasViewTable = await handle.driver.query<{ exists: boolean }>({

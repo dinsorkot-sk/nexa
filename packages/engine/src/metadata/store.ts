@@ -34,6 +34,8 @@ export async function ensureMetadataTables(db: SqlDriver): Promise<void> {
     await tx.query({ text: `ALTER TABLE nx_model ADD COLUMN IF NOT EXISTS expression_hooks JSONB NOT NULL DEFAULT '{}'::jsonb`, params: [] });
     // the field that names a record (display name, name_search); NULL keeps the engine default (see orm/rec-name.ts)
     await tx.query({ text: `ALTER TABLE nx_model ADD COLUMN IF NOT EXISTS rec_name TEXT`, params: [] });
+    // the opt-in archive flag of a custom model; NULL keeps today's rule (see orm/active-field.ts)
+    await tx.query({ text: `ALTER TABLE nx_model ADD COLUMN IF NOT EXISTS active_field TEXT`, params: [] });
     await tx.query({
       text: `CREATE TABLE IF NOT EXISTS nx_field (
         id SERIAL PRIMARY KEY, model TEXT NOT NULL, name TEXT NOT NULL, ttype TEXT NOT NULL, string TEXT, help TEXT,
@@ -73,7 +75,7 @@ export async function ensureMetadataTables(db: SqlDriver): Promise<void> {
   });
 }
 
-interface ModelRow { name: string; description: string | null; order: string | null; rec_name: string | null; expression_hooks: CustomModelExpressions }
+interface ModelRow { name: string; description: string | null; order: string | null; rec_name: string | null; active_field: string | null; expression_hooks: CustomModelExpressions }
 interface FieldRow {
   model: string; name: string; ttype: FieldType; string: string | null; help: string | null;
   required: boolean; readonly: boolean; index: boolean; unique: boolean;
@@ -124,7 +126,7 @@ function rowToField(r: FieldRow): FieldDef {
  * models not in nx_model become extensions (`extends: [name]`) appended after module defs.
  */
 export async function loadCustomDefs(db: SqlDriver): Promise<ModelDef[]> {
-  const models = await db.query<ModelRow>({ text: `SELECT name, description, "order", rec_name, expression_hooks FROM nx_model ORDER BY id`, params: [] });
+  const models = await db.query<ModelRow>({ text: `SELECT name, description, "order", rec_name, active_field, expression_hooks FROM nx_model ORDER BY id`, params: [] });
   const mixinRows = await db.query<{ model: string; mixin: string }>({ text: `SELECT model, mixin FROM nx_model_mixin ORDER BY id`, params: [] });
   const mixins = new Map<string, string[]>();
   for (const r of mixinRows) mixins.set(r.model, [...(mixins.get(r.model) ?? []), r.mixin]);
@@ -145,6 +147,7 @@ export async function loadCustomDefs(db: SqlDriver): Promise<ModelDef[]> {
     ...(m.description !== null ? { description: m.description } : {}),
     ...(m.order !== null ? { order: m.order } : {}),
     ...(m.rec_name !== null && m.rec_name !== undefined ? { recName: m.rec_name } : {}),
+    ...(m.active_field !== null && m.active_field !== undefined ? { activeField: m.active_field } : {}),
     ...modelExpressions(m.expression_hooks ?? {}),
   }));
   // Extensions of module models: custom fields and/or attached mixins, one def per model.
@@ -204,6 +207,8 @@ export interface CustomModelInput {
   order?: string;
   /** Field that names a record (display name and `name_search`); must be one of `fields`. Default: `x_name` when present. */
   recName?: string;
+  /** Archive flag: a stored boolean field of `fields`; searches then hide records where it is not true. */
+  activeField?: string;
   fields?: Record<string, FieldDef>;
   expressions?: CustomModelExpressions;
 }
@@ -213,6 +218,14 @@ function checkRecName(model: string, name: string, f: FieldDef | undefined): voi
   if (!CUSTOM_FIELD_RE.test(name) || !f) throw new ValidationError(`Record name field '${model}.${name}' does not exist`);
   if ((f.type !== 'char' && f.type !== 'text') || f.store === false || f.computeExpr || f.companyDependent) {
     throw new ValidationError(`Record name field '${model}.${name}' must be a stored text (char or text) field`);
+  }
+}
+
+/** The archive flag must be a plain stored boolean the model owns, so the ORM can filter on it in SQL. */
+function checkActiveField(model: string, name: string, f: FieldDef | undefined): void {
+  if (!CUSTOM_FIELD_RE.test(name) || !f) throw new ValidationError(`Archive field '${model}.${name}' does not exist`);
+  if (f.type !== 'boolean' || f.store === false || f.compute || f.computeExpr || f.related || f.companyDependent) {
+    throw new ValidationError(`Archive field '${model}.${name}' must be a stored boolean field`);
   }
 }
 
@@ -227,6 +240,8 @@ export interface MetadataWriter {
   createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void>;
   addField(model: string, name: string, def: FieldDef): Promise<void>;
   setModelRecName(model: string, field: string | null): Promise<void>;
+  /** Choose (or clear) the archive flag; turning it on also sets NULL values of that column to true. */
+  setModelActiveField(model: string, field: string | null): Promise<void>;
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
 }
 
@@ -236,6 +251,7 @@ interface MetadataBatchOperations {
   createModel(input: CustomModelInput, afterInsert?: (tx: SqlDriver) => Promise<void>): Promise<void>;
   addField(model: string, name: string, def: FieldDef): Promise<void>;
   setModelRecName(model: string, field: string | null): Promise<void>;
+  setModelActiveField(model: string, field: string | null): Promise<void>;
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
 }
 
@@ -266,6 +282,10 @@ export class MetadataBatch implements MetadataWriter {
 
   setModelRecName(model: string, field: string | null): Promise<void> {
     return this.enqueue(() => this.operations.setModelRecName(model, field));
+  }
+
+  setModelActiveField(model: string, field: string | null): Promise<void> {
+    return this.enqueue(() => this.operations.setModelActiveField(model, field));
   }
 
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void> {
@@ -312,6 +332,8 @@ export interface SnapshotModel {
   description: string | null;
   order: string | null;
   rec_name: string | null;
+  /** Absent in revisions saved before the archive flag existed (same as null). */
+  active_field?: string | null;
   expression_hooks: CustomModelExpressions;
 }
 
@@ -654,6 +676,7 @@ export function snapshotToModelDefs(snapshot: MetadataSnapshot): ModelDef[] {
     ...(m.description !== null ? { description: m.description } : {}),
     ...(m.order !== null ? { order: m.order } : {}),
     ...(m.rec_name !== null && m.rec_name !== undefined ? { recName: m.rec_name } : {}),
+    ...(m.active_field !== null && m.active_field !== undefined ? { activeField: m.active_field } : {}),
     ...modelExpressions(m.expression_hooks ?? {}),
   }));
   const extended = new Set([...byModel.keys(), ...mixins.keys()].filter((model) => !custom.has(model)));
@@ -698,6 +721,15 @@ export class MetadataStore implements MetadataWriter {
     await this.batch((writer) => writer.setModelRecName(model, field), { summary: 'Live metadata change' });
   }
 
+  /**
+   * Choose the boolean field that archives the records of a custom model, or pass null to stop filtering. The field must
+   * already exist (or be added earlier in the same batch). Turning the flag on sets NULL values of that column to true,
+   * so no record disappears; records that are already false stay archived.
+   */
+  async setModelActiveField(model: string, field: string | null): Promise<void> {
+    await this.batch((writer) => writer.setModelActiveField(model, field), { summary: 'Live metadata change' });
+  }
+
   async setModelExpressions(model: string, input: CustomModelExpressions): Promise<void> {
     await this.batch((writer) => writer.setModelExpressions(model, input), { summary: 'Live metadata change' });
   }
@@ -740,11 +772,12 @@ export class MetadataStore implements MetadataWriter {
           for (const [name, def] of Object.entries(fields)) validateField(input.name, name, def);
           const expressions = modelExpressions(input.expressions ?? {});
           if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
+          if (input.activeField !== undefined) checkActiveField(input.name, input.activeField, fields[input.activeField]);
           const dup = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [input.name] });
           if (dup.length || staged.has(input.name)) throw new ValidationError(`Model '${input.name}' already exists`);
           await tx.query({
-            text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-            params: [input.name, input.description ?? null, input.order ?? null, input.recName ?? null, JSON.stringify(expressions)],
+            text: `INSERT INTO nx_model (name, description, "order", rec_name, active_field, expression_hooks) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            params: [input.name, input.description ?? null, input.order ?? null, input.recName ?? null, input.activeField ?? null, JSON.stringify(expressions)],
           });
           for (const [name, def] of Object.entries(fields)) await this.insertField(tx, input.name, name, def, staged);
           await afterInsert?.(tx);
@@ -773,6 +806,16 @@ export class MetadataStore implements MetadataWriter {
           if (field !== null) checkRecName(model, field, target.def.fields[field]);
           await tx.query({ text: `UPDATE nx_model SET rec_name = $2 WHERE name = $1`, params: [model, field] });
           await rebuild();
+        },
+        setModelActiveField: async (model, field) => {
+          const target = staged.get(model);
+          const rows = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [model] });
+          if (!target || !rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
+          if (field !== null) checkActiveField(model, field, target.def.fields[field]);
+          await tx.query({ text: `UPDATE nx_model SET active_field = $2 WHERE name = $1`, params: [model, field] });
+          await rebuild();
+          // the column may only be created when this batch is flushed: backfill after the migration, in the same transaction
+          if (field !== null) initializers.push((models) => this.backfillActiveField(tx, models, model, field));
         },
         setModelExpressions: async (model, input) => {
           const expressions = modelExpressions(input);
@@ -818,6 +861,7 @@ export class MetadataStore implements MetadataWriter {
       if (!del.length) throw new ValidationError(`No custom field '${model}.${name}'`);
       // the record name falls back to the default when its field goes away
       await tx.query({ text: `UPDATE nx_model SET rec_name = NULL WHERE name = $1 AND rec_name = $2`, params: [model, name] });
+      await tx.query({ text: `UPDATE nx_model SET active_field = NULL WHERE name = $1 AND active_field = $2`, params: [model, name] });
       if (!table) throw new ValidationError(`Model '${model}' has no table`);
     }, {
       destructive: opts, dropTables,
@@ -924,6 +968,15 @@ export class MetadataStore implements MetadataWriter {
     return defs.map((def) => ({
       ...def, fields: Object.fromEntries(Object.entries(def.fields).filter(([, field]) => !field.companyDependent)),
     }));
+  }
+
+  /** Records created before the flag existed hold NULL; the ORM filter is `= true`, so make them active. False stays false. */
+  private async backfillActiveField(
+    tx: SqlDriver, models: ReadonlyMap<string, ResolvedModel>, model: string, field: string,
+  ): Promise<void> {
+    const table = models.get(model)?.table;
+    if (!table || !CUSTOM_FIELD_RE.test(field)) return;
+    await tx.query({ text: `UPDATE "${table}" SET "${field}" = TRUE WHERE "${field}" IS NULL`, params: [] });
   }
 
   private async initializeStoredExpression(
@@ -1057,7 +1110,7 @@ export class MetadataStore implements MetadataWriter {
 
   async captureLiveSnapshot(tx: SqlDriver = this.db): Promise<MetadataSnapshot> {
     const models = await tx.query<SnapshotModel>({
-      text: `SELECT name, description, "order", rec_name, expression_hooks FROM nx_model ORDER BY id`, params: [],
+      text: `SELECT name, description, "order", rec_name, active_field, expression_hooks FROM nx_model ORDER BY id`, params: [],
     });
     const fields = await tx.query<SnapshotField>({
       text: `SELECT model, name, ttype, string, help, required, readonly, "index", "unique", default_value, selection,
@@ -1226,6 +1279,7 @@ export class MetadataStore implements MetadataWriter {
     for (const [n, f] of Object.entries(fields)) validateField(input.name, n, f);
     const expressions = modelExpressions(input.expressions ?? {});
     if (input.recName !== undefined) checkRecName(input.name, input.recName, fields[input.recName]);
+    if (input.activeField !== undefined) checkActiveField(input.name, input.activeField, fields[input.activeField]);
     return this.updateDraft(revisionId, (snap) => {
       if (snap.models.some((m) => m.name === input.name) || this.registry.models.has(input.name)) {
         throw new ValidationError(`Model '${input.name}' already exists`);
@@ -1235,6 +1289,7 @@ export class MetadataStore implements MetadataWriter {
         description: input.description ?? null,
         order: input.order ?? null,
         rec_name: input.recName ?? null,
+        active_field: input.activeField ?? null,
         expression_hooks: expressions,
       });
       for (const [n, f] of Object.entries(fields)) snap.fields.push(fieldDefToSnapshot(input.name, n, f));
@@ -1409,6 +1464,9 @@ export class MetadataStore implements MetadataWriter {
       if (m.rec_name !== null && m.rec_name !== undefined) {
         checkRecName(m.name, m.rec_name, fieldsByModel.get(m.name)?.[m.rec_name]);
       }
+      if (m.active_field !== null && m.active_field !== undefined) {
+        checkActiveField(m.name, m.active_field, fieldsByModel.get(m.name)?.[m.active_field]);
+      }
     }
     const primaryViews = new Set<string>();
     for (const v of snap.views) {
@@ -1426,7 +1484,8 @@ export class MetadataStore implements MetadataWriter {
     opts: { allowDestructive?: boolean },
     onPlan: (ops: MigrationOp[]) => void,
   ): Promise<Map<string, ResolvedModel>> {
-    const liveModelRows = await tx.query<{ name: string }>({ text: `SELECT name FROM nx_model`, params: [] });
+    const liveModelRows = await tx.query<{ name: string; active_field: string | null }>({ text: `SELECT name, active_field FROM nx_model`, params: [] });
+    const liveActiveFields = new Map(liveModelRows.map((row) => [row.name, row.active_field]));
     const nextModelNames = new Set(snap.models.map((m) => m.name));
     const dropTables: string[] = [];
     for (const row of liveModelRows) {
@@ -1451,8 +1510,8 @@ export class MetadataStore implements MetadataWriter {
     await tx.query({ text: `DELETE FROM nx_model`, params: [] });
     for (const m of snap.models) {
       await tx.query({
-        text: `INSERT INTO nx_model (name, description, "order", rec_name, expression_hooks) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        params: [m.name, m.description, m.order, m.rec_name, JSON.stringify(m.expression_hooks ?? {})],
+        text: `INSERT INTO nx_model (name, description, "order", rec_name, active_field, expression_hooks) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        params: [m.name, m.description, m.order, m.rec_name, m.active_field ?? null, JSON.stringify(m.expression_hooks ?? {})],
       });
     }
     for (const f of snap.fields) {
@@ -1517,6 +1576,10 @@ export class MetadataStore implements MetadataWriter {
       throw new ValidationError('This revision drops existing columns or tables; pass confirmDestructive: true to apply');
     }
     await applyMigration(plan, tx, { allowDestructive: opts.allowDestructive === true });
+    // a restored revision may switch the flag on for a model whose rows were written while it was off
+    for (const m of snap.models) {
+      if (m.active_field && m.active_field !== liveActiveFields.get(m.name)) await this.backfillActiveField(tx, models, m.name, m.active_field);
+    }
     if (await this.tableExists(tx, 'nx_view')) {
       const tempRegistry = new ModelRegistry(async () => []);
       tempRegistry.swap(models);
