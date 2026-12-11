@@ -117,8 +117,8 @@ afterAll(async () => {
 describe('th_sales + th_purchasing E2 run-as and locked links', () => {
   it('both packs are installed at the freshFrom versions', async () => {
     const config = new ConfigParameterService(su);
-    expect(await config.get('pack.th_sales.version')).toBe('1.8.3');
-    expect(await config.get('pack.th_purchasing.version')).toBe('1.3.0');
+    expect(await config.get('pack.th_sales.version')).toBe('1.9.0');
+    expect(await config.get('pack.th_purchasing.version')).toBe('1.4.0');
     expect(await config.get('pack.th_inventory.version')).toBe('2.1.0');
   });
 
