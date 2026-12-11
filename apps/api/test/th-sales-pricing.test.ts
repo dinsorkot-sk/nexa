@@ -715,4 +715,161 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(invLines[0]).toMatchObject({ x_tax_rate: 0, x_tax_amount: 0, x_subtotal: 200, x_total: 200 });
     });
   });
+
+  describe('bulk repricing (#80)', () => {
+    const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
+    const idOf = (v: unknown) => (Array.isArray(v) ? v[0] : v) as number;
+    let prods: number[];
+    let list: number;
+    let big: number;
+    let bigCount = 0;
+    const BIG = 200;
+    // line i: product i % 5, quantity 1 + i % 3; every 10th line has a typed price, the next one a typed discount
+    const spec = (i: number, products: number[], company = companyA) => ({
+      x_name: '', x_product_id: products[i % products.length], x_uom_id: unitA, x_qty: 1 + (i % 3), x_company_id: company,
+      ...(i % 10 === 0 ? { x_price_unit: 77 } : {}), ...(i % 10 === 1 ? { x_discount: 12.5 } : {}),
+    });
+    const addLines = async (env: ReturnType<typeof root>, orderId: number, from: number, to: number, products: number[]) => {
+      for (let at = from; at < to; at += 50) {
+        await env.model('x_sale_order_line').create(Array.from({ length: Math.min(50, to - at) }, (_, j) => ({ ...spec(at + j, products), x_order_id: orderId })));
+      }
+    };
+    const newOrder = async (env = root(), seller = defaultUser) => (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: seller, x_company_id: companyA,
+    })).ids[0]!;
+    // index = creation order of the line; expectation with the pricelist (rule P0 fixed 50, P1 20%, others the list default 10%)
+    const expected = (i: number, withList: boolean) => {
+      const p = i % 5;
+      const base = 100 + p;
+      const manualPrice = i % 10 === 0;
+      const manualDiscount = i % 10 === 1;
+      if (!withList) return { price: manualPrice ? 77 : base, discount: manualDiscount ? 12.5 : 0 };
+      const price = manualPrice ? 77 : p === 0 ? 50 : base;
+      const discount = manualDiscount ? 12.5 : p === 0 ? 0 : p === 1 ? 20 : 10;
+      return { price, discount };
+    };
+    const orderLines = async (env: ReturnType<typeof root>, orderId: number) =>
+      env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['id', 'x_price_unit', 'x_discount', 'x_price_subtotal', 'x_price_tax'], { order: 'id asc' });
+
+    beforeAll(async () => {
+      const env = root();
+      prods = [];
+      for (let i = 0; i < 5; i++) prods.push((await product(env, { name: 'T80 p' + i, company: companyA, price: 100 + i, uom: unitA, tax: vat7A })).ids[0]!);
+      [list] = (await env.model('x_pricelist').create({ x_name: 'T80 list', x_discount_percent: 10, x_company_id: companyA })).ids;
+      await env.model('x_pricelist_item').create({ x_pricelist_id: list, x_product_id: prods[0], x_min_qty: 1, x_compute_price: 'fixed', x_fixed_price: 50, x_company_id: companyA });
+      await env.model('x_pricelist_item').create({ x_pricelist_id: list, x_product_id: prods[1], x_min_qty: 1, x_compute_price: 'percentage', x_percent_discount: 20, x_company_id: companyA });
+      big = await newOrder(env);
+      await addLines(env, big, 0, BIG, prods);
+      bigCount = BIG;
+    }, 300_000);
+
+    it('reprices a 200-line order in one pricelist change and keeps typed prices and discounts', async () => {
+      const env = root();
+      const before = await orderLines(env, big);
+      expect(before).toHaveLength(BIG);
+      before.forEach((l, i) => expect(l).toMatchObject({ x_price_unit: expected(i, false).price, x_discount: expected(i, false).discount }));
+      const started = Date.now();
+      await env.model('x_sale_order').browse(big).write({ x_pricelist_id: list });
+      const ms = Date.now() - started;
+      expect(ms).toBeLessThan(4500);
+      const after = await orderLines(env, big);
+      after.forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, true).price, x_discount: expected(i, true).discount }));
+      const [order] = await env.model('x_sale_order').browse(big).read(['x_amount_untaxed', 'x_amount_tax', 'x_amount_total']);
+      const sum = (key: string) => round2(after.reduce((total, l) => total + (l[key] as number), 0));
+      expect(order!.x_amount_untaxed).toBeCloseTo(sum('x_price_subtotal'), 2);
+      expect(order!.x_amount_tax).toBeCloseTo(sum('x_price_tax'), 2);
+      expect(order!.x_amount_total).toBeCloseTo(round2((order!.x_amount_untaxed as number) + (order!.x_amount_tax as number)), 2);
+      const exact = after.reduce((total, l, i) => total + round2((1 + (i % 3)) * expected(i, true).price * (1 - expected(i, true).discount / 100)), 0);
+      expect(order!.x_amount_untaxed).toBeCloseTo(round2(exact), 1);
+      // and back: the pricelist is cleared, typed values stay
+      await env.model('x_sale_order').browse(big).write({ x_pricelist_id: null });
+      (await orderLines(env, big)).forEach((l, i) => expect(l, 'back ' + i).toMatchObject({ x_price_unit: expected(i, false).price, x_discount: expected(i, false).discount }));
+    });
+
+    it('refuses more lines than the cap with a clear bilingual error and changes nothing', async () => {
+      const env = root();
+      await addLines(env, big, bigCount, bigCount + 5, prods);
+      bigCount += 5;
+      const message = await rejection(env.model('x_sale_order').browse(big).write({ x_pricelist_id: list }));
+      expect(message).toMatch(/Cannot reprice 205 lines/);
+      expect(message).toMatch(/maximum 200/);
+      expect(message).toMatch(/ไม่สามารถคำนวณราคาใหม่ 205 รายการ/);
+      expect(message).toMatch(/สูงสุด 200/);
+      const [order] = await env.model('x_sale_order').browse(big).read(['x_pricelist_id']);
+      expect(order!.x_pricelist_id).toBeFalsy();
+      (await orderLines(env, big)).forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, false).price, x_discount: expected(i, false).discount }));
+    }, 120_000);
+
+    it('refuses lines that use too many different products before writing anything', async () => {
+      const env = root();
+      const many: number[] = [];
+      for (let i = 0; i < 150; i++) many.push((await product(env, { name: 'T80 many ' + i, company: companyA, price: 10, uom: unitA, tax: vat7A })).ids[0]!);
+      const order = await newOrder(env);
+      await addLines(env, order, 0, 200, many);
+      const message = await rejection(env.model('x_sale_order').browse(order).write({ x_pricelist_id: list }));
+      expect(message).toMatch(/Cannot reprice 200 lines with 150 different products/);
+      expect(message).toMatch(/ไม่สามารถคำนวณราคาใหม่ 200 รายการ/);
+      expect((await env.model('x_sale_order').browse(order).read(['x_pricelist_id']))[0]!.x_pricelist_id).toBeFalsy();
+    }, 300_000);
+
+    it('reprices for a sales user without elevation, with manual lines respected', async () => {
+      const admin = root([companyA, companyB]);
+      const [salesGroup] = (await admin.model('res.groups').search([['code', '=', 'th_sales.user']])).ids;
+      const [user] = (await admin.model('res.users').create({
+        name: 'T80 seller', login: `t80_seller_${Date.now()}@example.test`, company_id: companyA,
+        company_ids: [companyA], group_ids: salesGroup ? [salesGroup] : [],
+      })).ids;
+      const sales = handle.env({ uid: user!, companyIds: [companyA] });
+      const order = await newOrder(sales, user!);
+      await addLines(sales, order, 0, 40, prods);
+      await sales.model('x_sale_order').browse(order).write({ x_pricelist_id: list });
+      (await orderLines(sales, order)).forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, true).price, x_discount: expected(i, true).discount }));
+    }, 120_000);
+
+    it('reprices draft and sent orders in one write and leaves sale and cancelled orders alone', async () => {
+      const env = root();
+      const ids: Record<string, number> = {};
+      for (const state of ['draft', 'sent', 'sale', 'cancel']) {
+        ids[state] = await newOrder(env);
+        await addLines(env, ids[state]!, 0, 8, prods);
+      }
+      await handle.driver.query({ text: "UPDATE x_sale_order SET x_state = 'sent' WHERE id = $1", params: [ids.sent] });
+      await new ServerActionService(env).run('th_sales.confirm', { model: 'x_sale_order', ids: [ids.sale!] });
+      await new ServerActionService(env).run('th_sales.cancel', { model: 'x_sale_order', ids: [ids.cancel!] });
+      // a confirmed order is locked by the engine, so the write itself is refused and nothing changes
+      expect(await rejection(env.model('x_sale_order').browse(ids.sale!).write({ x_pricelist_id: list }))).toMatch(/locked in state 'sale'/);
+      await env.model('x_sale_order').browse([ids.draft!, ids.sent!, ids.cancel!]).write({ x_pricelist_id: list });
+      for (const [state, id] of Object.entries(ids)) {
+        const repriced = state === 'draft' || state === 'sent';
+        (await orderLines(env, id)).forEach((l, i) => expect(l, state + ' ' + i).toMatchObject({ x_price_unit: expected(i, repriced).price, x_discount: expected(i, repriced).discount }));
+      }
+    }, 120_000);
+
+    it('syncs each line once: no second line_sync after create, edit or reprice', async () => {
+      const env = root();
+      const order = await newOrder(env);
+      const run = vi.spyOn(ServerActionService.prototype, 'run');
+      const count = (key: string) => run.mock.calls.filter((call) => call[0] === key).length;
+      try {
+        const [line] = (await env.model('x_sale_order_line').create({ ...spec(2, prods), x_order_id: order })).ids;
+        expect(count('th_sales.line_sync')).toBe(1);
+        expect((await env.model('x_sale_order_line').browse(line!).read(['x_price_unit']))[0]).toMatchObject({ x_price_unit: 102 });
+        run.mockClear();
+        await env.model('x_sale_order_line').browse(line!).write({ x_qty: 4 });
+        expect(count('th_sales.line_sync')).toBe(1);
+        run.mockClear();
+        await env.model('x_sale_order').browse(order).write({ x_pricelist_id: list });
+        expect(count('th_sales.order_reprice_lines')).toBe(1);
+        expect(count('th_sales.line_sync')).toBe(0);
+        expect((await env.model('x_sale_order_line').browse(line!).read(['x_price_unit', 'x_discount']))[0]).toMatchObject({ x_price_unit: 102, x_discount: 10 });
+        // a user edit afterwards still re-syncs (the line is flagged synced again)
+        run.mockClear();
+        await env.model('x_sale_order_line').browse(line!).write({ x_product_id: prods[0] });
+        expect(count('th_sales.line_sync')).toBe(1);
+        expect((await env.model('x_sale_order_line').browse(line!).read(['x_price_unit', 'x_discount']))[0]).toMatchObject({ x_price_unit: 50, x_discount: 0 });
+      } finally {
+        run.mockRestore();
+      }
+    });
+  });
 });
