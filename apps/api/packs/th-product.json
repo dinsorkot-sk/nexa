@@ -1,6 +1,6 @@
 {
   "name": "th_product",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "freshFrom": "1.0.0",
   "title": "Thailand Product Catalog",
   "description": "Shared product templates, variants, units of measure, taxes, and lot/serial tracking settings.",
@@ -105,6 +105,12 @@
       }
     },
     {
+      "activeField": {
+        "model": "x_uom",
+        "field": "x_active"
+      }
+    },
+    {
       "model": {
         "name": "x_tax",
         "description": "Taxes"
@@ -185,6 +191,12 @@
       "recName": {
         "model": "x_tax",
         "field": "x_name"
+      }
+    },
+    {
+      "activeField": {
+        "model": "x_tax",
+        "field": "x_active"
       }
     },
     {
@@ -308,6 +320,12 @@
       "recName": {
         "model": "x_product_template",
         "field": "x_name"
+      }
+    },
+    {
+      "activeField": {
+        "model": "x_product_template",
+        "field": "x_active"
       }
     },
     {
@@ -443,6 +461,12 @@
       "recName": {
         "model": "x_product",
         "field": "x_name"
+      }
+    },
+    {
+      "activeField": {
+        "model": "x_product",
+        "field": "x_active"
       }
     },
     {
@@ -1228,6 +1252,71 @@
               }
             }
           ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_template_archive_sync",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_product.action_template_archive_sync",
+          "name": "Archive or unarchive the variants of a product template",
+          "model_name": "x_product_template",
+          "type": "script",
+          "code": "// Rows of one run are limited (1000, shared with the automations a write starts). The cascade reads only the variants that have to change and writes them once per direction (one archive write, one unarchive write), so a save costs: T template rows + V rows read + V rows written + 2 rows for the unarchive guard + 1 spare. V stays within (1000 - T - 3) / 2, and never above CAP.\nconst CAP = 400;\nconst templates = env.model('x_product_template').search([['id', 'in', records.ids]], { fields: ['id', 'x_active'], activeTest: false });\nconst lim = Math.max(0, Math.min(CAP, Math.floor((1000 - templates.length - 3) / 2)));\nconst archiveIds = templates.filter((t) => t.x_active === false).map((t) => t.id);\nconst unarchiveIds = templates.filter((t) => t.x_active !== false).map((t) => t.id);\n// Odoo-like cascade: archiving a template archives its variants, unarchiving it unarchives all of them (also the ones archived one by one). The template is already saved, so the variant guard never trips.\nconst toArchive = archiveIds.length ? env.model('x_product').search([['x_template_id', 'in', archiveIds], ['x_active', '!=', false]], { fields: ['id'], activeTest: false, limit: lim + 1 }) : [];\nif (toArchive.length > lim) {\n  raise('Too many variants to archive with the template: the limit is ' + lim + ' variants per save. Archive some of the variants one by one first, then save the template again. / มีสินค้าย่อยมากเกินไปที่จะเก็บถาวรพร้อมแม่แบบสินค้า: จำกัดไม่เกิน ' + lim + ' รายการต่อการบันทึก กรุณาเก็บถาวรสินค้าย่อยบางส่วนทีละรายการก่อน แล้วบันทึกแม่แบบอีกครั้ง');\n}\nconst toUnarchive = unarchiveIds.length ? env.model('x_product').search([['x_template_id', 'in', unarchiveIds], ['x_active', '=', false]], { fields: ['id'], activeTest: false, limit: lim - toArchive.length + 1 }) : [];\nif (toArchive.length + toUnarchive.length > lim) {\n  raise('Too many variants to unarchive with the template: the limit is ' + lim + ' variants per save. Ask an administrator to move some of the variants to another product template, then try again. / มีสินค้าย่อยมากเกินไปที่จะเลิกเก็บถาวรพร้อมแม่แบบสินค้า: จำกัดไม่เกิน ' + lim + ' รายการต่อการบันทึก กรุณาให้ผู้ดูแลระบบย้ายสินค้าย่อยบางส่วนไปยังแม่แบบสินค้าอื่น แล้วลองใหม่');\n}\nif (toArchive.length) env.model('x_product').write(toArchive.map((v) => v.id), { x_active: false });\nif (toUnarchive.length) env.model('x_product').write(toUnarchive.map((v) => v.id), { x_active: true });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_template_archive_sync",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_product.template_archive_sync",
+          "name": "Archive or unarchive variants when the template changes",
+          "model_name": "x_product_template",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_active",
+          "action": "th_product.action_template_archive_sync"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_variant_unarchive_guard",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_product.action_variant_unarchive_guard",
+          "name": "Refuse to unarchive a variant of an archived template",
+          "model_name": "x_product",
+          "type": "script",
+          "code": "// Two cheap reads whatever the number of records: is any template of these variants archived, and which variant is it\nconst archived = env.model('x_product_template').search([['x_active', '=', false], ['x_variant_ids', 'in', records.ids]], { fields: ['id', 'x_name'], activeTest: false, limit: 1 });\nif (archived.length) {\n  const t = archived[0];\n  const vs = env.model('x_product').search([['id', 'in', records.ids], ['x_template_id', '=', t.id]], { fields: ['id', 'x_name'], activeTest: false, limit: 1 });\n  const name = vs.length ? vs[0].x_name : '';\n  raise('Cannot unarchive product ' + name + ' while its template ' + t.x_name + ' is archived. Unarchive the template first. / ไม่สามารถยกเลิกการเก็บถาวรสินค้า ' + name + ' ได้ขณะที่แม่แบบสินค้า ' + t.x_name + ' ถูกเก็บถาวรอยู่ กรุณายกเลิกการเก็บถาวรแม่แบบก่อน');\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_variant_unarchive_guard",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_product.variant_unarchive_guard",
+          "name": "Variant cannot be unarchived while its template is archived",
+          "model_name": "x_product",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_active",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_active",
+                "=",
+                true
+              ]
+            ]
+          },
+          "action": "th_product.action_variant_unarchive_guard"
         }
       }
     }
