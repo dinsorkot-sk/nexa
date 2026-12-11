@@ -596,6 +596,61 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       await sales.model('x_sale_order').browse(plain.id).write({ x_currency_id: cur.THB });
       expect(await priceOf(sales, plain.id)).toBe(100);
     });
+
+    describe('write groups and exchange rates (#80)', () => {
+      const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
+      const products: number[] = [];
+      const orderOf = async (count: number, perLine: (i: number) => Record<string, unknown>) => {
+        const env = root();
+        const [id] = (await env.model('x_sale_order').create({ x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA, x_date: DATE })).ids;
+        for (let at = 0; at < count; at += 50) {
+          await env.model('x_sale_order_line').create(Array.from({ length: Math.min(50, count - at) }, (_, j) => ({
+            x_order_id: id, x_name: '', x_uom_id: unitA, x_qty: 1, x_company_id: companyA, ...perLine(at + j),
+          })));
+        }
+        return id!;
+      };
+      const rows = (id: number) => root().model('x_sale_order_line').searchRead([['x_order_id', '=', id]], ['x_price_unit', 'x_discount', 'x_synced', 'x_price_subtotal'], { order: 'id asc' });
+
+      beforeAll(async () => {
+        for (let i = 0; i < 140; i++) products.push((await product(root(), { name: 'W80 p' + i, company: companyA, price: 100 + i, uom: unitA })).ids[0]!);
+      }, 300_000);
+
+      it('refuses 200 lines that need 200 different writes, before anything is written', async () => {
+        // 140 products with different prices; the last 60 lines use the dozen unit, so every line ends with its own price
+        const id = await orderOf(200, (i) => ({ x_product_id: products[i % 140], x_uom_id: i < 140 ? unitA : dozenA }));
+        const before = await rows(id);
+        const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD }));
+        expect(message).toMatch(/200 different changes, maximum 41/);
+        expect(message).toMatch(/แบบ สูงสุด 41/);
+        expect(await rows(id)).toEqual(before);
+        expect((await root().model('x_sale_order').browse(id).read(['x_currency_id']))[0]!.x_currency_id).toBeFalsy();
+      }, 300_000);
+
+      it('reprices 200 lines with 40 different resulting prices within the time limit', async () => {
+        const id = await orderOf(200, (i) => ({ x_product_id: products[i % 40] }));
+        const started = Date.now();
+        await root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD });
+        const ms = Date.now() - started;
+        console.log('T80 200 lines, 40 write groups:', ms, 'ms');
+        expect(ms).toBeLessThan(4500);
+        const after = await rows(id);
+        after.forEach((l, i) => expect(l.x_price_unit, 'line ' + i).toBeCloseTo(round2((100 + (i % 40)) * 0.04), 2));
+        expect(new Set(after.map((l) => l.x_price_unit)).size).toBe(40);
+        expect(after.every((l) => l.x_synced === true)).toBe(true);
+        const [order] = await root().model('x_sale_order').browse(id).read(['x_amount_untaxed']);
+        expect(order!.x_amount_untaxed).toBeCloseTo(round2(after.reduce((total, l) => total + (l.x_price_subtotal as number), 0)), 2);
+      }, 300_000);
+
+      it('rolls back the whole currency change when an exchange rate is missing', async () => {
+        const id = await orderOf(20, (i) => ({ x_product_id: products[i % 5] }));
+        const before = await rows(id);
+        const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.CHF }));
+        expect(message).toMatch(/No exchange rate for CHF on 2026-03-01\./);
+        expect(await rows(id)).toEqual(before);
+        expect((await root().model('x_sale_order').browse(id).read(['x_currency_id']))[0]!.x_currency_id).toBeFalsy();
+      }, 120_000);
+    });
   });
 
   describe('line taxes (#53)', () => {
@@ -749,7 +804,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       return { price, discount };
     };
     const orderLines = async (env: ReturnType<typeof root>, orderId: number) =>
-      env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['id', 'x_price_unit', 'x_discount', 'x_price_subtotal', 'x_price_tax'], { order: 'id asc' });
+      env.model('x_sale_order_line').searchRead([['x_order_id', '=', orderId]], ['id', 'x_price_unit', 'x_discount', 'x_synced', 'x_price_subtotal', 'x_price_tax'], { order: 'id asc' });
 
     beforeAll(async () => {
       const env = root();
@@ -774,6 +829,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(ms).toBeLessThan(4500);
       const after = await orderLines(env, big);
       after.forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, true).price, x_discount: expected(i, true).discount }));
+      expect(after.every((l) => l.x_synced === true)).toBe(true);
       const [order] = await env.model('x_sale_order').browse(big).read(['x_amount_untaxed', 'x_amount_tax', 'x_amount_total']);
       const sum = (key: string) => round2(after.reduce((total, l) => total + (l[key] as number), 0));
       expect(order!.x_amount_untaxed).toBeCloseTo(sum('x_price_subtotal'), 2);
@@ -790,14 +846,17 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       const env = root();
       await addLines(env, big, bigCount, bigCount + 5, prods);
       bigCount += 5;
+      const snapshot = await orderLines(env, big);
       const message = await rejection(env.model('x_sale_order').browse(big).write({ x_pricelist_id: list }));
       expect(message).toMatch(/Cannot reprice 205 lines/);
       expect(message).toMatch(/maximum 200/);
       expect(message).toMatch(/ไม่สามารถคำนวณราคาใหม่ 205 รายการ/);
       expect(message).toMatch(/สูงสุด 200/);
+      expect(message).toMatch(/pricelist, currency or date/);
+      expect(message).toMatch(/รายการราคา สกุลเงิน หรือวันที่/);
       const [order] = await env.model('x_sale_order').browse(big).read(['x_pricelist_id']);
       expect(order!.x_pricelist_id).toBeFalsy();
-      (await orderLines(env, big)).forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, false).price, x_discount: expected(i, false).discount }));
+      expect(await orderLines(env, big)).toEqual(snapshot);
     }, 120_000);
 
     it('refuses lines that use too many different products before writing anything', async () => {
@@ -844,6 +903,81 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
         (await orderLines(env, id)).forEach((l, i) => expect(l, state + ' ' + i).toMatchObject({ x_price_unit: expected(i, repriced).price, x_discount: expected(i, repriced).discount }));
       }
     }, 120_000);
+
+    it('reprices two orders written together', async () => {
+      const env = root();
+      const first = await newOrder(env);
+      const second = await newOrder(env);
+      await addLines(env, first, 0, 20, prods);
+      await addLines(env, second, 0, 20, prods);
+      await env.model('x_sale_order').browse([first, second]).write({ x_pricelist_id: list });
+      for (const id of [first, second]) {
+        const rows = await orderLines(env, id);
+        rows.forEach((l, i) => expect(l, 'order ' + id + ' line ' + i).toMatchObject({ x_price_unit: expected(i, true).price, x_discount: expected(i, true).discount }));
+        expect(rows.every((l) => l.x_synced === true)).toBe(true);
+      }
+    }, 120_000);
+
+    it('keeps cleared and user-picked taxes and fully typed lines through a reprice', async () => {
+      const env = root();
+      const [tax3] = (await env.model('x_tax').create({ x_name: 'T80 VAT 3', x_type_tax_use: 'sale', x_amount: 3, x_company_id: companyA })).ids;
+      const [taxed] = (await product(env, { name: 'T80 taxed', company: companyA, price: 200, uom: unitA, tax: vat7A })).ids;
+      const line = (values: Record<string, unknown>) => ({ op: 'create', values: { x_name: '', x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_company_id: companyA, ...values } });
+      const [id] = (await env.model('x_sale_order').create({
+        x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA,
+        x_line_ids: [line({}), line({ x_tax_manual: true, x_tax_id: null }), line({ x_tax_id: tax3 }), line({ x_price_unit: 77, x_discount: 12.5 })],
+      })).ids;
+      const read = async () => env.model('x_sale_order_line').searchRead([['x_order_id', '=', id]], ['x_tax_id', 'x_tax_manual', 'x_price_unit', 'x_discount', 'x_synced'], { order: 'id asc' });
+      const before = await read();
+      await env.model('x_sale_order').browse(id!).write({ x_pricelist_id: list });
+      const after = await read();
+      expect(after.map((l) => idOf(l.x_tax_id) || null)).toEqual([vat7A, null, tax3, vat7A]);
+      expect(after.map((l) => l.x_tax_manual)).toEqual([false, true, true, false]);
+      expect(after.map((l) => [l.x_price_unit, l.x_discount])).toEqual([[200, 10], [200, 10], [200, 10], [77, 12.5]]);
+      expect(after.every((l) => l.x_synced === true)).toBe(true);
+      expect(before.map((l) => idOf(l.x_tax_id) || null)).toEqual([vat7A, null, tax3, vat7A]);
+    }, 120_000);
+
+    describe('dense pricelists', () => {
+      let denseList: number;
+      let denseOrder: number;
+
+      beforeAll(async () => {
+        const env = root();
+        const many: number[] = [];
+        for (let i = 0; i < 60; i++) many.push((await product(env, { name: 'D80 p' + i, company: companyA, price: 500, uom: unitA, tax: vat7A })).ids[0]!);
+        [denseList] = (await env.model('x_pricelist').create({ x_name: 'D80 list', x_company_id: companyA })).ids as [number];
+        // 60 products x 10 quantity tiers = 600 rules; tier t costs 200 - 10 t
+        await env.model('x_pricelist_item').create(many.flatMap((p) => Array.from({ length: 10 }, (_, k) => ({
+          x_pricelist_id: denseList, x_product_id: p, x_min_qty: k + 1, x_compute_price: 'fixed', x_fixed_price: 200 - 10 * (k + 1), x_company_id: companyA,
+        }))));
+        denseOrder = await newOrder(env);
+        for (let at = 0; at < 100; at += 50) {
+          await env.model('x_sale_order_line').create(Array.from({ length: 50 }, (_, j) => ({
+            x_order_id: denseOrder, x_name: '', x_product_id: many[(at + j) % 60], x_uom_id: unitA, x_qty: 1 + ((at + j) % 3), x_company_id: companyA,
+          })));
+        }
+      }, 300_000);
+
+      it('reads only the tiers that can apply, so 100 lines on 60 products with 10 tiers each still reprice', async () => {
+        const env = root();
+        await env.model('x_sale_order').browse(denseOrder).write({ x_pricelist_id: denseList });
+        (await orderLines(env, denseOrder)).forEach((l, i) => expect(l.x_price_unit, 'line ' + i).toBe(200 - 10 * (1 + (i % 3))));
+      }, 120_000);
+
+      it('says so clearly when the tiers that can apply are still too many for one call', async () => {
+        const env = root();
+        await env.model('x_sale_order').browse(denseOrder).write({ x_pricelist_id: null });
+        const [first] = (await env.model('x_sale_order_line').search([['x_order_id', '=', denseOrder]], { order: 'id asc', limit: 1 })).ids;
+        await env.model('x_sale_order_line').browse(first!).write({ x_qty: 10 });
+        const before = await orderLines(env, denseOrder);
+        const message = await rejection(env.model('x_sale_order').browse(denseOrder).write({ x_pricelist_id: denseList }));
+        expect(message).toMatch(/Too many pricelist rules/);
+        expect(message).toMatch(/กฎรายการราคา/);
+        expect(await orderLines(env, denseOrder)).toEqual(before);
+        expect((await env.model('x_sale_order').browse(denseOrder).read(['x_pricelist_id']))[0]!.x_pricelist_id).toBeFalsy();
+      }, 120_000);
+    });
 
     it('syncs each line once: no second line_sync after create, edit or reprice', async () => {
       const env = root();
