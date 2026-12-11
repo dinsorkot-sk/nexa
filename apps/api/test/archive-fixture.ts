@@ -99,3 +99,30 @@ export async function variantCounts(su: Env, template: number) {
     .searchRead([['x_template_id', '=', template]], ['x_active'], { limit: 5000 });
   return { total: rows.length, active: rows.filter((r) => r.x_active === true).length };
 }
+
+/**
+ * Inserts `n` templates (copies of the template `likeTemplate`, names T1..Tn) with one variant each (copies of the
+ * variant `likeVariant`) straight into the tables. `active` sets the archive flag of the copies. Returns the new
+ * template ids and the ids of their variants, in the same order.
+ */
+export async function seedTemplates(driver: TenantHandle['driver'], likeTemplate: number, likeVariant: number, n: number, active: boolean) {
+  const columnsOf = async (table: string) => ((await driver.query<{ column_name: string }>({
+    text: 'SELECT column_name FROM information_schema.columns WHERE table_name = $1 AND column_name <> \'id\' ORDER BY ordinal_position',
+    params: [table],
+  })) as unknown as Array<{ column_name: string }>).map((c) => c.column_name);
+  const tcols = await columnsOf('x_product_template');
+  const tselect = tcols.map((c) => (c === 'x_name' ? "'T' || g::text" : c === 'x_active' ? '$3::boolean' : `p.${c}`)).join(', ');
+  const templates = (await driver.query<{ id: number }>({
+    text: `INSERT INTO x_product_template (${tcols.join(', ')}) SELECT ${tselect} FROM x_product_template p, generate_series(1, $2::int) g WHERE p.id = $1 RETURNING id`,
+    params: [likeTemplate, n, active],
+  })) as unknown as Array<{ id: number }>;
+  const templateIds = templates.map((t) => Number(t.id)).sort((a, b) => a - b);
+  const vcols = await columnsOf('x_product');
+  const vselect = vcols.map((c) => (c === 'x_name' ? "'S' || t.id::text" : c === 'x_template_id' ? 't.id' : c === 'x_active' ? '$3::boolean' : `p.${c}`)).join(', ');
+  const variants = (await driver.query<{ id: number }>({
+    text: `INSERT INTO x_product (${vcols.join(', ')}) SELECT ${vselect} FROM x_product p, x_product_template t WHERE p.id = $1 AND t.id = ANY($2::int[]) RETURNING id, x_template_id`,
+    params: [likeVariant, templateIds, active],
+  })) as unknown as Array<{ id: number; x_template_id: number }>;
+  const byTemplate = new Map(variants.map((v) => [Number(v.x_template_id), Number(v.id)]));
+  return { templates: templateIds, variants: templateIds.map((t) => byTemplate.get(t)!) };
+}
