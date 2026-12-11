@@ -597,4 +597,122 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(await priceOf(sales, plain.id)).toBe(100);
     });
   });
+
+  describe('line taxes (#53)', () => {
+    const taxOf = async (env: ReturnType<typeof root>, id: number) =>
+      (await env.model('x_sale_order_line').browse(id).read(['x_tax_id', 'x_tax_rate', 'x_price_tax', 'x_tax_price_include']))[0]!;
+    let vat7: number;
+    let zero: number;
+    let vat10: number;
+
+    beforeAll(async () => {
+      const env = root();
+      const mk = async (name: string, amount: number) => (await env.model('x_tax').create({
+        x_name: name, x_type_tax_use: 'sale', x_amount: amount, x_company_id: companyA,
+      })).ids[0]!;
+      vat7 = await mk('VAT 7 (#53)', 7);
+      zero = await mk('VAT 0 (#53)', 0);
+      vat10 = await mk('VAT 10 (#53)', 10);
+    });
+
+    it('treats a UI-filled product tax as automatic and follows later product changes', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T53 taxed A', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const other = (await product(env, { name: 'T53 taxed B', company: companyA, price: 100, uom: unitA, tax: vat10 })).ids[0]!;
+      const bare = (await product(env, { name: 'T53 untaxed C', company: companyA, price: 100, uom: unitA })).ids[0]!;
+      // the form already sends x_tax_id = product tax on create
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_tax_id: vat7 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: vat7, x_tax_rate: 7 });
+      const lines = sales.model('x_sale_order_line').browse(line.id as number);
+      await lines.write({ x_product_id: other });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: vat10, x_tax_rate: 10, x_price_tax: 10 });
+      await lines.write({ x_product_id: bare });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+      await lines.write({ x_product_id: taxed });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: vat7, x_tax_rate: 7 });
+    });
+
+    it('keeps no tax when the user clears it, across qty, UoM and pricelist changes', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T53 clear', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: vat7, x_tax_rate: 7, x_price_tax: 7 });
+      const lines = sales.model('x_sale_order_line').browse(line.id as number);
+      await lines.write({ x_tax_id: null });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+      await lines.write({ x_qty: 3 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+      await lines.write({ x_uom_id: dozenA });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+      const [orderRow] = await lines.read(['x_order_id']);
+      const orderId = Array.isArray(orderRow!.x_order_id) ? orderRow!.x_order_id[0] as number : orderRow!.x_order_id as number;
+      const [list] = (await env.model('x_pricelist').create({ x_name: 'T53 list', x_discount_percent: 5, x_company_id: companyA })).ids;
+      await sales.model('x_sale_order').browse(orderId).write({ x_pricelist_id: list });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+    });
+
+    it('keeps a product line untaxed when created with x_tax_manual and no tax', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T53 manual none', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_tax_manual: true, x_tax_id: null });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+      await sales.model('x_sale_order_line').browse(line.id as number).write({ x_qty: 2 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: null, x_tax_rate: 0, x_price_tax: 0 });
+    });
+
+    it('keeps a different user-picked tax on a UI-created line and on a qty change', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T53 picked', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_tax_id: zero });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: zero, x_tax_rate: 0 });
+      await sales.model('x_sale_order_line').browse(line.id as number).write({ x_qty: 2 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: zero, x_tax_rate: 0 });
+    });
+
+    it('keeps the tax written together with a product change', async () => {
+      const env = root();
+      const a = (await product(env, { name: 'T53 same A', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const b = (await product(env, { name: 'T53 same B', company: companyA, price: 100, uom: unitA, tax: vat10 })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: a, x_uom_id: unitA, x_qty: 1 });
+      const lines = sales.model('x_sale_order_line').browse(line.id as number);
+      await lines.write({ x_product_id: b, x_tax_id: zero });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: zero, x_tax_rate: 0 });
+      await lines.write({ x_qty: 5 });
+      expect(await taxOf(sales, line.id as number)).toMatchObject({ x_tax_id: zero, x_tax_rate: 0 });
+    });
+
+    it('sets x_tax_manual through the real onchange: false on product, true when the tax is cleared', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T53 onchange', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const model = env.model('x_sale_order_line');
+      const onProduct = await model.onchange({ x_product_id: taxed }, 'x_product_id');
+      expect(onProduct).toMatchObject({ x_tax_manual: false, x_tax_rate: 7 });
+      expect(onProduct.x_tax_id).toBeTruthy();
+      const cleared = await model.onchange({ ...onProduct, x_product_id: taxed, x_tax_id: null }, 'x_tax_id');
+      expect(cleared).toMatchObject({ x_tax_manual: true, x_tax_rate: 0 });
+      const picked = await model.onchange({ ...onProduct, x_product_id: taxed, x_tax_id: zero }, 'x_tax_id');
+      expect(picked).toMatchObject({ x_tax_manual: true, x_tax_rate: 0 });
+      const same = await model.onchange({ ...onProduct, x_tax_manual: true, x_product_id: taxed, x_tax_id: vat7 }, 'x_tax_id');
+      expect(same.x_tax_manual).toBe(false);
+      const noProduct = await model.onchange({ x_tax_id: vat7 }, 'x_tax_id');
+      expect(noProduct).toMatchObject({ x_tax_manual: true, x_tax_rate: 7 });
+    });
+
+    it('creates an invoice with zero tax from a no-tax line', async () => {
+      const env = root([companyA, companyB]);
+      const taxed = (await product(env, { name: 'T53 invoice', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { env: sales, order, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 2 });
+      await sales.model('x_sale_order_line').browse(line.id as number).write({ x_tax_id: null });
+      const orderId = order.ids[0]!;
+      const actions = new ServerActionService(sales);
+      await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [orderId] });
+      await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [orderId] });
+      const [inv] = await sales.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
+      const invoiceId = Array.isArray(inv!.x_invoice_id) ? inv!.x_invoice_id[0] as number : inv!.x_invoice_id as number;
+      expect(invoiceId).toBeGreaterThan(0);
+      const invLines = await sales.model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', invoiceId]], ['x_tax_rate', 'x_tax_amount', 'x_subtotal', 'x_total']);
+      expect(invLines).toHaveLength(1);
+      expect(invLines[0]).toMatchObject({ x_tax_rate: 0, x_tax_amount: 0, x_subtotal: 200, x_total: 200 });
+    });
+  });
 });
