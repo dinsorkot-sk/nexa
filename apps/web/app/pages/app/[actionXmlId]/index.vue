@@ -74,6 +74,12 @@ const archiveField = computed(() => archiveFieldOf(fieldsMeta.value));
 const showArchived = ref(false);
 const rowIsArchived = (row: Record<string, unknown>): boolean => isArchivedRow(row, archiveField.value);
 
+// The page number set together with the toggle is one change for the watcher below: one reload, from the first page
+function setShowArchived(next: boolean): void {
+  page.value = 1;
+  showArchived.value = next;
+}
+
 // Search, filter, pagination
 type ViewMode = 'list' | 'kanban' | 'pivot' | 'graph';
 
@@ -233,16 +239,14 @@ async function fetchRecords(): Promise<void> {
     const offset = (page.value - 1) * pageSize;
     const readFields = readFieldsWithFlag(listFields.value.length > 0 ? listFields.value : ['display_name'], archiveField.value);
     const order = activeFilter.value?.sort || 'id desc';
-    const archiveContext = showArchivedContext(showArchived.value && archiveField.value !== null);
-    const context = archiveContext ? { context: archiveContext } : {};
     const [searchRes, countRes] = await Promise.all([
       api.post<{ records: Array<Record<string, unknown>> }>(
         `/model/${modelName.value}/search_read`,
-        { domain, fields: readFields, offset, limit: pageSize, order, ...context },
+        listReadBody({ domain, fields: readFields, offset, limit: pageSize, order }, archiveField.value, showArchived.value),
       ),
       api.post<{ count: number }>(
         `/model/${modelName.value}/search_count`,
-        { domain, ...context },
+        listCountBody(domain, archiveField.value, showArchived.value),
       ),
     ]);
     records.value = searchRes.records;
@@ -465,6 +469,9 @@ async function runImport(dryRun: boolean): Promise<void> {
   }
 }
 
+// An empty list is only "nothing created yet" when nothing narrows it: the archived toggle counts as a filter
+const narrowed = computed(() => Boolean(debouncedSearch.value) || selectedFilterId.value !== 'all' || showArchived.value);
+
 function clearFilters(): void {
   showArchived.value = false;
   searchQuery.value = '';
@@ -547,10 +554,11 @@ const showingRange = computed(() => {
             class="w-full sm:w-48"
           />
           <USwitch
-            v-if="archiveField"
-            v-model="showArchived"
+            v-if="canToggleArchived(archiveField, activeView)"
+            :model-value="showArchived"
             :label="t('archive.showArchived')"
             size="sm"
+            @update:model-value="setShowArchived"
           />
         </div>
       </template>
@@ -638,14 +646,14 @@ const showingRange = computed(() => {
       icon="i-lucide-inbox"
       title="No records found"
       :description="
-        debouncedSearch || selectedFilterId !== 'all'
+        narrowed
           ? 'No records match your active search or filter.'
           : 'Create your first record to get started.'
       "
     >
       <template #actions>
         <UButton
-          v-if="debouncedSearch || selectedFilterId !== 'all'"
+          v-if="narrowed"
           label="Clear Filters"
           color="neutral"
           variant="outline"

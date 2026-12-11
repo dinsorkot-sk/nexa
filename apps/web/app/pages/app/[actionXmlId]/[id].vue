@@ -88,6 +88,18 @@ const archiveField = computed(() => archiveFieldOf(fieldsMeta.value));
 const isArchived = computed(() => !isNew.value && isArchivedRow(formValues.value, archiveField.value));
 const archiveConfirmOpen = ref(false);
 const archiving = ref(false);
+// Archiving reloads the form, so it waits for a save instead of dropping edits that were not saved
+const formDirty = ref(false);
+const hasUnsavedChanges = computed(
+  () => formDirty.value || Object.values(o2mCommands.value).some((cmds) => cmds.length > 0),
+);
+const archiveButton = computed(() => archiveButtonState({
+  archiving: archiving.value,
+  saving: saving.value,
+  loading: loading.value,
+  buttonRunning: buttonRunning.value,
+  unsaved: hasUnsavedChanges.value,
+}));
 
 // Workflow confirmation modal
 const confirmModalOpen = ref(false);
@@ -260,6 +272,7 @@ async function loadForm(): Promise<void> {
   loadError.value = null;
   formError.value = null;
   o2mCommands.value = {};
+  formDirty.value = false;
 
   try {
     const action = await api.get<ActionResponse>(`/ui/action/${actionXmlId.value}`);
@@ -321,6 +334,7 @@ watch([actionXmlId, rawId], () => {
 }, { immediate: true });
 
 async function handleFieldChange(fieldName: string, nextVal: unknown): Promise<void> {
+  formDirty.value = true;
   formValues.value = { ...formValues.value, [fieldName]: nextVal };
   if (!modelName.value) return;
 
@@ -342,22 +356,7 @@ function handleO2mChange(fieldName: string, commands: One2ManyCommand[]): void {
 }
 
 function buildWritePayload(): Record<string, unknown> {
-  const payload: Record<string, unknown> = {};
-  for (const [key, meta] of Object.entries(fieldsMeta.value)) {
-    if (meta.readonly || meta.relatedOrComputed) continue;
-    if (key === 'id' || key === 'display_name' || key === 'write_date' || key === 'create_date') continue;
-    if (meta.type === 'one2many') {
-      const cmds = o2mCommands.value[key];
-      if (cmds && cmds.length > 0) {
-        payload[key] = cmds;
-      }
-      continue;
-    }
-    if (key in formValues.value) {
-      payload[key] = formValues.value[key];
-    }
-  }
-  return withoutArchiveFlag(payload, archiveField.value);
+  return buildFormPayload(fieldsMeta.value, formValues.value, o2mCommands.value, archiveField.value);
 }
 
 async function handleSave(): Promise<void> {
@@ -436,6 +435,7 @@ async function executeButton(btn: ButtonInfo): Promise<void> {
 
 async function runArchive(archived: boolean): Promise<void> {
   if (!modelName.value || numericId.value === null || !archiveField.value) return;
+  if (archiveButton.value.disabled) return;
   archiving.value = true;
   formError.value = null;
   archiveConfirmOpen.value = false;
@@ -547,7 +547,8 @@ async function handlePrintPdf(): Promise<void> {
             variant="outline"
             size="sm"
             :loading="archiving"
-            :disabled="archiving || saving"
+            :disabled="archiveButton.disabled"
+            :title="archiveButton.hint ? t(archiveButton.hint) : undefined"
             @click="isArchived ? runArchive(false) : (archiveConfirmOpen = true)"
           />
 
