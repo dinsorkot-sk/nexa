@@ -52,6 +52,11 @@ const fieldsMeta = ref<Record<string, FieldMeta>>({});
 const rows = ref<LineRow[]>([]);
 let keySeq = 0;
 
+// A child model that archives has a flag column. It shows as read-only and is never sent with the parent's save: a line is
+// archived from its own form.
+const archiveField = computed(() => archiveFieldOf(fieldsMeta.value));
+const cellDisabled = (col: string): boolean => props.readonly || col === archiveField.value;
+
 function extractViewFields(node: ViewNode | undefined, out: string[] = []): string[] {
   if (!node) return out;
   if (node.tag === 'field' && typeof node.attrs?.name === 'string') {
@@ -75,13 +80,16 @@ function buildCommands(): One2ManyCommand[] {
       continue;
     }
     if (row.id === null) {
-      cmds.push({ op: 'create', values: { ...row.values } });
+      cmds.push({ op: 'create', values: withoutArchiveFlag({ ...row.values }, archiveField.value) });
     } else if (row.dirty.size > 0) {
       const patch: Record<string, unknown> = {};
       for (const field of row.dirty) {
         patch[field] = row.values[field];
       }
-      cmds.push({ op: 'update', id: row.id, values: patch });
+      const values = withoutArchiveFlag(patch, archiveField.value);
+      if (Object.keys(values).length > 0) {
+        cmds.push({ op: 'update', id: row.id, values });
+      }
     }
   }
   return cmds;
@@ -243,7 +251,7 @@ function removeLine(row: LineRow): void {
                 :field-name="col"
                 :field-meta="fieldsMeta[col] ?? { type: 'char', string: col }"
                 :model-value="row.original.values[col]"
-                :disabled="readonly"
+                :disabled="cellDisabled(col)"
                 hide-label
                 @update:model-value="(val: unknown) => updateCell(row.original, col, val)"
               />
@@ -274,7 +282,7 @@ function removeLine(row: LineRow): void {
               :field-name="col"
               :field-meta="fieldsMeta[col] ?? { type: 'char', string: col }"
               :model-value="row.values[col]"
-              :disabled="readonly"
+              :disabled="cellDisabled(col)"
               @update:model-value="(val: unknown) => updateCell(row, col, val)"
             />
 

@@ -18,6 +18,11 @@ const emit = defineEmits<{
 const api = useApi();
 const toast = useToast();
 const { formatMoney, formatDate, formatNumber } = useFormatters();
+const { t } = useI18n();
+
+// The list page reads the flag with its rows when the toggle is on, so an archived card can carry the same mark as a list row
+const archiveField = computed(() => archiveFieldOf(props.fieldsMeta));
+const rowIsArchived = (row: Record<string, unknown>): boolean => isArchivedRow(row, archiveField.value);
 
 const UNASSIGNED_KEY = '__unassigned__';
 
@@ -322,6 +327,7 @@ async function moveRecord(row: Record<string, unknown>, targetKey: string): Prom
             v-for="row in col.records"
             :key="String(row.id)"
             class="shadow-xs"
+            :class="rowIsArchived(row) ? 'opacity-60' : ''"
           >
             <div class="flex flex-col gap-2">
               <div class="flex items-start justify-between gap-2">
@@ -339,6 +345,10 @@ async function moveRecord(row: Record<string, unknown>, targetKey: string): Prom
                   size="xs"
                   aria-label="Open record"
                 />
+              </div>
+
+              <div v-if="rowIsArchived(row)">
+                <UBadge :label="t('archive.archivedBadge')" color="warning" variant="subtle" size="xs" />
               </div>
 
               <div v-if="cardFields.length > 0" class="flex flex-col gap-1 text-xs">

@@ -168,6 +168,20 @@ export const enMessages = {
     faq4Q: 'How is tenant data isolated?',
     faq4A: 'Every tenant workspace operates in its own isolated database and subdomain context with role-based access control and company-scoped record rules.',
   },
+  archive: {
+    showArchived: 'Show archived',
+    archivedBadge: 'Archived',
+    archive: 'Archive',
+    unarchive: 'Unarchive',
+    archivedBanner: 'This record is archived. It is hidden from lists and pickers; unarchive it to use it again.',
+    confirmTitle: 'Archive this record?',
+    confirmDescription: 'It will be hidden from lists and from pickers on other records. Existing links to it stay, and you can unarchive it later.',
+    saveFirst: 'Save your changes first',
+    archivedToast: 'Record archived',
+    unarchivedToast: 'Record unarchived',
+    failedTitle: 'Archive failed',
+  },
+
 } as const;
 
 export type I18nMessages = typeof enMessages;
