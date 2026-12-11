@@ -9,7 +9,7 @@
   ],
   "requires": {
     "packs": [
-      { "name": "th_product", "minVersion": "1.0.0" },
+      { "name": "th_product", "minVersion": "1.1.0" },
       { "name": "th_accounting", "minVersion": "1.1.0" },
       { "name": "th_inventory", "minVersion": "2.1.0" }
     ]

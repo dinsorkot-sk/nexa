@@ -253,7 +253,7 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     const salesPack = await packs.load('th_sales');
     await expect(
       packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), salesPack, { company: guardCompanyId! }),
-    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.1\.0, th_inventory >= 2\.1\.0; apply th_product, th_accounting, th_inventory first/i);
+    ).rejects.toThrow(/requires th_product >= 1\.1\.0, th_accounting >= 1\.1\.0, th_inventory >= 2\.1\.0; apply th_product, th_accounting, th_inventory first/i);
 
     const productPack = await packs.load('th_product');
     await packs.apply(guardHandle, async () => guardHandle.env({ uid: 1 }), productPack, { company: guardCompanyId! });
