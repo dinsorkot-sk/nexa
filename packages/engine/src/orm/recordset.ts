@@ -505,7 +505,7 @@ export class RecordsetImpl implements Recordset {
         const defaulted = await this.withDefaults(v);
         await recordGuards()?.beforeCreate(this.env, this.model, [v], [defaulted]);
         const values = await roundNamedPrecision(this.env, this.meta.fields, await this.roundMonetaryValues(await this.delegateValues(defaulted, true)));
-        await this.validateReferences(values);
+        await this.validateReferences(values, true);
         await this.validateCompanyLinks(values);
         await this.validateParentLink(values);
         const { columns, x2many, companyValues } = this.split(values, true);
@@ -1541,8 +1541,52 @@ export class RecordsetImpl implements Recordset {
     return out;
   }
 
+  /**
+   * A new or changed many2one must not point at an archived record (opted-in models only: `activeField` set). A value
+   * that is already stored passes, because the web form sends every field on save. A superuser and a server script
+   * (`allowArchivedLinks`, never settable from a request) copy links between existing records, so they are not checked.
+   */
+  private async validateArchivedLinks(vals: Vals, creating: boolean): Promise<void> {
+    if (this.env.su || this.env.context.allowArchivedLinks === true) return;
+    const byModel = new Map<string, { flag: string; table: string; links: [string, number][] }>();
+    for (const [name, value] of Object.entries(vals)) {
+      const field = this.meta.fields.get(name);
+      if (field?.type !== 'many2one' || field.delegated || !field.comodel || typeof value !== 'number') continue;
+      const target = this.env.registry.get(field.comodel);
+      const flag = target.def.activeField === undefined ? null : activeFieldOf(target);
+      if (!flag || !target.table) continue;
+      const entry = byModel.get(field.comodel) ?? { flag, table: target.table, links: [] };
+      entry.links.push([name, value]);
+      byModel.set(field.comodel, entry);
+    }
+    for (const [comodel, { flag, table, links }] of byModel) {
+      const archived = new Set((await sqlCall(() => this.env.db.query<{ id: number }>({
+        text: `SELECT id FROM "${table}" WHERE id = ANY($1) AND "${flag}" IS NOT TRUE`,
+        params: [[...new Set(links.map(([, id]) => id))]],
+      }))).map((row) => Number(row.id)));
+      for (const [name, id] of links) {
+        if (!archived.has(id)) continue;
+        // on write only a value that differs from the stored one is a new link
+        if (!creating) {
+          const changed = await sqlCall(() => this.env.db.query({
+            text: `SELECT 1 FROM "${this.table}" WHERE id = ANY($1) AND "${name}" IS DISTINCT FROM $2 LIMIT 1`,
+            params: [[...this.ids], id],
+          }));
+          if (!changed.length) continue;
+        }
+        let label = `${comodel} #${id}`;
+        try {
+          const [row] = await this.env.sudo().withContext({ activeTest: false }).model(comodel).browse([id]).read(['display_name']);
+          if (typeof row?.display_name === 'string' && row.display_name) label = row.display_name;
+        } catch { /* the id is enough when the name cannot be read */ }
+        throw new ValidationError(`'${label}' is archived; choose an active record or unarchive it.`);
+      }
+    }
+  }
+
   /** Reference targets must exist and be readable to the caller. */
-  private async validateReferences(vals: Vals): Promise<void> {
+  private async validateReferences(vals: Vals, creating = false): Promise<void> {
+    await this.validateArchivedLinks(vals, creating);
     for (const [name, value] of Object.entries(vals)) {
       const field = this.meta.fields.get(name);
       if (field?.type !== 'reference' || value === null || value === undefined || value === false) continue;

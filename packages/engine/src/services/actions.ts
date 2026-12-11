@@ -751,7 +751,13 @@ async function runScript(
   const live = (signal?: AbortSignal): void => {
     if (signal?.aborted) throw new ValidationError('Server action was aborted');
   };
-  const records = (name: string) => { knownModel(env, name); return env.model(name); };
+  // scripts are pack-authored and copy links between existing records (a delivery from confirmed lines): an archived
+  // target is allowed for them, while users and API callers stay guarded. The key is server-only, no request sets it.
+  const scriptEnv = env.withContext({ allowArchivedLinks: true });
+  const records = (name: string, activeTest?: boolean) => {
+    knownModel(env, name);
+    return (activeTest === false ? scriptEnv.withContext({ activeTest: false }) : scriptEnv).model(name);
+  };
   const bridge: SafeScriptBridge = {
     async search(name, domain, options, signal) {
       live(signal);
@@ -763,8 +769,9 @@ async function runScript(
       if (opts.offset !== undefined && (typeof opts.offset !== 'number' || !Number.isSafeInteger(opts.offset) || opts.offset < 0)) {
         throw new ValidationError('search offset must be a non-negative integer');
       }
+      if (opts.activeTest !== undefined && typeof opts.activeTest !== 'boolean') throw new ValidationError('search activeTest must be true or false');
       const limit = typeof opts.limit === 'number' ? opts.limit : remaining;
-      const rows = await records(name).searchRead((domain ?? []) as Domain, fields as string[], {
+      const rows = await records(name, opts.activeTest as boolean | undefined).searchRead((domain ?? []) as Domain, fields as string[], {
         limit, ...(opts.offset !== undefined ? { offset: opts.offset as number } : {}), ...(opts.order ? { order: opts.order as string } : {}),
       });
       live(signal);
