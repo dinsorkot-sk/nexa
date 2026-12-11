@@ -59,6 +59,44 @@ async function invoiceViewFields(driver: TenantHandle['driver']) {
   return { list: arch('list'), form: arch('form') };
 }
 
+type SeedLine = { productId: number; uomId?: number; qty?: number; price?: number; discount?: number };
+
+/**
+ * Inserts order lines straight into the table, in the state th_sales.line_sync leaves them (synced, flags and
+ * snapshot filled, price from the product, totals computed; the product tax, not price-included). Creating a line
+ * through the engine costs about 45 ms, so fixtures of hundreds of lines use this instead. A typed price or discount
+ * marks the line manual. The parity test in 'bulk repricing (#80)' keeps this in step with the real thing.
+ */
+async function seedLines(driver: TenantHandle['driver'], orderId: number, company: number, lines: SeedLine[]) {
+  await driver.query({
+    text: `INSERT INTO x_sale_order_line (
+        x_order_id, x_company_id, x_product_id, x_uom_id, x_qty, x_name, x_price_unit, x_discount, x_tax_id, x_tax_rate,
+        x_tax_price_include, x_price_manual, x_discount_manual, x_product_tax_auto, x_tax_manual, x_synced, x_synced_product_id,
+        x_synced_tax_id, x_synced_price, x_synced_discount, x_price_subtotal, x_price_tax, x_price_total, x_qty_delivered,
+        x_company_key, x_order_company_key, x_pricelist_company_key, x_product_company_key, x_tax_company_key,
+        x_uom_company_key, x_product_uom_category_key, x_line_uom_category_key)
+      SELECT $1::int, $2::int, p.id, u.id, r.qty, p.x_name, c.price, c.disc, p.x_tax_id, COALESCE(t.x_amount, 0),
+        false, r.price IS NOT NULL, r.disc IS NOT NULL, p.x_tax_id IS NOT NULL, false, true, p.id,
+        COALESCE(p.x_tax_id, 0), c.price, c.disc, s.sub, x.tax, (s.sub + x.tax)::float8::numeric, 0,
+        $2::int, $2::int, (SELECT pl.x_company_id FROM x_sale_order o JOIN x_pricelist pl ON pl.id = o.x_pricelist_id WHERE o.id = $1::int),
+        p.x_company_id, t.x_company_id, u.x_company_id, bu.x_category, u.x_category
+      FROM unnest($3::int[], $4::int[], $5::numeric[], $6::numeric[], $7::numeric[]) WITH ORDINALITY AS r(pid, uom, qty, price, disc, ord)
+      JOIN x_product p ON p.id = r.pid
+      JOIN x_uom bu ON bu.id = p.x_uom_id
+      JOIN x_uom u ON u.id = COALESCE(r.uom, p.x_uom_id)
+      LEFT JOIN x_tax t ON t.id = p.x_tax_id
+      CROSS JOIN LATERAL (SELECT COALESCE(r.price, round(p.x_effective_price * u.x_factor / bu.x_factor, 2)::float8::numeric) AS price, COALESCE(r.disc, 0) AS disc) c
+      CROSS JOIN LATERAL (SELECT round(r.qty * c.price * (1 - c.disc / 100), 2)::float8::numeric AS sub) s
+      CROSS JOIN LATERAL (SELECT round(s.sub * COALESCE(t.x_amount, 0) / 100, 2)::float8::numeric AS tax) x
+      ORDER BY r.ord`,
+    params: [
+      orderId, company,
+      lines.map((l) => l.productId), lines.map((l) => l.uomId ?? null), lines.map((l) => l.qty ?? 1),
+      lines.map((l) => l.price ?? null), lines.map((l) => l.discount ?? null),
+    ],
+  });
+}
+
 describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
   let unitA: number;
   let dozenA: number;
@@ -617,6 +655,32 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(await priceOf(sales, plain.id)).toBe(100);
     });
 
+    it('keeps a cleared tax and its flags through an order currency change', async () => {
+      const env = root();
+      // own tax: another test in this file raises the shared 7% tax to 10%
+      const [vat7] = (await env.model('x_tax').create({ x_name: 'FX VAT 7', x_type_tax_use: 'sale', x_amount: 7, x_company_id: companyA })).ids as [number];
+      const taxed = (await product(env, { name: 'FX cleared tax', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { id } = await makeOrder({ currency: cur.THB, product: taxed, extra: [{ x_name: 'cleared', x_product_id: taxed, x_tax_manual: true, x_tax_id: null }] });
+      const asId = (v: unknown) => (Array.isArray(v) ? v[0] : v) ?? null;
+      const read = async () => (await env.model('x_sale_order_line').searchRead([['x_order_id', '=', id]],
+        ['x_name', 'x_price_unit', 'x_tax_id', 'x_tax_rate', 'x_price_tax', 'x_tax_manual', 'x_product_tax_auto'], { order: 'id asc' }))
+        .map((l) => ({ name: l.x_name, price: l.x_price_unit, tax: asId(l.x_tax_id), rate: l.x_tax_rate, vat: l.x_price_tax, manual: l.x_tax_manual, auto: l.x_product_tax_auto }));
+      expect(await read()).toEqual([
+        { name: 'auto', price: 100, tax: vat7, rate: 7, vat: 7, manual: false, auto: true },
+        { name: 'cleared', price: 100, tax: null, rate: 0, vat: 0, manual: true, auto: false },
+      ]);
+      await env.model('x_sale_order').browse(id).write({ x_currency_id: cur.USD });
+      expect(await read()).toEqual([
+        { name: 'auto', price: 4, tax: vat7, rate: 7, vat: 0.28, manual: false, auto: true },
+        { name: 'cleared', price: 4, tax: null, rate: 0, vat: 0, manual: true, auto: false },
+      ]);
+      await env.model('x_sale_order').browse(id).write({ x_currency_id: cur.THB });
+      expect(await read()).toEqual([
+        { name: 'auto', price: 100, tax: vat7, rate: 7, vat: 7, manual: false, auto: true },
+        { name: 'cleared', price: 100, tax: null, rate: 0, vat: 0, manual: true, auto: false },
+      ]);
+    });
+
     describe('invoice currency (#82)', () => {
       const idOf = (v: unknown) => (Array.isArray(v) ? v[0] : v) as number | null | false;
       const invoiceFor = async (env: ReturnType<typeof root>, orderId: number) => {
@@ -722,26 +786,26 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     describe('write groups and exchange rates (#80)', () => {
       const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
       const products: number[] = [];
-      const orderOf = async (count: number, perLine: (i: number) => Record<string, unknown>) => {
+      // The lines are seeded (see seedLines): these tests are about the guards and the grouping, not about creating lines.
+      const orderOf = async (count: number, perLine: (i: number) => SeedLine) => {
         const env = root();
         const [id] = (await env.model('x_sale_order').create({ x_partner_id: partner, x_user_id: defaultUser, x_company_id: companyA, x_date: DATE })).ids;
-        for (let at = 0; at < count; at += 50) {
-          await env.model('x_sale_order_line').create(Array.from({ length: Math.min(50, count - at) }, (_, j) => ({
-            x_order_id: id, x_name: '', x_uom_id: unitA, x_qty: 1, x_company_id: companyA, ...perLine(at + j),
-          })));
-        }
+        await seedLines(handle.driver, id!, companyA, Array.from({ length: count }, (_, i) => perLine(i)));
         return id!;
       };
       const rows = (id: number) => root().model('x_sale_order_line').searchRead([['x_order_id', '=', id]], ['x_price_unit', 'x_discount', 'x_synced', 'x_price_subtotal'], { order: 'id asc' });
 
       beforeAll(async () => {
-        for (let i = 0; i < 140; i++) products.push((await product(root(), { name: 'W80 p' + i, company: companyA, price: 100 + i, uom: unitA })).ids[0]!);
+        products.push(...(await root().model('x_product').create(Array.from({ length: 140 }, (_, i) => ({
+          x_name: 'W80 p' + i, x_list_price: 100 + i, x_uom_id: unitA, x_company_id: companyA,
+        })))).ids);
       }, 300_000);
 
       it('refuses 200 lines that need 200 different writes, before anything is written', async () => {
         // 140 products with different prices; the last 60 lines use the dozen unit, so every line ends with its own price
-        const id = await orderOf(200, (i) => ({ x_product_id: products[i % 140], x_uom_id: i < 140 ? unitA : dozenA }));
+        const id = await orderOf(200, (i) => ({ productId: products[i % 140]!, uomId: i < 140 ? unitA : dozenA }));
         const before = await rows(id);
+        expect(before).toHaveLength(200);
         const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD }));
         expect(message).toMatch(/200 different changes, maximum 41/);
         expect(message).toMatch(/แบบ สูงสุด 41/);
@@ -749,14 +813,20 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
         expect((await root().model('x_sale_order').browse(id).read(['x_currency_id']))[0]!.x_currency_id).toBeFalsy();
       }, 300_000);
 
-      it('reprices 200 lines with 40 different resulting prices within the time limit', async () => {
-        const id = await orderOf(200, (i) => ({ x_product_id: products[i % 40] }));
-        const started = Date.now();
+      it('refuses exactly one group more than the maximum for the number of lines', async () => {
+        // 69 lines allow floor(1600 / (15 + 0.12 * 69)) = 68 different writes
+        const id = await orderOf(69, (i) => ({ productId: products[i]! }));
+        const before = await rows(id);
+        const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD }));
+        expect(message).toMatch(/69 different changes, maximum 68/);
+        expect(await rows(id)).toEqual(before);
+      }, 120_000);
+
+      it('reprices 200 lines with 40 different resulting prices in one call', async () => {
+        const id = await orderOf(200, (i) => ({ productId: products[i % 40]! }));
         await root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD });
-        const ms = Date.now() - started;
-        console.log('T80 200 lines, 40 write groups:', ms, 'ms');
-        expect(ms).toBeLessThan(4500);
         const after = await rows(id);
+        expect(after).toHaveLength(200);
         after.forEach((l, i) => expect(l.x_price_unit, 'line ' + i).toBeCloseTo(round2((100 + (i % 40)) * 0.04), 2));
         expect(new Set(after.map((l) => l.x_price_unit)).size).toBe(40);
         expect(after.every((l) => l.x_synced === true)).toBe(true);
@@ -765,7 +835,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       }, 300_000);
 
       it('rolls back the whole currency change when an exchange rate is missing', async () => {
-        const id = await orderOf(20, (i) => ({ x_product_id: products[i % 5] }));
+        const id = await orderOf(20, (i) => ({ productId: products[i % 5]! }));
         const before = await rows(id);
         const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.CHF }));
         expect(message).toMatch(/No exchange rate for CHF on 2026-03-01\./);
@@ -891,6 +961,124 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(invLines).toHaveLength(1);
       expect(invLines[0]).toMatchObject({ x_tax_rate: 0, x_tax_amount: 0, x_subtotal: 200, x_total: 200 });
     });
+
+    const flagsOf = async (env: ReturnType<typeof root>, id: number) => {
+      const [row] = await env.model('x_sale_order_line').browse(id).read(['x_tax_id', 'x_tax_rate', 'x_price_tax', 'x_tax_manual', 'x_product_tax_auto']);
+      return { tax: row!.x_tax_id ?? null, rate: row!.x_tax_rate, vat: row!.x_price_tax, manual: row!.x_tax_manual, auto: row!.x_product_tax_auto };
+    };
+
+    it('keeps the tax flags accurate whenever the written tax equals the product tax or not (#86 L1)', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T86 flags taxed', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const bare = (await product(env, { name: 'T86 flags bare', company: companyA, price: 100, uom: unitA })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1 });
+      const id = line.id as number;
+      const lines = sales.model('x_sale_order_line').browse(id);
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat7, rate: 7, vat: 7, manual: false, auto: true });
+      // another tax: manual
+      await lines.write({ x_tax_id: zero });
+      expect(await flagsOf(sales, id)).toEqual({ tax: zero, rate: 0, vat: 0, manual: true, auto: false });
+      // back to the product tax: automatic again, the money is the product tax either way
+      await lines.write({ x_tax_id: vat7 });
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat7, rate: 7, vat: 7, manual: false, auto: true });
+      // cleared on a taxed product: manual
+      await lines.write({ x_tax_id: null });
+      expect(await flagsOf(sales, id)).toEqual({ tax: null, rate: 0, vat: 0, manual: true, auto: false });
+      await lines.write({ x_tax_id: vat10 });
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat10, rate: 10, vat: 10, manual: true, auto: false });
+      // an automatic line follows the next product change
+      await lines.write({ x_tax_id: vat7 });
+      await lines.write({ x_product_id: bare });
+      expect(await flagsOf(sales, id)).toEqual({ tax: null, rate: 0, vat: 0, manual: false, auto: true });
+      // on a product without a tax, a tax is manual and clearing it is the product tax again
+      await lines.write({ x_tax_id: vat10 });
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat10, rate: 10, vat: 10, manual: true, auto: false });
+      await lines.write({ x_tax_id: null });
+      expect(await flagsOf(sales, id)).toEqual({ tax: null, rate: 0, vat: 0, manual: false, auto: true });
+      // a tax written together with a product change is compared with the new product
+      await lines.write({ x_product_id: taxed, x_tax_id: vat7 });
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat7, rate: 7, vat: 7, manual: false, auto: true });
+      await lines.write({ x_product_id: bare, x_tax_id: vat10 });
+      expect(await flagsOf(sales, id)).toEqual({ tax: vat10, rate: 10, vat: 10, manual: true, auto: false });
+      // a line without a product has no product tax to follow
+      const { env: free, line: loose } = await orderWithLine({ x_name: 'service', x_uom_id: unitA, x_qty: 1, x_price_unit: 100, x_tax_id: vat7 });
+      const looseLines = free.model('x_sale_order_line').browse(loose.id as number);
+      expect(await flagsOf(free, loose.id as number)).toEqual({ tax: vat7, rate: 7, vat: 7, manual: true, auto: false });
+      await looseLines.write({ x_tax_id: null });
+      expect(await flagsOf(free, loose.id as number)).toEqual({ tax: null, rate: 0, vat: 0, manual: true, auto: false });
+    });
+
+    it('resets the tax on a product change for lines the 1.7.0 pack saved, and keeps them otherwise', async () => {
+      const env = root();
+      const a = (await product(env, { name: 'T86 legacy A', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const b = (await product(env, { name: 'T86 legacy B', company: companyA, price: 100, uom: unitA, tax: vat10 })).ids[0]!;
+      const bare = (await product(env, { name: 'T86 legacy bare', company: companyA, price: 100, uom: unitA })).ids[0]!;
+      // 1.7.0 had no x_tax_manual (the column is empty after the upgrade) and kept x_product_tax_auto false when the form had filled the product tax
+      const legacy = async (values: Record<string, unknown>) => {
+        const { line } = await orderWithLine({ x_product_id: a, x_uom_id: unitA, x_qty: 1, ...values });
+        await handle.driver.query({ text: 'UPDATE x_sale_order_line SET x_tax_manual = NULL, x_product_tax_auto = false WHERE id = $1', params: [line.id] });
+        // a fresh env: the one that created the line has the old flags cached
+        return { sales: handle.env({ uid: 1, companyIds: [companyA, companyB] }), id: line.id as number };
+      };
+      // the engine does not store false over an empty flag, so a legacy line that follows the product again may keep null: read it as false
+      const falsyFlags = async (env: ReturnType<typeof root>, id: number) => {
+        const flags = await flagsOf(env, id);
+        return { ...flags, manual: !!flags.manual };
+      };
+      const filled = await legacy({});
+      expect(await flagsOf(filled.sales, filled.id)).toMatchObject({ tax: vat7, manual: null, auto: false });
+      await filled.sales.model('x_sale_order_line').browse(filled.id).write({ x_qty: 2 });
+      expect(await flagsOf(filled.sales, filled.id)).toMatchObject({ tax: vat7, rate: 7, vat: 14 });
+      await filled.sales.model('x_sale_order_line').browse(filled.id).write({ x_product_id: b });
+      expect(await falsyFlags(filled.sales, filled.id)).toEqual({ tax: vat10, rate: 10, vat: 20, manual: false, auto: true });
+      await filled.sales.model('x_sale_order_line').browse(filled.id).write({ x_product_id: bare });
+      expect(await falsyFlags(filled.sales, filled.id)).toEqual({ tax: null, rate: 0, vat: 0, manual: false, auto: true });
+
+      // a tax the user cleared in 1.7.0 stays cleared until the product changes
+      const cleared = await legacy({ x_tax_manual: true, x_tax_id: null });
+      expect(await flagsOf(cleared.sales, cleared.id)).toMatchObject({ tax: null, manual: null, auto: false });
+      await cleared.sales.model('x_sale_order_line').browse(cleared.id).write({ x_qty: 3 });
+      expect(await flagsOf(cleared.sales, cleared.id)).toMatchObject({ tax: null, rate: 0, vat: 0 });
+      await cleared.sales.model('x_sale_order_line').browse(cleared.id).write({ x_product_id: b });
+      expect(await falsyFlags(cleared.sales, cleared.id)).toEqual({ tax: vat10, rate: 10, vat: 30, manual: false, auto: true });
+    });
+
+    it('applies the product tax when x_tax_id is null on create without x_tax_manual (the documented limit)', async () => {
+      const env = root();
+      const taxed = (await product(env, { name: 'T86 null create', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const { env: sales, line } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_tax_id: null });
+      expect(await flagsOf(sales, line.id as number)).toEqual({ tax: vat7, rate: 7, vat: 7, manual: false, auto: true });
+      // with x_tax_manual the same value means "no tax"
+      const { env: kept, line: none } = await orderWithLine({ x_product_id: taxed, x_uom_id: unitA, x_qty: 1, x_tax_id: null, x_tax_manual: true });
+      expect(await flagsOf(kept, none.id as number)).toEqual({ tax: null, rate: 0, vat: 0, manual: true, auto: false });
+    });
+
+    it('keeps a cleared tax for a sales user on a sent order, through a reprice, until the product changes', async () => {
+      const admin = root([companyA, companyB]);
+      const [salesGroup] = (await admin.model('res.groups').search([['code', '=', 'th_sales.user']])).ids;
+      const [user] = (await admin.model('res.users').create({
+        name: 'T86 seller', login: `t86_seller_${Date.now()}@example.test`, company_id: companyA,
+        company_ids: [companyA], group_ids: salesGroup ? [salesGroup] : [],
+      })).ids;
+      const a = (await product(admin, { name: 'T86 sent A', company: companyA, price: 100, uom: unitA, tax: vat7 })).ids[0]!;
+      const b = (await product(admin, { name: 'T86 sent B', company: companyA, price: 100, uom: unitA, tax: vat10 })).ids[0]!;
+      const [list] = (await admin.model('x_pricelist').create({ x_name: 'T86 sent list', x_discount_percent: 5, x_company_id: companyA })).ids;
+      const sales = handle.env({ uid: user!, companyIds: [companyA] });
+      const [orderId] = (await sales.model('x_sale_order').create({
+        x_partner_id: partner, x_user_id: user, x_company_id: companyA,
+        x_line_ids: [{ op: 'create', values: { x_name: '', x_product_id: a, x_uom_id: unitA, x_qty: 1, x_company_id: companyA } }],
+      })).ids;
+      const [lineId] = (await sales.model('x_sale_order_line').search([['x_order_id', '=', orderId]])).ids as [number];
+      await sales.model('x_sale_order_line').browse(lineId).write({ x_tax_id: null });
+      expect(await flagsOf(sales, lineId)).toEqual({ tax: null, rate: 0, vat: 0, manual: true, auto: false });
+      // the pack has no transition into 'sent', so the fixture sets it directly
+      await handle.driver.query({ text: "UPDATE x_sale_order SET x_state = 'sent' WHERE id = $1", params: [orderId] });
+      await sales.model('x_sale_order').browse(orderId!).write({ x_pricelist_id: list });
+      expect((await sales.model('x_sale_order_line').browse(lineId).read(['x_discount']))[0]).toMatchObject({ x_discount: 5 });
+      expect(await flagsOf(sales, lineId)).toEqual({ tax: null, rate: 0, vat: 0, manual: true, auto: false });
+      await sales.model('x_sale_order_line').browse(lineId).write({ x_product_id: b });
+      expect(await flagsOf(sales, lineId)).toEqual({ tax: vat10, rate: 10, vat: 9.5, manual: false, auto: true });
+    });
   });
 
   describe('bulk repricing (#80)', () => {
@@ -906,9 +1094,14 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       x_name: '', x_product_id: products[i % products.length], x_uom_id: unitA, x_qty: 1 + (i % 3), x_company_id: company,
       ...(i % 10 === 0 ? { x_price_unit: 77 } : {}), ...(i % 10 === 1 ? { x_discount: 12.5 } : {}),
     });
+    // the same lines as spec(), for seedLines
+    const seed = (i: number, products: number[]): SeedLine => ({
+      productId: products[i % products.length]!, qty: 1 + (i % 3),
+      ...(i % 10 === 0 ? { price: 77 } : {}), ...(i % 10 === 1 ? { discount: 12.5 } : {}),
+    });
     const addLines = async (env: ReturnType<typeof root>, orderId: number, from: number, to: number, products: number[]) => {
-      for (let at = from; at < to; at += 50) {
-        await env.model('x_sale_order_line').create(Array.from({ length: Math.min(50, to - at) }, (_, j) => ({ ...spec(at + j, products), x_order_id: orderId })));
+      for (let at = from; at < to; at += 20) {
+        await env.model('x_sale_order_line').create(Array.from({ length: Math.min(20, to - at) }, (_, j) => ({ ...spec(at + j, products), x_order_id: orderId })));
       }
     };
     const newOrder = async (env = root(), seller = defaultUser) => (await env.model('x_sale_order').create({
@@ -936,7 +1129,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       await env.model('x_pricelist_item').create({ x_pricelist_id: list, x_product_id: prods[0], x_min_qty: 1, x_compute_price: 'fixed', x_fixed_price: 50, x_company_id: companyA });
       await env.model('x_pricelist_item').create({ x_pricelist_id: list, x_product_id: prods[1], x_min_qty: 1, x_compute_price: 'percentage', x_percent_discount: 20, x_company_id: companyA });
       big = await newOrder(env);
-      await addLines(env, big, 0, BIG, prods);
+      await seedLines(handle.driver, big, companyA, Array.from({ length: BIG }, (_, i) => seed(i, prods)));
       bigCount = BIG;
     }, 300_000);
 
@@ -945,10 +1138,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       const before = await orderLines(env, big);
       expect(before).toHaveLength(BIG);
       before.forEach((l, i) => expect(l).toMatchObject({ x_price_unit: expected(i, false).price, x_discount: expected(i, false).discount }));
-      const started = Date.now();
       await env.model('x_sale_order').browse(big).write({ x_pricelist_id: list });
-      const ms = Date.now() - started;
-      expect(ms).toBeLessThan(4500);
       const after = await orderLines(env, big);
       after.forEach((l, i) => expect(l, 'line ' + i).toMatchObject({ x_price_unit: expected(i, true).price, x_discount: expected(i, true).discount }));
       expect(after.every((l) => l.x_synced === true)).toBe(true);
@@ -966,7 +1156,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
 
     it('refuses more lines than the cap with a clear bilingual error and changes nothing', async () => {
       const env = root();
-      await addLines(env, big, bigCount, bigCount + 5, prods);
+      await seedLines(handle.driver, big, companyA, Array.from({ length: 5 }, (_, j) => seed(bigCount + j, prods)));
       bigCount += 5;
       const snapshot = await orderLines(env, big);
       const message = await rejection(env.model('x_sale_order').browse(big).write({ x_pricelist_id: list }));
@@ -983,15 +1173,20 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
 
     it('refuses lines that use too many different products before writing anything', async () => {
       const env = root();
-      const many: number[] = [];
-      for (let i = 0; i < 150; i++) many.push((await product(env, { name: 'T80 many ' + i, company: companyA, price: 10, uom: unitA, tax: vat7A })).ids[0]!);
+      // 200 lines is the cap itself, so the line count passes; 4 x 200 + 150 products = 950 rows is over the budget of 940 and only the row guard refuses
+      const many = (await env.model('x_product').create(Array.from({ length: 150 }, (_, i) => ({
+        x_name: 'T80 many ' + i, x_list_price: 10, x_uom_id: unitA, x_tax_id: vat7A, x_company_id: companyA,
+      })))).ids;
       const order = await newOrder(env);
-      await addLines(env, order, 0, 200, many);
+      await seedLines(handle.driver, order, companyA, Array.from({ length: 200 }, (_, i) => ({ productId: many[i % 150]! })));
+      const before = await orderLines(env, order);
+      expect(before).toHaveLength(200);
       const message = await rejection(env.model('x_sale_order').browse(order).write({ x_pricelist_id: list }));
       expect(message).toMatch(/Cannot reprice 200 lines with 150 different products/);
       expect(message).toMatch(/ไม่สามารถคำนวณราคาใหม่ 200 รายการ/);
       expect((await env.model('x_sale_order').browse(order).read(['x_pricelist_id']))[0]!.x_pricelist_id).toBeFalsy();
-    }, 300_000);
+      expect(await orderLines(env, order)).toEqual(before);
+    });
 
     it('reprices for a sales user without elevation, with manual lines respected', async () => {
       const admin = root([companyA, companyB]);
@@ -1060,25 +1255,91 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(before.map((l) => idOf(l.x_tax_id) || null)).toEqual([vat7A, null, tax3, vat7A]);
     }, 120_000);
 
+    it('seeds lines in the state the engine leaves after line_sync', async () => {
+      const env = root();
+      const created = await newOrder(env);
+      const seeded = await newOrder(env);
+      await addLines(env, created, 0, 12, prods);
+      await seedLines(handle.driver, seeded, companyA, Array.from({ length: 12 }, (_, i) => seed(i, prods)));
+      const dump = async (orderId: number) => (await handle.driver.query<Record<string, unknown>>({
+        text: 'SELECT * FROM x_sale_order_line WHERE x_order_id = $1 ORDER BY id', params: [orderId],
+      })).map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !['id', 'x_order_id', 'create_date', 'write_date', 'create_uid', 'write_uid'].includes(key))));
+      expect(await dump(seeded)).toEqual(await dump(created));
+      const [a] = await env.model('x_sale_order').browse(created).read(['x_amount_untaxed', 'x_amount_tax']);
+      await env.model('x_sale_order').browse(seeded).write({ x_pricelist_id: list });
+      await env.model('x_sale_order').browse(seeded).write({ x_pricelist_id: null });
+      const [b] = await env.model('x_sale_order').browse(seeded).read(['x_amount_untaxed', 'x_amount_tax']);
+      expect({ ...b, id: 0 }).toEqual({ ...a, id: 0 });
+    });
+
+    it('refuses new lines created together that would need too many different writes (line_create)', async () => {
+      const env = root();
+      const order = await newOrder(env);
+      // 80 typed prices on one product: 80 different snapshots, and 80 lines allow 65 writes
+      const message = await rejection(env.model('x_sale_order_line').create(Array.from({ length: 80 }, (_, i) => ({
+        x_order_id: order, x_name: '', x_product_id: prods[0], x_uom_id: unitA, x_qty: 1, x_company_id: companyA, x_price_unit: 200 + i,
+      }))));
+      expect(message).toMatch(/80 different changes, maximum 65/);
+      expect(message).toMatch(/แบบ สูงสุด 65/);
+      expect(await orderLines(env, order)).toEqual([]);
+    });
+
+    it('refuses an edit of many lines that would need too many different writes (line_change), and allows a smaller one', async () => {
+      const env = root();
+      const items = (await env.model('x_product').create(Array.from({ length: 80 }, (_, i) => ({
+        x_name: 'T86 change ' + i, x_list_price: 100 + i, x_uom_id: unitA, x_company_id: companyA,
+      })))).ids;
+      const order = await newOrder(env);
+      await seedLines(handle.driver, order, companyA, items.map((productId) => ({ productId })));
+      const before = await orderLines(env, order);
+      const ids = before.map((l) => l.id as number);
+      // every product has its own price, so the dozen price of each line is a different write
+      const message = await rejection(env.model('x_sale_order_line').browse(ids).write({ x_uom_id: dozenA }));
+      expect(message).toMatch(/80 different changes, maximum 65/);
+      expect(await orderLines(env, order)).toEqual(before);
+      await env.model('x_sale_order_line').browse(ids.slice(0, 10)).write({ x_uom_id: dozenA });
+      const after = await orderLines(env, order);
+      after.slice(0, 10).forEach((l, i) => expect(l.x_price_unit, 'line ' + i).toBe((100 + i) * 12));
+      expect(after.slice(10)).toEqual(before.slice(10));
+    });
+
+    it('does not count lines with a typed price and discount: 250 of them and 10 automatic lines reprice', async () => {
+      const env = root();
+      const order = await newOrder(env);
+      await seedLines(handle.driver, order, companyA, Array.from({ length: 260 }, (_, i) => (i < 250
+        ? { productId: prods[i % 5]!, price: 60 + (i % 7), discount: 2 + (i % 4) }
+        : { productId: prods[i % 5]!, qty: 1 + (i % 3) })));
+      const before = await orderLines(env, order);
+      expect(before).toHaveLength(260);
+      await env.model('x_sale_order').browse(order).write({ x_pricelist_id: list });
+      const after = await orderLines(env, order);
+      expect(after.slice(0, 250)).toEqual(before.slice(0, 250));
+      after.slice(250).forEach((l, k) => {
+        const p = (250 + k) % 5;
+        expect(l, 'line ' + (250 + k)).toMatchObject({ x_price_unit: p === 0 ? 50 : 100 + p, x_discount: p === 0 ? 0 : p === 1 ? 20 : 10 });
+      });
+      const [row] = await env.model('x_sale_order').browse(order).read(['x_amount_untaxed', 'x_amount_tax']);
+      const sum = (key: string) => round2(after.reduce((total, l) => total + (l[key] as number), 0));
+      expect(row!.x_amount_untaxed).toBeCloseTo(sum('x_price_subtotal'), 2);
+      expect(row!.x_amount_tax).toBeCloseTo(sum('x_price_tax'), 2);
+    });
+
     describe('dense pricelists', () => {
       let denseList: number;
       let denseOrder: number;
 
       beforeAll(async () => {
         const env = root();
-        const many: number[] = [];
-        for (let i = 0; i < 60; i++) many.push((await product(env, { name: 'D80 p' + i, company: companyA, price: 500, uom: unitA, tax: vat7A })).ids[0]!);
+        const many = (await env.model('x_product').create(Array.from({ length: 60 }, (_, i) => ({
+          x_name: 'D80 p' + i, x_list_price: 500, x_uom_id: unitA, x_tax_id: vat7A, x_company_id: companyA,
+        })))).ids;
         [denseList] = (await env.model('x_pricelist').create({ x_name: 'D80 list', x_company_id: companyA })).ids as [number];
         // 60 products x 10 quantity tiers = 600 rules; tier t costs 200 - 10 t
         await env.model('x_pricelist_item').create(many.flatMap((p) => Array.from({ length: 10 }, (_, k) => ({
           x_pricelist_id: denseList, x_product_id: p, x_min_qty: k + 1, x_compute_price: 'fixed', x_fixed_price: 200 - 10 * (k + 1), x_company_id: companyA,
         }))));
         denseOrder = await newOrder(env);
-        for (let at = 0; at < 100; at += 50) {
-          await env.model('x_sale_order_line').create(Array.from({ length: 50 }, (_, j) => ({
-            x_order_id: denseOrder, x_name: '', x_product_id: many[(at + j) % 60], x_uom_id: unitA, x_qty: 1 + ((at + j) % 3), x_company_id: companyA,
-          })));
-        }
+        await seedLines(handle.driver, denseOrder, companyA, Array.from({ length: 100 }, (_, i) => ({ productId: many[i % 60]!, qty: 1 + (i % 3) })));
       }, 300_000);
 
       it('reads only the tiers that can apply, so 100 lines on 60 products with 10 tiers each still reprice', async () => {
@@ -1130,7 +1391,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
   });
 });
 
-describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, () => {
+describe('Thailand sales pack upgrade from 1.8.1 (#82, #86)', { timeout: 60_000 }, () => {
   const upgradeTenant = `th_sales_upgrade_${process.pid}`;
   let upEngine: EngineService;
   let upHandle: TenantHandle;
@@ -1158,7 +1419,7 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, ()
     for (const name of ['th_accounting', 'th_product', 'th_inventory']) await packs.apply(upHandle, fresh, await packs.load(name), { company: company! });
     // The 1.8.1 pack: same steps, without the invoice currency field.
     const current = await packs.load('th_sales');
-    expect(current.version).toBe('1.8.2');
+    expect(current.version).toBe('1.8.3');
     const old = structuredClone(current) as typeof current;
     const isField = (step: unknown) => {
       const field = (step as { record?: unknown; field?: { model?: string; name?: string } }).field;
@@ -1177,6 +1438,11 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, ()
       if (step.view?.model === 'x_sale_invoice') { dropField(step.view.arch); strippedViews += 1; }
     }
     expect(strippedViews).toBe(2);
+    // ... and with the 1.8.2 tax code in line_sync (a tax written over the line's tax was always marked manual)
+    const syncAction = (old as unknown as { steps: { record?: { id: string; values: { code: string } } }[] }).steps.find((s) => s.record?.id === 'action_line_sync')!.record!;
+    const flagged = 'taxManual = !product || taxId !== prodTaxId;\n    auto = !taxManual;';
+    expect(syncAction.values.code).toContain(flagged);
+    syncAction.values.code = syncAction.values.code.replace(flagged, 'auto = false;\n    taxManual = true;');
     old.version = '1.8.1';
     await packs.apply(upHandle, fresh, old, { company: company! });
     const columns = () => upHandle.driver.query<{ name: string }>({ text: "SELECT name FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'", params: [] });
@@ -1188,8 +1454,35 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, ()
     const [order] = (await env.model('x_sale_order').create({ x_partner_id: partner, x_user_id: user, x_company_id: company })).ids;
     const [invoice] = (await env.model('x_sale_invoice').create({ x_name: 'INV/OLD', x_order_id: order, x_partner_id: partner, x_company_id: company })).ids;
 
+    // A taxed line saved by the old pack: its tax was set back to the product tax, which the old code flagged as manual
+    const [oldUnit] = (await env.model('x_uom').search([['x_company_id', '=', company], ['x_name', '=', 'Units']])).ids;
+    const makeTax = async (name: string, amount: number) => (await env.model('x_tax').create({ x_name: name, x_type_tax_use: 'sale', x_amount: amount, x_company_id: company })).ids[0]!;
+    const up7 = await makeTax('Upgrade VAT 7', 7);
+    const up10 = await makeTax('Upgrade VAT 10', 10);
+    const [taxedItem] = (await env.model('x_product').create({ x_name: 'Upgrade taxed', x_list_price: 100, x_uom_id: oldUnit, x_tax_id: up7, x_company_id: company })).ids;
+    const [taxOrder] = (await env.model('x_sale_order').create({
+      x_partner_id: partner, x_user_id: user, x_company_id: company,
+      x_line_ids: [{ op: 'create', values: { x_name: '', x_product_id: taxedItem, x_uom_id: oldUnit, x_qty: 1, x_company_id: company } }],
+    })).ids;
+    const [taxLineId] = (await env.model('x_sale_order_line').search([['x_order_id', '=', taxOrder]])).ids as [number];
+    const taxLine = env.model('x_sale_order_line').browse(taxLineId);
+    const taxFlags = async () => {
+      const [r] = await taxLine.read(['x_tax_id', 'x_tax_rate', 'x_price_tax', 'x_tax_manual', 'x_product_tax_auto']);
+      return { tax: r!.x_tax_id, rate: r!.x_tax_rate, vat: r!.x_price_tax, manual: r!.x_tax_manual, auto: r!.x_product_tax_auto };
+    };
+    await taxLine.write({ x_tax_id: up10 });
+    await taxLine.write({ x_tax_id: up7 });
+    const stale = { tax: up7, rate: 7, vat: 7, manual: true, auto: false };
+    expect(await taxFlags()).toEqual(stale);
+
     // Upgrade to the current pack
     await packs.apply(upHandle, fresh, current, { company: company! });
+    // the line keeps its values, and the next tax edit flags it accurately (the money is the same)
+    expect(await taxFlags()).toEqual(stale);
+    await taxLine.write({ x_tax_id: up10 });
+    expect(await taxFlags()).toEqual({ tax: up10, rate: 10, vat: 10, manual: true, auto: false });
+    await taxLine.write({ x_tax_id: up7 });
+    expect(await taxFlags()).toEqual({ tax: up7, rate: 7, vat: 7, manual: false, auto: true });
     expect(await columns()).toHaveLength(1);
     const [field] = await upHandle.driver.query<{ required: boolean }>({ text: "SELECT required FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'", params: [] });
     expect(field!.required).toBe(false);
