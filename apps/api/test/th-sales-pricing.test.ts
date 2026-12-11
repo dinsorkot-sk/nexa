@@ -597,6 +597,110 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       expect(await priceOf(sales, plain.id)).toBe(100);
     });
 
+    describe('invoice currency (#82)', () => {
+      const idOf = (v: unknown) => (Array.isArray(v) ? v[0] : v) as number | null | false;
+      const invoiceFor = async (env: ReturnType<typeof root>, orderId: number) => {
+        const actions = new ServerActionService(env);
+        await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [orderId] });
+        await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [orderId] });
+        const [order] = await env.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
+        const invoiceId = idOf(order!.x_invoice_id) as number;
+        expect(invoiceId).toBeGreaterThan(0);
+        const [invoice] = await env.model('x_sale_invoice').browse(invoiceId).read(['x_currency_id', 'x_amount_total']);
+        return { invoiceId, currency: idOf(invoice!.x_currency_id) || null, total: invoice!.x_amount_total };
+      };
+
+      it('copies an explicit foreign order currency, even when the pricelist has another one', async () => {
+        const env = root();
+        const [p] = (await product(env, { name: 'INV fx order', company: companyA, price: 100, uom: unitA })).ids;
+        const thbList = await listOf('INV THB list', cur.THB!);
+        const usd = await invoiceFor(env, (await makeOrder({ currency: cur.USD, pricelist: thbList, product: p! })).id);
+        expect(usd.currency).toBe(cur.USD);
+        expect(usd.total).toBe(4); // THB 100 quoted in USD: the invoice amount is a USD amount
+        const jpy = await invoiceFor(env, (await makeOrder({ currency: cur.JPY, product: p! })).id);
+        expect(jpy.currency).toBe(cur.JPY);
+      });
+
+      it('falls back to the pricelist currency, then to the company currency', async () => {
+        const env = root();
+        const [p] = (await product(env, { name: 'INV fx fallback', company: companyA, price: 100, uom: unitA })).ids;
+        const usdList = await listOf('INV USD list', cur.USD!);
+        const fromList = await invoiceFor(env, (await makeOrder({ pricelist: usdList, product: p! })).id);
+        expect(fromList.currency).toBe(cur.USD);
+        const thbList = await listOf('INV THB list 2', cur.THB!);
+        expect((await invoiceFor(env, (await makeOrder({ pricelist: thbList, product: p! })).id)).currency).toBe(cur.THB);
+        // domestic order, no currency and no pricelist: the company currency (THB)
+        const domestic = await invoiceFor(env, (await makeOrder({ product: p! })).id);
+        expect(domestic.currency).toBe(cur.THB);
+        expect(domestic.total).toBe(100);
+        // an explicit THB order wins over a USD pricelist
+        expect((await invoiceFor(env, (await makeOrder({ currency: cur.THB, pricelist: usdList, product: p! })).id)).currency).toBe(cur.THB);
+      });
+
+      it('leaves the currency empty when nothing can be resolved', async () => {
+        const env = root();
+        const [p] = (await product(env, { name: 'INV none', company: companyA, price: 10, uom: unitA })).ids;
+        const { id } = await makeOrder({ product: p! });
+        await env.model('res.company').browse(companyA).write({ currency_id: false });
+        try {
+          expect((await invoiceFor(env, id)).currency).toBeNull();
+        } finally {
+          await env.model('res.company').browse(companyA).write({ currency_id: cur.THB });
+        }
+      });
+
+      it('works for a sales user without elevation and the currency is locked after create', async () => {
+        const admin = root([companyA, companyB]);
+        const [salesGroup] = (await admin.model('res.groups').search([['code', '=', 'th_sales.user']])).ids;
+        const [user] = (await admin.model('res.users').create({
+          name: 'INV seller', login: `inv_seller_${Date.now()}@example.test`, company_id: companyA,
+          company_ids: [companyA], group_ids: salesGroup ? [salesGroup] : [],
+        })).ids;
+        const [p] = (await product(admin, { name: 'INV seller product', company: companyA, price: 100, uom: unitA })).ids;
+        const usdList = await listOf('INV seller USD', cur.USD!);
+        const sales = handle.env({ uid: user!, companyIds: [companyA] });
+        const byOrder = await invoiceFor(sales, (await makeOrder({ env: sales, seller: user, currency: cur.USD, product: p! })).id);
+        expect(byOrder.currency).toBe(cur.USD);
+        const byList = await invoiceFor(sales, (await makeOrder({ env: sales, seller: user, pricelist: usdList, product: p! })).id);
+        expect(byList.currency).toBe(cur.USD);
+        const byCompany = await invoiceFor(sales, (await makeOrder({ env: sales, seller: user, product: p! })).id);
+        expect(byCompany.currency).toBe(cur.THB);
+        // no FX repricing on invoices: the currency cannot be changed afterwards, by the seller
+        const reason = (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
+        expect(await reason(sales.model('x_sale_invoice').browse(byOrder.invoiceId).write({ x_currency_id: cur.JPY }))).toMatch(/lock|read-only|frozen|not allowed/i);
+        expect(idOf((await admin.model('x_sale_invoice').browse(byOrder.invoiceId).read(['x_currency_id']))[0]!.x_currency_id)).toBe(cur.USD);
+      });
+
+      it('shows the currency in the invoice list and form', async () => {
+        const rows = await handle.driver.query<{ xml_id: string; type: string; arch: unknown }>({
+          text: "SELECT xml_id, type, arch FROM nx_view WHERE module = 'pack_th_sales' AND model = 'x_sale_invoice' AND type IN ('list', 'form')",
+          params: [],
+        });
+        const fieldNames = (node: any): string[] => [
+          ...(node?.tag === 'field' ? [node.attrs?.name as string] : []),
+          ...((node?.children ?? []) as unknown[]).flatMap(fieldNames),
+        ];
+        const arch = (type: string) => {
+          const row = rows.find((r) => r.type === type)!;
+          return fieldNames(typeof row.arch === 'string' ? JSON.parse(row.arch) : row.arch);
+        };
+        const list = arch('list');
+        expect(list).toContain('x_currency_id');
+        expect(list.indexOf('x_currency_id')).toBe(list.indexOf('x_amount_total') + 1);
+        const form = arch('form');
+        expect(form).toContain('x_currency_id');
+        expect(form.indexOf('x_currency_id')).toBe(form.indexOf('x_company_id') - 1);
+      });
+
+      it('adds an optional currency field', async () => {
+        const [field] = await handle.driver.query<{ required: boolean; comodel: string }>({
+          text: "SELECT required, comodel FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'",
+          params: [],
+        });
+        expect(field).toMatchObject({ required: false, comodel: 'res.currency' });
+      });
+    });
+
     describe('write groups and exchange rates (#80)', () => {
       const rejection = async (promise: Promise<unknown>) => promise.then(() => 'accepted', (err: unknown) => (err as Error).message);
       const products: number[] = [];
@@ -1006,4 +1110,76 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       }
     });
   });
+});
+
+describe('Thailand sales pack upgrade from 1.8.1 (#82)', { timeout: 60_000 }, () => {
+  const upgradeTenant = `th_sales_upgrade_${process.pid}`;
+  let upEngine: EngineService;
+  let upHandle: TenantHandle;
+
+  beforeAll(async () => {
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('NEXA_DB', 'pglite');
+    vi.stubEnv('NEXA_DATA_DIR', ':memory:');
+    vi.stubEnv('NEXA_TENANTS', upgradeTenant);
+    vi.stubEnv('NEXA_MODULES', 'base');
+    upEngine = new EngineService();
+    upHandle = await upEngine.tenant(upgradeTenant);
+  }, 120_000);
+
+  afterAll(async () => {
+    await upEngine?.onApplicationShutdown();
+    vi.unstubAllEnvs();
+  });
+
+  it('adds the nullable currency column to a tenant at 1.8.1 and keeps its invoices valid', async () => {
+    const env = upHandle.env({ uid: 1 });
+    const [company] = (await env.model('res.company').search([], { limit: 1, order: 'id' })).ids;
+    const packs = new PacksService();
+    const fresh = async () => upHandle.env({ uid: 1 });
+    for (const name of ['th_accounting', 'th_product', 'th_inventory']) await packs.apply(upHandle, fresh, await packs.load(name), { company: company! });
+    // The 1.8.1 pack: same steps, without the invoice currency field.
+    const current = await packs.load('th_sales');
+    expect(current.version).toBe('1.8.2');
+    const old = structuredClone(current) as typeof current;
+    const isField = (step: unknown) => {
+      const field = (step as { record?: unknown; field?: { model?: string; name?: string } }).field;
+      return field?.model === 'x_sale_invoice' && field.name === 'x_currency_id';
+    };
+    const steps = (old as unknown as { steps: unknown[] }).steps;
+    expect(steps.filter(isField)).toHaveLength(1);
+    (old as unknown as { steps: unknown[] }).steps = steps.filter((step) => !isField(step));
+    // ... and without the field in the two invoice views
+    const dropField = (node: { tag?: string; attrs?: { name?: string }; children?: unknown[] }): void => {
+      node.children = (node.children ?? []).filter((c) => !((c as { tag?: string; attrs?: { name?: string } }).tag === 'field' && (c as { attrs?: { name?: string } }).attrs?.name === 'x_currency_id'));
+      for (const child of node.children) dropField(child as never);
+    };
+    let strippedViews = 0;
+    for (const step of (old as unknown as { steps: { view?: { id: string; model: string; arch: never } }[] }).steps) {
+      if (step.view?.model === 'x_sale_invoice') { dropField(step.view.arch); strippedViews += 1; }
+    }
+    expect(strippedViews).toBe(2);
+    old.version = '1.8.1';
+    await packs.apply(upHandle, fresh, old, { company: company! });
+    const columns = () => upHandle.driver.query<{ name: string }>({ text: "SELECT name FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'", params: [] });
+    expect(await columns()).toHaveLength(0);
+
+    // An invoice that exists before the upgrade
+    const [partner] = (await env.model('res.partner').create({ name: 'Upgrade buyer' })).ids;
+    const [user] = (await env.model('res.users').search([], { limit: 1 })).ids;
+    const [order] = (await env.model('x_sale_order').create({ x_partner_id: partner, x_user_id: user, x_company_id: company })).ids;
+    const [invoice] = (await env.model('x_sale_invoice').create({ x_name: 'INV/OLD', x_order_id: order, x_partner_id: partner, x_company_id: company })).ids;
+
+    // Upgrade to the current pack
+    await packs.apply(upHandle, fresh, current, { company: company! });
+    expect(await columns()).toHaveLength(1);
+    const [field] = await upHandle.driver.query<{ required: boolean }>({ text: "SELECT required FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'", params: [] });
+    expect(field!.required).toBe(false);
+    const [row] = await env.model('x_sale_invoice').browse(invoice!).read(['x_name', 'x_currency_id']);
+    expect(row).toMatchObject({ x_name: 'INV/OLD' });
+    expect(row!.x_currency_id).toBeFalsy();
+    // the old row is still valid: it can still be edited without a currency
+    await env.model('x_sale_invoice').browse(invoice!).write({ x_name: 'INV/OLD-2' });
+    expect((await env.model('x_sale_invoice').browse(invoice!).read(['x_name']))[0]).toMatchObject({ x_name: 'INV/OLD-2' });
+  }, 240_000);
 });

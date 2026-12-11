@@ -620,7 +620,7 @@ describe('PacksService batched schema runs (#57)', { timeout: 120_000 }, () => {
       'Pack th_product steps 1-42',
       'Pack th_inventory steps 3-113',
       'Pack th_sales steps 3-72',
-      'Pack th_sales steps 127-188',
+      'Pack th_sales steps 127-189',
       'Live metadata change',
       'Pack th_crm steps 2-42',
       'Pack th_purchasing steps 3-88',
