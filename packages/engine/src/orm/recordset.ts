@@ -494,6 +494,7 @@ export class RecordsetImpl implements Recordset {
         await this.lockHierarchy();
       }
       const ids: number[] = [];
+      const archivedLinks = await this.prefetchArchivedLinks(list);
       for (const v of list) {
         if ([...(this.meta.companyDependentFields?.keys() ?? [])].some((name) => Object.hasOwn(this.env.context, 'default_' + name))) {
           throw new ValidationError('Request context cannot set defaults for company-dependent fields; supply explicit values');
@@ -505,7 +506,7 @@ export class RecordsetImpl implements Recordset {
         const defaulted = await this.withDefaults(v);
         await recordGuards()?.beforeCreate(this.env, this.model, [v], [defaulted]);
         const values = await roundNamedPrecision(this.env, this.meta.fields, await this.roundMonetaryValues(await this.delegateValues(defaulted, true)));
-        await this.validateReferences(values, true);
+        await this.validateReferences(values, true, archivedLinks);
         await this.validateCompanyLinks(values);
         await this.validateParentLink(values);
         const { columns, x2many, companyValues } = this.split(values, true);
@@ -1545,13 +1546,15 @@ export class RecordsetImpl implements Recordset {
    * A new or changed many2one must not point at an archived record (opted-in models only: `activeField` set). A value
    * that is already stored passes, because the web form sends every field on save. A superuser and a server script
    * (`allowArchivedLinks`, never settable from a request) copy links between existing records, so they are not checked.
+   * Only stored columns are checked: a non-stored related/computed many2one has no column of its own to point anywhere.
+   * Not checked either: company-dependent many2one fields, and nothing locks the target row, so an archive that lands
+   * between this check and the write can still be linked (accepted, see the design note of #52).
    */
-  private async validateArchivedLinks(vals: Vals, creating: boolean): Promise<void> {
-    if (this.env.su || this.env.context.allowArchivedLinks === true) return;
+  private archivedLinkEntries(vals: Vals): Map<string, { flag: string; table: string; links: [string, number][] }> {
     const byModel = new Map<string, { flag: string; table: string; links: [string, number][] }>();
     for (const [name, value] of Object.entries(vals)) {
       const field = this.meta.fields.get(name);
-      if (field?.type !== 'many2one' || field.delegated || !field.comodel || typeof value !== 'number') continue;
+      if (field?.type !== 'many2one' || !isColumn(field) || !field.comodel || typeof value !== 'number') continue;
       const target = this.env.registry.get(field.comodel);
       const flag = target.def.activeField === undefined ? null : activeFieldOf(target);
       if (!flag || !target.table) continue;
@@ -1559,11 +1562,48 @@ export class RecordsetImpl implements Recordset {
       entry.links.push([name, value]);
       byModel.set(field.comodel, entry);
     }
-    for (const [comodel, { flag, table, links }] of byModel) {
-      const archived = new Set((await sqlCall(() => this.env.db.query<{ id: number }>({
+    return byModel;
+  }
+
+  /** Which of `ids` are archived in `comodel`: ids not seen yet by this call are looked up together in one query. */
+  private async archivedAmong(
+    comodel: string, flag: string, table: string, ids: Iterable<number>, cache: ArchivedLinkCache,
+  ): Promise<ReadonlySet<number>> {
+    const seen = cache.get(comodel) ?? { checked: new Set<number>(), archived: new Set<number>() };
+    cache.set(comodel, seen);
+    const missing = [...new Set(ids)].filter((id) => !seen.checked.has(id));
+    if (missing.length) {
+      const rows = await sqlCall(() => this.env.db.query<{ id: number }>({
         text: `SELECT id FROM "${table}" WHERE id = ANY($1) AND "${flag}" IS NOT TRUE`,
-        params: [[...new Set(links.map(([, id]) => id))]],
-      }))).map((row) => Number(row.id)));
+        params: [missing],
+      }));
+      for (const row of rows) seen.archived.add(Number(row.id));
+      for (const id of missing) seen.checked.add(id);
+    }
+    return seen.archived;
+  }
+
+  /** Looks up the archived state of every explicit link of a batch create at once: one query per comodel, not one per row. */
+  private async prefetchArchivedLinks(rows: Vals[]): Promise<ArchivedLinkCache> {
+    const cache: ArchivedLinkCache = new Map();
+    if (this.env.su || this.env.context.allowArchivedLinks === true) return cache;
+    const byModel = new Map<string, { flag: string; table: string; ids: Set<number> }>();
+    for (const row of rows) {
+      for (const [comodel, { flag, table, links }] of this.archivedLinkEntries(row)) {
+        const entry = byModel.get(comodel) ?? { flag, table, ids: new Set<number>() };
+        // an id that cannot be a row id is left for the row's own check, which reports it as before
+        for (const [, id] of links) if (Number.isSafeInteger(id) && id > 0) entry.ids.add(id);
+        byModel.set(comodel, entry);
+      }
+    }
+    for (const [comodel, { flag, table, ids }] of byModel) await this.archivedAmong(comodel, flag, table, ids, cache);
+    return cache;
+  }
+
+  private async validateArchivedLinks(vals: Vals, creating: boolean, cache: ArchivedLinkCache): Promise<void> {
+    if (this.env.su || this.env.context.allowArchivedLinks === true) return;
+    for (const [comodel, { flag, table, links }] of this.archivedLinkEntries(vals)) {
+      const archived = await this.archivedAmong(comodel, flag, table, links.map(([, id]) => id), cache);
       for (const [name, id] of links) {
         if (!archived.has(id)) continue;
         // on write only a value that differs from the stored one is a new link
@@ -1574,19 +1614,22 @@ export class RecordsetImpl implements Recordset {
           }));
           if (!changed.length) continue;
         }
+        // the name is read as the caller: a user who cannot read the record (access rights, record rules) learns no name
         let label = `${comodel} #${id}`;
         try {
-          const [row] = await this.env.sudo().withContext({ activeTest: false }).model(comodel).browse([id]).read(['display_name']);
+          const [row] = await this.env.withContext({ activeTest: false }).model(comodel).browse([id]).read(['display_name']);
           if (typeof row?.display_name === 'string' && row.display_name) label = row.display_name;
-        } catch { /* the id is enough when the name cannot be read */ }
+        } catch (err) {
+          if (!(err instanceof EngineError)) throw err;
+        }
         throw new ValidationError(`'${label}' is archived; choose an active record or unarchive it.`);
       }
     }
   }
 
   /** Reference targets must exist and be readable to the caller. */
-  private async validateReferences(vals: Vals, creating = false): Promise<void> {
-    await this.validateArchivedLinks(vals, creating);
+  private async validateReferences(vals: Vals, creating = false, archivedLinks: ArchivedLinkCache = new Map()): Promise<void> {
+    await this.validateArchivedLinks(vals, creating, archivedLinks);
     for (const [name, value] of Object.entries(vals)) {
       const field = this.meta.fields.get(name);
       if (field?.type !== 'reference' || value === null || value === undefined || value === false) continue;
@@ -1636,6 +1679,9 @@ export class RecordsetImpl implements Recordset {
     return { columns, x2many, companyValues };
   }
 }
+
+/** Archived-record lookups of one create call: the ids already checked per comodel, and which of them are archived. */
+type ArchivedLinkCache = Map<string, { checked: Set<number>; archived: Set<number> }>;
 
 /** Code constraints on fields changed by recomputation (possibly on other records/models). */
 async function validateRecomputed(env: EnvImpl, done: Todo): Promise<void> {
