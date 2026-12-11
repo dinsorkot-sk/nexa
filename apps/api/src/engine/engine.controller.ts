@@ -244,8 +244,8 @@ const studioView = z.object({
 type StudioViewRequest = z.infer<typeof studioView>;
 type DraftSnapshot = NonNullable<Awaited<ReturnType<MetadataStore['getRevision']>>>['snapshot'];
 
-/** Resolve draft fields and relations without swapping the tenant's live registry. */
-async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot): Promise<Registry> {
+/** Resolve draft fields and relations without swapping the tenant's live registry. Exported for its test. */
+export async function studioDraftRegistry(handle: TenantHandle, snapshot: DraftSnapshot): Promise<Registry> {
   const fields = new Map<string, Record<string, FieldDef>>();
   for (const field of snapshot.fields) {
     const modelFields = fields.get(field.model) ?? {};
@@ -604,7 +604,7 @@ export class EngineController {
     return { packs: await this.packs.list() };
   }
 
-  /** Export the tenant's custom Studio models, fields, recName, and custom views as a Starter Pack JSON. */
+  /** Export the tenant's custom Studio models, fields, recName, activeField, and custom views as a Starter Pack JSON. */
   @Get('packs/export')
   async exportPack(@CallerParam() c: Caller) {
     const { env, handle } = await this.studio(c);
@@ -677,9 +677,13 @@ export class EngineController {
     }
 
     for (const m of customModels) {
-      if (m.activeField && m.activeField.startsWith('x_')) {
-        steps.push({ activeField: { model: m.name, field: m.activeField } });
-      }
+      if (!m.activeField || !m.activeField.startsWith('x_')) continue;
+      // Studio lets a flag exist that the pack step refuses (no default true, readonly, or restricted writeGroups). Such a flag is
+      // left out (its model and field steps stay), so the exported pack still applies; the importing tenant has no archive there.
+      const flag = m.fields[m.activeField];
+      const applicable = flag !== undefined && flag.type === 'boolean' && flag.store !== false && !flag.computeExpr && !flag.companyDependent &&
+        flag.default === true && !flag.readonly && !flag.writeGroups?.length;
+      if (applicable) steps.push({ activeField: { model: m.name, field: m.activeField } });
     }
 
     const hasViewTable = await handle.driver.query<{ exists: boolean }>({

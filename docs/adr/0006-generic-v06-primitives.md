@@ -65,6 +65,11 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
     stored boolean with `default: true`. Turning the flag on for a model that already has rows
     sets NULL to TRUE (rows that hold false stay archived); the same backfill runs when a draft that
     switches the flag on is published or a revision is restored.
+  - *Switching and clearing.* The pack step refuses a switch from one flag field to a different one, and
+    refuses a flag that is readonly or has `writeGroups`. Clearing the flag (`field: null`) makes
+    every row visible again, archived ones included, and a new flag starts from its own values, so
+    archived state is never carried between fields. A pack cannot change the default of an existing
+    field, and the export skips a Studio flag that the step would refuse.
   - *Links to archived records.* For a many2one whose target model opted in, create and write refuse a
     value that is new or changed and points to an archived record ("'X' is archived; choose an active
     record or unarchive it."). Writing back the value a record already holds is accepted, so forms
