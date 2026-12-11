@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { Env } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type ArchiveFixture, bootArchiveTenant, idOf, seedVariants, variantCounts } from './archive-fixture';
+import { type ArchiveFixture, bootArchiveTenant, idOf, seedTemplates, seedVariants, variantCounts } from './archive-fixture';
 
 /**
  * #52 th_product template cascade: archiving or unarchiving a template carries its variants, a variant cannot be
@@ -33,6 +33,23 @@ async function makeTemplate(extraVariants: number, company = companyA, name = 'C
 const setActive = (env: Env, template: number | number[], active: boolean) =>
   env.model('x_product_template').browse(template).write({ x_active: active });
 const counts = (template: number) => variantCounts(su(), template);
+const tooManyToArchive = (limit: number) => new RegExp(`Too many variants to archive with the template: the limit is ${limit} variants per save\\. Archive some of the variants one by one first, then save the template again\\. / มีสินค้าย่อยมากเกินไปที่จะเก็บถาวรพร้อมแม่แบบสินค้า: จำกัดไม่เกิน ${limit} รายการต่อการบันทึก กรุณาเก็บถาวรสินค้าย่อยบางส่วนทีละรายการก่อน แล้วบันทึกแม่แบบอีกครั้ง`);
+const tooManyToUnarchive = (limit: number) => new RegExp(`Too many variants to unarchive with the template: the limit is ${limit} variants per save\\. Ask an administrator to move some of the variants to another product template, then try again\\. / มีสินค้าย่อยมากเกินไปที่จะเลิกเก็บถาวรพร้อมแม่แบบสินค้า: จำกัดไม่เกิน ${limit} รายการต่อการบันทึก กรุณาให้ผู้ดูแลระบบย้ายสินค้าย่อยบางส่วนไปยังแม่แบบสินค้าอื่น แล้วลองใหม่`);
+/** Number of active and archived variants among the given templates, by SQL (archive flag is never NULL here). */
+async function variantsOf(templates: number[]) {
+  const [row] = (await driver().query<{ total: string; active: string }>({
+    text: 'SELECT count(*) AS total, count(*) FILTER (WHERE x_active) AS active FROM x_product WHERE x_template_id = ANY($1::int[])',
+    params: [templates],
+  })) as unknown as Array<{ total: string; active: string }>;
+  return { total: Number(row!.total), active: Number(row!.active) };
+}
+async function templatesActive(templates: number[]) {
+  const [row] = (await driver().query<{ active: string }>({
+    text: 'SELECT count(*) FILTER (WHERE x_active) AS active FROM x_product_template WHERE id = ANY($1::int[])',
+    params: [templates],
+  })) as unknown as Array<{ active: string }>;
+  return Number(row!.active);
+}
 
 beforeAll(async () => {
   fx = await bootArchiveTenant(TENANT, ['th_accounting', 'th_product', 'th_inventory', 'th_sales'], ['Cascade company B']);
@@ -117,8 +134,7 @@ describe('template archive cascade (#52)', { timeout: 120_000 }, () => {
     // one more: refused before anything is written, in both directions
     const over = await makeTemplate(CAP);
     expect((await counts(over.template)).total).toBe(CAP + 1);
-    const tooMany = new RegExp(`Too many variants to archive or unarchive with the template: the limit is ${CAP} variants per save\\. Archive or unarchive the variants one by one instead\\. / มีสินค้าย่อยมากเกินไปที่จะเก็บถาวรหรือเลิกเก็บถาวรพร้อมแม่แบบสินค้า: จำกัดไม่เกิน ${CAP} รายการต่อการบันทึก กรุณาจัดการสินค้าย่อยทีละรายการแทน`);
-    await expect(setActive(su(), over.template, false)).rejects.toThrow(tooMany);
+    await expect(setActive(su(), over.template, false)).rejects.toThrow(tooManyToArchive(CAP));
     expect(await counts(over.template)).toEqual({ total: CAP + 1, active: CAP + 1 });
     expect((await su().model('x_product_template').browse(over.template).read(['x_active']))[0]!.x_active).toBe(true);
 
@@ -127,9 +143,90 @@ describe('template archive cascade (#52)', { timeout: 120_000 }, () => {
     await setActive(su(), archivedOver.template, false);
     await seedVariants(driver(), archivedOver.variant, CAP, false);
     expect(await counts(archivedOver.template)).toEqual({ total: CAP + 1, active: 0 });
-    await expect(setActive(su(), archivedOver.template, true)).rejects.toThrow(tooMany);
+    await expect(setActive(su(), archivedOver.template, true)).rejects.toThrow(tooManyToUnarchive(CAP));
     expect(await counts(archivedOver.template)).toEqual({ total: CAP + 1, active: 0 });
     expect((await su().withContext({ activeTest: false }).model('x_product_template').browse(archivedOver.template).read(['x_active']))[0]!.x_active).toBe(false);
+  });
+
+  it('8f. many templates in one save: the limit shrinks with the number of templates, 373 variants of 250 templates fit and 374 do not', async () => {
+    // 1000 rows per run: 250 templates + 2 rows per variant + 3 spare leaves (1000 - 250 - 3) / 2 = 373 variants
+    const like = await makeTemplate(0);
+    const { templates, variants } = await seedTemplates(driver(), like.template, like.variant, 250, true);
+    await seedVariants(driver(), variants[0]!, 124, true);
+    expect(await variantsOf(templates)).toEqual({ total: 374, active: 374 });
+    await expect(setActive(su(), templates, false)).rejects.toThrow(tooManyToArchive(373));
+    // refused before anything is written
+    expect(await variantsOf(templates)).toEqual({ total: 374, active: 374 });
+    expect(await templatesActive(templates)).toBe(250);
+    // one variant less: 373 fit
+    await driver().query({ text: 'DELETE FROM x_product WHERE id = (SELECT max(id) FROM x_product WHERE x_template_id = $1)', params: [templates[0]] });
+    expect(await variantsOf(templates)).toEqual({ total: 373, active: 373 });
+    await setActive(su(), templates, false);
+    expect(await variantsOf(templates)).toEqual({ total: 373, active: 0 });
+    expect(await templatesActive(templates)).toBe(0);
+  });
+
+  it('8g. 100 templates unarchived (and archived) in one write change all their variants with one update of the variants each', async () => {
+    const like = await makeTemplate(0);
+    const { templates } = await seedTemplates(driver(), like.template, like.variant, 100, false);
+    expect(await variantsOf(templates)).toEqual({ total: 100, active: 0 });
+    // count the UPDATE statements that reach x_product: a cascade writes the variants once per direction
+    await driver().query({ text: 'CREATE TABLE zz_product_updates (n serial)', params: [] });
+    await driver().query({ text: "CREATE FUNCTION zz_count_update() RETURNS trigger AS 'BEGIN INSERT INTO zz_product_updates DEFAULT VALUES; RETURN NULL; END' LANGUAGE plpgsql", params: [] });
+    await driver().query({ text: 'CREATE TRIGGER zz_count_update AFTER UPDATE ON x_product FOR EACH STATEMENT EXECUTE FUNCTION zz_count_update()', params: [] });
+    const updates = async () => Number(((await driver().query<{ n: string }>({ text: 'SELECT count(*) AS n FROM zz_product_updates', params: [] })) as unknown as Array<{ n: string }>)[0]!.n);
+    try {
+      await setActive(su(), templates, true);
+      expect(await variantsOf(templates)).toEqual({ total: 100, active: 100 });
+      expect(await templatesActive(templates)).toBe(100);
+      expect(await updates()).toBe(1);
+      await setActive(su(), templates, false);
+      expect(await variantsOf(templates)).toEqual({ total: 100, active: 0 });
+      expect(await updates()).toBe(2);
+    } finally {
+      await driver().query({ text: 'DROP TRIGGER zz_count_update ON x_product', params: [] });
+      await driver().query({ text: 'DROP FUNCTION zz_count_update()', params: [] });
+      await driver().query({ text: 'DROP TABLE zz_product_updates', params: [] });
+    }
+  });
+
+  it('8h. the cap counts the variants that change: 350 of 450 archive, but all 450 archived ones do not unarchive until an administrator moves some', async () => {
+    const t = await makeTemplate(349); // 350 active variants
+    await seedVariants(driver(), t.variant, 100, false); // and 100 archived ones: 450 in all
+    expect(await counts(t.template)).toEqual({ total: 450, active: 350 });
+    await setActive(su(), t.template, false); // 350 to change, within the cap
+    expect(await counts(t.template)).toEqual({ total: 450, active: 0 });
+    // unarchiving has to change all 450 (also the ones archived before): over the cap, and one variant alone is refused by the guard
+    await expect(setActive(su(), t.template, true)).rejects.toThrow(tooManyToUnarchive(CAP));
+    expect(await counts(t.template)).toEqual({ total: 450, active: 0 });
+    await expect(su().model('x_product').browse(t.variant).write({ x_active: true })).rejects.toThrow(/Cannot unarchive product/);
+
+    // workaround 1: an administrator moves 50 variants to another template, 400 are left
+    const other = await makeTemplate(0);
+    const moved = (await su().withContext({ activeTest: false }).model('x_product').search([['x_template_id', '=', t.template], ['id', '!=', t.variant]], { limit: 50, order: 'id' })).ids;
+    expect(moved).toHaveLength(50);
+    await su().model('x_product').browse([...moved]).write({ x_template_id: other.template });
+    await setActive(su(), t.template, true);
+    expect(await counts(t.template)).toEqual({ total: 400, active: 400 });
+    // the moved ones stay archived under the other, active template
+    expect((await counts(other.template))).toEqual({ total: 51, active: 1 });
+
+    // workaround 2: an administrator switches the cascade automation off, unarchives the template, then its variants
+    const big = await makeTemplate(0);
+    await setActive(su(), big.template, false);
+    await seedVariants(driver(), big.variant, CAP, false); // CAP + 1 archived variants, made by SQL
+    await expect(setActive(su(), big.template, true)).rejects.toThrow(tooManyToUnarchive(CAP));
+    const [automation] = (await su().model('ir.automation').search([['key', '=', 'th_product.template_archive_sync']])).ids;
+    await su().model('ir.automation').browse(automation!).write({ active: false });
+    try {
+      await setActive(su(), big.template, true);
+      expect(await counts(big.template)).toEqual({ total: CAP + 1, active: 0 }); // nothing cascaded
+      const all = (await su().withContext({ activeTest: false }).model('x_product').search([['x_template_id', '=', big.template]], { limit: 5000 })).ids;
+      await su().model('x_product').browse([...all]).write({ x_active: true }); // the template is active now: the guard lets it through
+    } finally {
+      await su().model('ir.automation').browse(automation!).write({ active: true });
+    }
+    expect(await counts(big.template)).toEqual({ total: CAP + 1, active: CAP + 1 });
   });
 
   it('9. the automations exist once for two companies, and a user of company A cascades only company A rows', async () => {

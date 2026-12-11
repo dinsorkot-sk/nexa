@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { ConfigParameterService, MetadataStore } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ArchiveFixture, bootArchiveTenant, idOf } from './archive-fixture';
 
@@ -38,6 +39,12 @@ const fresh = async () => fx.handle.env({ uid: 1, companyIds: [cid] });
 const rawActive = async (table: string, id: number) =>
   (await fx.handle.driver.query<{ x_active: boolean | null }>({ text: `SELECT x_active FROM ${table} WHERE id = $1`, params: [id] }))[0]!.x_active;
 const apply = async (pack: Pack) => fx.packs.apply(fx.handle, fresh, pack, { company: cid });
+/** Installed version of each pack, as recorded by the packs service. */
+const installed = async () => {
+  const config = new ConfigParameterService(su());
+  return { th_product: await config.get('pack.th_product.version'), th_sales: await config.get('pack.th_sales.version'), th_purchasing: await config.get('pack.th_purchasing.version') };
+};
+const revisions = async () => (await MetadataStore.for(fx.handle).listRevisions()).revisions.map((r) => r.id);
 
 describe('upgrade from the packs before the archive flag (#52)', { timeout: 300_000 }, () => {
   const ids: Record<string, number> = {};
@@ -51,13 +58,11 @@ describe('upgrade from the packs before the archive flag (#52)', { timeout: 300_
     const product = await fx.packs.load('th_product');
     const sales = await fx.packs.load('th_sales');
     const purchasing = await fx.packs.load('th_purchasing');
-    const oldProduct = previous(product, '1.0.0');
-    expect(oldProduct.version).toBe('1.0.0');
-    expect(sales.version).not.toBe('1.8.3');
-    await apply(oldProduct);
+    await apply(previous(product, '1.0.0'));
     await apply(await fx.packs.load('th_inventory'));
     await apply(previous(sales, '1.8.3', { th_product: '1.0.0' }));
     await apply(previous(purchasing, '1.3.0', { th_product: '1.0.0' }));
+    expect(await installed()).toEqual({ th_product: '1.0.0', th_sales: '1.8.3', th_purchasing: '1.3.0' });
     // no archive flag yet on any of the models
     const flagged = await fx.handle.driver.query<{ name: string }>({ text: "SELECT name FROM nx_model WHERE name IN ('x_uom','x_tax','x_product','x_product_template','x_pricelist') AND active_field IS NOT NULL", params: [] });
     expect(flagged).toHaveLength(0);
@@ -117,9 +122,9 @@ describe('upgrade from the packs before the archive flag (#52)', { timeout: 300_
     const product = await fx.packs.load('th_product');
     const sales = await fx.packs.load('th_sales');
     const purchasing = await fx.packs.load('th_purchasing');
-    await apply(product);
-    await apply(sales);
-    await apply(purchasing);
+    const upgraded = [await apply(product), await apply(sales), await apply(purchasing)];
+    expect(upgraded.map((r) => [r.pack, r.version])).toEqual([['th_product', '1.1.0'], ['th_sales', '1.9.0'], ['th_purchasing', '1.4.0']]);
+    expect(await installed()).toEqual({ th_product: '1.1.0', th_sales: '1.9.0', th_purchasing: '1.4.0' });
     await expectState();
 
     // a user archives the unit that the line uses, and it keeps working for the line
@@ -132,9 +137,12 @@ describe('upgrade from the packs before the archive flag (#52)', { timeout: 300_
 
     // a second apply of the same packs changes nothing, and a unit archived in between stays archived
     await su().model('x_uom').browse(ids.userArchivedUnit!).write({ x_active: false });
-    await apply(product);
-    await apply(sales);
-    await apply(purchasing);
+    const revisionsBefore = await revisions();
+    const again = [await apply(product), await apply(sales), await apply(purchasing)];
+    const none = { models: 0, fields: 0, records: 0, menus: 0, views: 0 };
+    expect(again.map((r) => [r.pack, r.version, r.created])).toEqual([['th_product', '1.1.0', none], ['th_sales', '1.9.0', none], ['th_purchasing', '1.4.0', none]]);
+    expect(await revisions()).toEqual(revisionsBefore); // a second apply writes no metadata revision
+    expect(await installed()).toEqual({ th_product: '1.1.0', th_sales: '1.9.0', th_purchasing: '1.4.0' });
     await expectState();
     await su().model('x_product_template').browse(ids.template!).write({ x_active: false });
     await apply(product);
