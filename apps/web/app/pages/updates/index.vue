@@ -37,6 +37,29 @@ const categoryFilters = computed<{ key: 'all' | ChangelogEntry['category']; labe
 
 const entries: ChangelogEntry[] = [
   {
+    id: 'v0.6.0',
+    category: 'packs',
+    version: 'v0.6.0',
+    title: 'v0.6: Thai Sales, Purchasing & Inventory Depth, Least-Privilege Automation',
+    description: 'ขยาย Thai Starter Packs ให้ครบวงจรขาย-ซื้อ-คลัง พร้อมสิทธิ์ยกระดับเฉพาะ automation (run_as) และการติดตั้งแพ็กแบบ batch',
+    date: '2026-12-10',
+    badge: {
+      label: 'Latest · v0.6.0',
+      color: 'primary',
+      variant: 'subtle',
+    },
+    highlights: [
+      'แพ็กใหม่/ขยาย: th_product, th_sales (ใบเสนอราคา → SO → ส่งของ → ใบแจ้งหนี้, pricelist, UoM, VAT), th_purchasing (RFQ → PO → รับของ → บิล พร้อม 3-way match), th_inventory (ต้นทุนถัวเฉลี่ย AVCO, lot/serial, ปรับยอด, รับคืน, reorder) และ th_crm (lead scoring, activities, สร้างใบเสนอราคาจาก opportunity)',
+      'th_accounting เพิ่มบัญชี GR/IR, ส่วนต่างราคา และปรับสต็อก เพื่อเชื่อมคลังกับบัญชีแยกประเภท (ขายตัดสต็อก/COGS, รับของ/บิลซื้อ)',
+      'Pack requires.packs (ตรวจแพ็กที่ต้องมีก่อน) และ freshFrom (ต้องสร้าง tenant ใหม่เมื่อเคยติดตั้งเวอร์ชันเก่ากว่าเกณฑ์ เพราะการติดตั้งซ้ำจะคงสิทธิ์เดิมไว้)',
+      'E2 run_as: automation ยกระดับสิทธิ์ได้เฉพาะโมเดลใน elevated_models (automation_only, lockAfterCreate, audit automation_elevated) ตาม ADR 0006 ใช้กับ flow ขาย/ซื้อ/คลังของ th_*',
+      'ติดตั้งแพ็กเร็วขึ้น: ขั้นตอน schema ที่ต่อเนื่อง (model, field, recName, expressions) รันเป็น MetadataStore.batch เดียว ได้ 1 revision ต่อ batch (ADR 0005) แพ็ก th_* ทั้งหมดได้ 8 revisions',
+      'หมายเหตุการอัปเกรด: ยังไม่มี tenant จริง ให้สร้าง dev tenant ใหม่ที่ติดตั้งแพ็กเวอร์ชันเก่า และ tenant หลายบริษัทให้ติดตั้ง th_accounting ซ้ำในแต่ละบริษัท',
+      'งานที่เลื่อนไป (open issues): #50-#53 (ราคา/ภาษีบรรทัดขาย, archive), #58, #59, #64, #67, #70 (ใบลดหนี้ผู้ขายสำหรับคืนสินค้า), #72, #73, #75',
+    ],
+    to: '/admin/company',
+  },
+  {
     id: 'v0.5.0',
     category: 'packs',
     version: 'v0.5.0',
@@ -44,8 +67,8 @@ const entries: ChangelogEntry[] = [
     description: 'ยกระดับระบบบัญชีไทยแบบ Data-only ครบวงจร ทั้งผังบัญชี สมุดรายวัน วันปิดงวด ปีบัญชี งบการเงิน ภ.พ.30 / ภ.ง.ด.3/53 และนำเข้า statement ธนาคาร',
     date: '2026-12-07',
     badge: {
-      label: 'Latest · v0.5.0',
-      color: 'primary',
+      label: 'v0.5.0',
+      color: 'neutral',
       variant: 'subtle',
     },
     highlights: [

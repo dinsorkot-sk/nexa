@@ -66,6 +66,37 @@ constraint names it lists, so re-applying restores those entries and keeps hooks
 by another pack. This is idempotent, does not add an uninstall path, and is documented in
 `apps/api/packs/README.md`.
 
+## Amendment (2026-12-10): batched schema runs (#57)
+
+The "each step commits on its own" rule above stays true for data steps and for the failure path, but
+schema steps are now applied in runs, because migrating and rebuilding the registry after every
+single step made applying the large official packs slow.
+
+- **Batching.** A run is a maximal contiguous sequence of more than one `model`, `field`, `recName`
+  or `expressions` step. `PacksService` applies each run in one `MetadataStore.batch()`: one schema
+  lock, one transaction, one migration plan and apply, one `nx_metadata_revision` (summary
+  `Pack <name> steps a-b`) and one registry swap after the commit. `record`, `menu`, `view` and
+  `update` steps, and a schema step that stands alone, run as before. Applying the official Thai
+  packs writes 8 revisions in total, and a re-apply that changes nothing writes none.
+- **Staged checks.** Inside a run, idempotency, field targets, one2many inverses, `recName` and the
+  merge of several `expressions` steps read the batch's staged models, so a step can use a model or
+  field that an earlier step of the same run created. Side rows that `createStudioModel` writes
+  (actions and menus) commit or roll back with the batch.
+- **Engine primitive.** `MetadataStore.batch()` is generic and knows no pack. It accepts only
+  additive operations; destructive operations and `addMixin` are not available inside a batch. The
+  registry is swapped inside the schema-lock callback right after the commit, so a lock failure after
+  the commit cannot leave a stale registry.
+- **Failure.** The batch is atomic. If it fails for any reason other than a lost pack lock or a
+  schema-lock `ConcurrencyError`, the API reloads the registry and replays the run step by step
+  through the per-call path. Earlier steps commit one by one, the failing step reports its exact
+  index, and `completed steps 1-k` stays accurate, so resume behaves as before.
+- **Lock loss.** If the pack lock is lost, or the schema lock times out with a `ConcurrencyError`,
+  the run is neither replayed nor committed. The apply fails at the run's first step, and the
+  administrator applies again.
+- **Trade-offs.** One revision per batch makes metadata rollback of a pack apply coarser (per batch,
+  not per step). The schema lock is held for the whole batch, so a Studio change on the same tenant
+  may wait or get a "try again" error while a pack applies.
+
 ## Consequences
 
 - A pack upgrade never removes or retypes fields or deletes records. Destructive changes stay manual
