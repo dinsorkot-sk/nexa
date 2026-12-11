@@ -102,6 +102,11 @@ export interface ModelDef {
   delegates?: Record<string, string>; // Odoo _inherits: comodel -> m2o field
   order?: string;
   recName?: string;
+  /**
+   * Opt-in archive flag: a stored boolean field of this model. Searches hide records where it is not true unless the
+   * caller filters on it or passes `activeTest: false`. Models without it keep today's rule (an `active` column).
+   */
+  activeField?: string;
   /** Extra fields matched (OR) by nameSearch besides recName, e.g. ['email', 'vat']. */
   nameSearchFields?: string[];
   fields: Record<string, FieldDef>;
