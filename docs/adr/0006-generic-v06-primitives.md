@@ -53,6 +53,35 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
 - **Nested onchange previews accept relational drafts.** The ORM evaluates onchange against nested
   x2many draft records and relational command payloads without persisting those drafts. This remains
   preview behavior; persistence continues through ordinary ORM create/write operations.
+- **A custom model can opt in to archiving (issue #52).** `ModelDef.activeField` names a stored, plain
+  boolean field the model owns (`nx_model.active_field`, set by the pack step `activeField` or in
+  model data). The ORM then treats that field like Odoo's `active`: search, name search, counts,
+  grouping and `searchLocked` hide records where it is not true, unless the domain filters on the
+  field itself or the context sets `activeTest: false`. Reading by id (`browse().read()`) is never
+  filtered, so existing documents keep showing archived links. Models that do not opt in behave as
+  before; module models keep using their own `active` column.
+  - *Default-true rule.* The flag has no SQL default. A record created without a value stores NULL
+    and would be hidden at once, so a pack `activeField` step is refused unless the field is a
+    stored boolean with `default: true`. Turning the flag on for a model that already has rows
+    sets NULL to TRUE (rows that hold false stay archived); the same backfill runs when a draft that
+    switches the flag on is published or a revision is restored.
+  - *Switching and clearing.* The pack step refuses a switch from one flag field to a different one, and
+    refuses a flag that is readonly or has `writeGroups`. Clearing the flag (`field: null`) makes
+    every row visible again, archived ones included, and a new flag starts from its own values, so
+    archived state is never carried between fields. A pack cannot change the default of an existing
+    field, and the export skips a Studio flag that the step would refuse.
+  - *Links to archived records.* For a many2one whose target model opted in, create and write refuse a
+    value that is new or changed and points to an archived record ("'X' is archived; choose an active
+    record or unarchive it."). Writing back the value a record already holds is accepted, so forms
+    that send every field keep working. A superuser, and server scripts (which run with the
+    server-only context key `allowArchivedLinks`, not settable through the request context
+    whitelist), may link archived records, because scripts copy links from existing documents.
+  - *Scripts and archived rows.* A script reads archived rows by passing `activeTest: false` in the
+    `search` options of the bridge; a non-boolean value is refused. It does not bypass access rights
+    or record rules, and the bridge `claim` still sees active rows only.
+  - *Unique keys.* Database unique indexes cover the whole table, so an archived record keeps
+    occupying its unique key. A pack that adds a unique field to an archivable model must tell the
+    user that the value may belong to an archived record.
 - **Engine stays business-neutral.** These are generic mechanisms. Pack-specific workflows and
   business rules remain in pack data and bounded scripts as described by ADR 0005; no Thai or other
   business workflow is added to `packages/engine`.
@@ -67,5 +96,8 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
 - A pack author must raise `freshFrom` when a re-apply would otherwise preserve incompatible old
   metadata; operators must create a fresh tenant or perform a separately approved migration for
   tenants below that floor.
+- A pack that opts a model in to archiving must give the flag field `default: true` and must patch
+  every script that reads that model by id to pass `activeTest: false`; otherwise archived records
+  look missing to the script.
 - The PGlite automation-elevation suite is also included in the real PostgreSQL parity set.
 

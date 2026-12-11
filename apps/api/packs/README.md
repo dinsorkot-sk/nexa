@@ -61,6 +61,7 @@ re-applying would keep its old access rights.
     { "model":  { "name": "x_order", "description": "Orders" } },  // POST /api/studio/model rules
     { "field":  { "model": "x_order", "name": "x_state", "type": "selection", "selection": [["draft", "Draft"]] } },  // POST /api/studio/field rules
     { "recName": { "model": "x_order", "field": "x_name" } },     // the field that names the records
+    { "activeField": { "model": "x_order", "field": "x_active" } }, // the boolean field that archives records (needs default: true)
     { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
@@ -89,3 +90,15 @@ names it lists, and re-applying it restores those entries while keeping hooks ad
 another pack. The step is idempotent and never removes hooks, records or fields.
 Ownership is by model name and hook key: a Studio hook with the same onchange field or constraint name
 is overwritten on re-apply, and a hook dropped from a later pack version stays until removed in Studio.
+
+## Archiving (step `activeField`)
+
+`{ "activeField": { "model": "x_order", "field": "x_active" } }` makes `x_active` the archive flag of a custom model of the pack (`field: null` clears it). Put it right after the model's field (and recName) steps: it joins the schema batch only while it is contiguous with that run, and a step that comes before its field is refused ("does not exist yet"). Search, name search, counts and grouping then hide records whose flag is not true, unless the caller asks for archived records (`activeTest: false`); reading a record by id still works. Re-applying is idempotent, and turning the flag on for a model that already has rows sets NULL to true (false stays archived).
+
+- **The flag field must be a stored boolean with `default: true`.** The step is refused otherwise: a record created without a value would store NULL and be hidden at once.
+- **The flag must stay writable by users:** `readonly: true` and `writeGroups` on the flag field are refused, because users archive a record by writing it.
+- **Switching or clearing does not carry archived state.** A model that already archives with one field cannot be switched to another field in one step: the step is refused, and the pack must clear it first (`"field": null`). Clearing makes every row visible again, including rows that were archived, and the next flag starts from its own values (NULL becomes true, false stays archived).
+- **A pack cannot change the default of an existing field.** A field step on an existing field does not change its `default` (the same-definition check ignores it), so an existing boolean without `default: true` cannot be made a flag by a pack; add a new flag field with `default: true` and migrate the values.
+- **Export skips a flag that the step would refuse.** `GET /api/packs/export` leaves out the `activeField` step when the Studio flag lacks `default: true`, is readonly or has `writeGroups`, so the exported pack applies; the importing tenant then has no archive for that model until the flag field is fixed.
+- **Unique indexes are full-table.** An archived record keeps occupying its unique key, so a value may be "taken" by an archived record; word the error or the field help accordingly.
+- Users cannot link a new or changed many2one to an archived record; server scripts can, and read archived rows with `activeTest: false` in their `search` options.
