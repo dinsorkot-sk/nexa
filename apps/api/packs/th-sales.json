@@ -1,6 +1,6 @@
 {
   "name": "th_sales",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
@@ -763,6 +763,42 @@
       }
     },
     {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_order_company_key",
+        "type": "integer",
+        "label": "Order Company Key",
+        "store": true,
+        "computeExpr": "x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_pricelist_company_key",
+        "type": "integer",
+        "label": "Pricelist Company Key",
+        "store": true,
+        "computeExpr": "x_pricelist_id.x_company_id.id"
+      }
+    },
+    {
+      "expressions": {
+        "model": "x_sale_order",
+        "constraints": [
+          {
+            "name": "x_order_pricelist_company",
+            "expression": "not x_pricelist_company_key or x_pricelist_company_key == x_order_company_key",
+            "fields": [
+              "x_pricelist_company_key",
+              "x_order_company_key"
+            ],
+            "message": "Pricelist must belong to the order company"
+          }
+        ]
+      }
+    },
+    {
       "recName": {
         "model": "x_sale_order",
         "field": "x_name"
@@ -1367,6 +1403,35 @@
           "trigger": "on_change_fields",
           "trigger_field_names": "x_product_id,x_qty,x_uom_id,x_tax_id,x_price_unit,x_discount",
           "action": "th_sales.line_sync"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_order_reprice_lines",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_sales.order_reprice_lines",
+          "name": "Reprice automatic lines when the order pricelist changes",
+          "model_name": "x_sale_order",
+          "type": "script",
+          "code": "const lines = env.model('x_sale_order_line').search([['x_order_id', 'in', records.ids], ['x_product_id', '!=', false], '|', ['x_price_manual', '=', false], ['x_discount_manual', '=', false]], { fields: ['x_order_id'] });\nif (lines.length) call_action('th_sales.line_sync', { ids: lines.map((l) => l.id) });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_order_pricelist_change",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_sales.order_pricelist_change",
+          "name": "Reprice lines when the order pricelist changes",
+          "model_name": "x_sale_order",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_pricelist_id",
+          "filter_domain": { "$jsonText": [["x_state", "in", ["draft", "sent"]]] },
+          "action": "th_sales.order_reprice_lines"
         }
       }
     },
