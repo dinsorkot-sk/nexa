@@ -48,6 +48,82 @@ export function withoutArchiveFlag(payload: Row, flag: string | null): Row {
   return rest;
 }
 
+/** `fields_get` description of one field; only the part that decides whether a form save sends it. */
+interface WriteFieldMeta {
+  type?: string;
+  readonly?: boolean;
+  relatedOrComputed?: boolean;
+}
+
+/** Fields a form never writes, whatever their metadata says. */
+const NEVER_WRITTEN = new Set(['id', 'display_name', 'write_date', 'create_date']);
+
+/**
+ * The values of a form save (create or write). The archive flag is never part of it, so a stale form cannot flip the archive
+ * state; the Archive / Unarchive button is the only writer.
+ */
+export function buildFormPayload(
+  fields: Record<string, WriteFieldMeta>,
+  values: Row,
+  o2mCommands: Record<string, unknown[]>,
+  flag: string | null,
+): Row {
+  const payload: Row = {};
+  for (const [key, meta] of Object.entries(fields)) {
+    if (meta.readonly || meta.relatedOrComputed || NEVER_WRITTEN.has(key)) continue;
+    if (meta.type === 'one2many') {
+      const cmds = o2mCommands[key];
+      if (cmds && cmds.length > 0) payload[key] = cmds;
+      continue;
+    }
+    if (key in values) payload[key] = values[key];
+  }
+  return withoutArchiveFlag(payload, flag);
+}
+
+/** Body of a list `search_read`: `context` is added only when the model archives and the toggle is on. */
+export function listReadBody<T extends object>(
+  body: T,
+  flag: string | null,
+  showArchived: boolean,
+): T & { context?: { activeTest: false } } {
+  const context = showArchivedContext(showArchived && flag !== null);
+  return context ? { ...body, context } : body;
+}
+
+/** Body of the matching `search_count`: it must see exactly the rows the list shows, so it gets the same context. */
+export function listCountBody(
+  domain: unknown[],
+  flag: string | null,
+  showArchived: boolean,
+): { domain: unknown[]; context?: { activeTest: false } } {
+  return listReadBody({ domain }, flag, showArchived);
+}
+
+/** The switch means nothing in views that do not list rows one by one (pivot, graph), so it is shown for list and kanban only. */
+export function canToggleArchived(flag: string | null, view: string): boolean {
+  return flag !== null && (view === 'list' || view === 'kanban');
+}
+
+export interface ArchiveButtonInput {
+  archiving: boolean;
+  saving: boolean;
+  loading: boolean;
+  buttonRunning: string | null;
+  /** The form holds edits that are not saved yet. */
+  unsaved: boolean;
+}
+
+/**
+ * Whether the Archive / Unarchive button can be pressed. It reloads the form afterwards, which would silently drop unsaved
+ * edits, so it waits for a save; `hint` is the locale key that explains why.
+ */
+export function archiveButtonState(input: ArchiveButtonInput): { disabled: boolean; hint: 'archive.saveFirst' | null } {
+  if (input.unsaved) return { disabled: true, hint: 'archive.saveFirst' };
+  const busy = input.archiving || input.saving || input.loading || input.buttonRunning !== null;
+  return { disabled: busy, hint: null };
+}
+
 export function useArchive() {
   const api = useApi();
 

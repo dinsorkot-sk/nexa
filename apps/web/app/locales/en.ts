@@ -176,6 +176,7 @@ export const enMessages = {
     archivedBanner: 'This record is archived. It is hidden from lists and pickers; unarchive it to use it again.',
     confirmTitle: 'Archive this record?',
     confirmDescription: 'It will be hidden from lists and from pickers on other records. Existing links to it stay, and you can unarchive it later.',
+    saveFirst: 'Save your changes first',
     archivedToast: 'Record archived',
     unarchivedToast: 'Record unarchived',
     failedTitle: 'Archive failed',
