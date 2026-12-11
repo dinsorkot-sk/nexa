@@ -53,6 +53,7 @@ const api = useApi();
 const auth = useAuthStore();
 const toast = useToast();
 const { formatMoney, formatDate, formatNumber } = useFormatters();
+const { t } = useI18n();
 
 const actionXmlId = computed(() => String(route.params.actionXmlId || ''));
 
@@ -67,6 +68,11 @@ const fieldsMeta = ref<Record<string, FieldMeta>>({});
 const records = ref<Array<Record<string, unknown>>>([]);
 const totalCount = ref(0);
 const m2oLabels = ref<Record<string, Record<number, string>>>({});
+
+// Archive: only a model that opted in has a flag field (fields_get marks it), so the toggle is not shown for the others
+const archiveField = computed(() => archiveFieldOf(fieldsMeta.value));
+const showArchived = ref(false);
+const rowIsArchived = (row: Record<string, unknown>): boolean => isArchivedRow(row, archiveField.value);
 
 // Search, filter, pagination
 type ViewMode = 'list' | 'kanban' | 'pivot' | 'graph';
@@ -225,16 +231,18 @@ async function fetchRecords(): Promise<void> {
   try {
     const domain = buildDomain();
     const offset = (page.value - 1) * pageSize;
-    const readFields = listFields.value.length > 0 ? listFields.value : ['display_name'];
+    const readFields = readFieldsWithFlag(listFields.value.length > 0 ? listFields.value : ['display_name'], archiveField.value);
     const order = activeFilter.value?.sort || 'id desc';
+    const archiveContext = showArchivedContext(showArchived.value && archiveField.value !== null);
+    const context = archiveContext ? { context: archiveContext } : {};
     const [searchRes, countRes] = await Promise.all([
       api.post<{ records: Array<Record<string, unknown>> }>(
         `/model/${modelName.value}/search_read`,
-        { domain, fields: readFields, offset, limit: pageSize, order },
+        { domain, fields: readFields, offset, limit: pageSize, order, ...context },
       ),
       api.post<{ count: number }>(
         `/model/${modelName.value}/search_count`,
-        { domain },
+        { domain, ...context },
       ),
     ]);
     records.value = searchRes.records;
@@ -284,12 +292,13 @@ async function initializeWorkspace(): Promise<void> {
 
 watch(actionXmlId, () => {
   page.value = 1;
+  showArchived.value = false;
   searchQuery.value = '';
   debouncedSearch.value = '';
   void initializeWorkspace();
 }, { immediate: true });
 
-watch([page, debouncedSearch, selectedFilterId], () => {
+watch([page, debouncedSearch, selectedFilterId, showArchived], () => {
   if (!loading.value && modelName.value) {
     void fetchRecords();
   }
@@ -457,6 +466,7 @@ async function runImport(dryRun: boolean): Promise<void> {
 }
 
 function clearFilters(): void {
+  showArchived.value = false;
   searchQuery.value = '';
   debouncedSearch.value = '';
   selectedFilterId.value = 'all';
@@ -535,6 +545,12 @@ const showingRange = computed(() => {
             label-key="label"
             size="sm"
             class="w-full sm:w-48"
+          />
+          <USwitch
+            v-if="archiveField"
+            v-model="showArchived"
+            :label="t('archive.showArchived')"
+            size="sm"
           />
         </div>
       </template>
@@ -650,6 +666,7 @@ const showingRange = computed(() => {
           :data="records"
           :columns="tableColumns"
           :loading="loading || recordsLoading"
+          :meta="{ class: { tr: (row) => (rowIsArchived(row.original) ? 'opacity-60' : '') } }"
         >
           <template v-for="field in listFields" :key="field" #[`${field}-cell`]="{ row }">
             <UBadge
@@ -676,7 +693,14 @@ const showingRange = computed(() => {
           </template>
 
           <template #open-cell="{ row }">
-            <div class="flex justify-end">
+            <div class="flex items-center justify-end gap-2">
+              <UBadge
+                v-if="rowIsArchived(row.original)"
+                :label="t('archive.archivedBadge')"
+                color="warning"
+                variant="subtle"
+                size="xs"
+              />
               <UButton
                 label="Open"
                 :to="`/app/${actionXmlId}/${row.original.id}`"
@@ -691,8 +715,11 @@ const showingRange = computed(() => {
       </div>
 
       <div class="flex flex-col gap-3 md:hidden">
-        <UCard v-for="row in records" :key="String(row.id)">
+        <UCard v-for="row in records" :key="String(row.id)" :class="rowIsArchived(row) ? 'opacity-60' : ''">
           <div class="flex flex-col gap-2">
+            <div v-if="rowIsArchived(row)">
+              <UBadge :label="t('archive.archivedBadge')" color="warning" variant="subtle" size="xs" />
+            </div>
             <div
               v-for="field in listFields"
               :key="field"
