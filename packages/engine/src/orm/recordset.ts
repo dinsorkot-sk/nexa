@@ -1549,12 +1549,14 @@ export class RecordsetImpl implements Recordset {
    * Only stored columns are checked: a non-stored related/computed many2one has no column of its own to point anywhere.
    * Not checked either: company-dependent many2one fields, and nothing locks the target row, so an archive that lands
    * between this check and the write can still be linked (accepted, see the design note of #52).
+   * Only a value that can be a row id is looked up (a positive 32-bit integer): anything else (1.5, 1e20, NaN, -1, 0) is
+   * left to coerce() and the foreign key, which report it exactly as for a many2one that is not opted in.
    */
   private archivedLinkEntries(vals: Vals): Map<string, { flag: string; table: string; links: [string, number][] }> {
     const byModel = new Map<string, { flag: string; table: string; links: [string, number][] }>();
     for (const [name, value] of Object.entries(vals)) {
       const field = this.meta.fields.get(name);
-      if (field?.type !== 'many2one' || !isColumn(field) || !field.comodel || typeof value !== 'number') continue;
+      if (field?.type !== 'many2one' || !isColumn(field) || !field.comodel || !isRowId(value)) continue;
       const target = this.env.registry.get(field.comodel);
       const flag = target.def.activeField === undefined ? null : activeFieldOf(target);
       if (!flag || !target.table) continue;
@@ -1591,8 +1593,7 @@ export class RecordsetImpl implements Recordset {
     for (const row of rows) {
       for (const [comodel, { flag, table, links }] of this.archivedLinkEntries(row)) {
         const entry = byModel.get(comodel) ?? { flag, table, ids: new Set<number>() };
-        // an id that cannot be a row id is left for the row's own check, which reports it as before
-        for (const [, id] of links) if (Number.isSafeInteger(id) && id > 0) entry.ids.add(id);
+        for (const [, id] of links) entry.ids.add(id);
         byModel.set(comodel, entry);
       }
     }
@@ -1899,6 +1900,11 @@ function lockKey(f: ResolvedField, v: unknown): string {
     x = Number(x);
   }
   return JSON.stringify(x ?? null);
+}
+
+/** A value that can be the id of a row: the id column is a 32-bit integer, so a larger or fractional number never reaches the lookup. */
+function isRowId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 }
 
 function coerce(f: ResolvedField, v: unknown): unknown {
