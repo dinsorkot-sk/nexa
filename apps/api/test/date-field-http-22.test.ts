@@ -2,13 +2,13 @@
 // '2026-03-01T00:00:00.000Z'.
 //
 // Expected behaviour (existing engine rule, see packages/engine/src/orm/recordset.ts normalize()): a stored date
-// is returned as 'YYYY-MM-DD' by read and search_read. The guard tests below pin that and pass today.
+// is returned as 'YYYY-MM-DD' by read and search_read. The guard tests below pin that.
 //
-// Known failure (expected to FAIL until the Implementer fixes it): POST /api/model/:model/read_group with a plain
-// date group key (groupBy ['day']) returns the raw driver Date for each group key. JSON serialization then writes it
-// as '2026-03-01T00:00:00.000Z'. The leak is in packages/engine/src/orm/recordset.ts readGroup(), where group keys
-// are copied from the query row without normalize(). Date-granularity buckets (e.g. 'day:month') are NOT covered by
-// this test; their expected wire format is an open question.
+// Fixed: POST /api/model/:model/read_group with a plain date group key (groupBy ['day']) used to return the raw driver
+// Date, which JSON wrote as '2026-03-01T00:00:00.000Z'. readGroup() in packages/engine/src/orm/recordset.ts now
+// normalizes a plain date key to 'YYYY-MM-DD', so the read_group test below is a regression guard like the others.
+// Date-granularity buckets (e.g. 'day:month') are NOT covered by this test and still return instants; their wire
+// format is tracked in #98.
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -82,7 +82,7 @@ describe('date fields over HTTP (issue #22)', { timeout: 60_000 }, () => {
   });
 
   it('read_group returns a plain date group key as YYYY-MM-DD, not an ISO datetime', async () => {
-    // FAILS TODAY: the group key arrives as '2026-03-01T00:00:00.000Z' (raw driver Date serialized to JSON).
+    // before the fix the group key arrived as '2026-03-01T00:00:00.000Z' (raw driver Date serialized to JSON)
     const response = await post('dtapi.item/read_group', { domain: [], groupBy: ['day'], aggregates: [] });
     expect(response.status, await response.clone().text()).toBe(200);
     const { groups } = (await response.json()) as { groups: Array<{ day: unknown }> };

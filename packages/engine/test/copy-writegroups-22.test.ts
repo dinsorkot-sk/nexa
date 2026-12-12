@@ -2,10 +2,11 @@
 // not copied; the policy/default supplies it again (see packages/engine/src/orm/recordset.ts copyValues(), which drops
 // fields whose writeGroups the caller does not hold).
 //
-// STATUS: these are REGRESSION GUARDS, not failing reproducers. On origin/main (c1c79b4) every shape below already
-// passes: the plain char shape is pinned by security.test.ts "copy() by a non-member omits writeGroups-restricted
-// fields", and the shapes here (many2one, many2many, company-dependent, one2many child, _inherits parent field,
-// lockAfterCreate) also pass. The exact field shape that fails in the issue is NOT reproduced yet; see the report.
+// STATUS: these are REGRESSION GUARDS. Bug 1 of #22 could not be reproduced: on origin/main (c1c79b4) every shape below
+// passes (the plain char shape is also pinned by security.test.ts "copy() by a non-member omits writeGroups-restricted
+// fields"; here: many2one, many2many, company-dependent, one2many child, _inherits parent field, lockAfterCreate).
+// The only shape that still fails for a non-member is a `default_<restricted field>` key in the context. That is the
+// intended H1 rule (see recordset.ts, a context default for a writeGroups field is refused), not a bug.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   PgliteTenantManager, ensureSecurityTables, securityModels, writeModuleSecurity,
