@@ -453,6 +453,27 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     expect(await state(pair)).toBe('draft');
   });
 
+  it('refuses to post a note with a hidden receivable debit: net receivable is right, the ledger is not (round 2)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    // base 100, VAT 7, receivable -107 on 1120 is right; then a receivable debit of 900 on the bank account 1110 and a
+    // receivable credit of 900 on 1120 cancel out. Balanced, net receivable -107, but it would leave an extra open customer credit of 900.
+    const hidden = (await env.model('x_move').create(noteValues(inv, p, 100, 7, {
+      x_line_ids: [
+        line('receivable', '1120', p, -107, 'AR'), line('base', '4100', null, 100), line('vat', '2150', null, 7),
+        line('receivable', '1110', p, 900, 'cash against customer credit'), line('receivable', '1120', p, -900, 'extra open credit'),
+      ],
+    }))).ids[0]!;
+    await expect(post('x_move', [hidden], 'th_accounting.move_post')).rejects.toThrow(/CN-LINES/);
+    expect(await state(hidden)).toBe('draft');
+    expect(await residual(inv)).toBeCloseTo(1070, 2);
+    expect(await openCredit(p)).toBeCloseTo(1070, 2); // only the invoice is open: no extra customer credit
+    // the honest note of the same size still posts
+    const honest = await draftNote(inv, p, 100, 7);
+    await post('x_move', [honest], 'th_accounting.move_post');
+    expect(await residual(inv)).toBeCloseTo(963, 2);
+  });
+
   it('settles the receivable once, however often the posted note is written (double reconcile)', async () => {
     const p = await partner();
     const inv = await invoice(p, 1000, 70);
@@ -507,6 +528,27 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     }
     expect(stored).toEqual([33.34, 33.34]);
     await expect(draftNote(inv, q, 33.335, 0)).rejects.toThrow(/CN-LIMIT-GROSS.*remaining 33\.32/);
+  });
+
+  it('rounds to the nearest satang, it does not cut: 4.35, 1.15 and 0.29 are 434.99.. satang as floats (mutant: trunc)', async () => {
+    // each pair adds up to the invoice of 5.00. A cut (trunc) would count 4.35 as 4.34 and leave one satang free.
+    for (const [first, second] of [[4.35, 0.65], [1.15, 3.85], [0.29, 4.71]] as const) {
+      const p = await partner();
+      const inv = await invoice(p, 5, 0);
+      await draftNote(inv, p, first, 0);
+      await draftNote(inv, p, second, 0);
+      await expect(draftNote(inv, p, 0.01, 0)).rejects.toThrow(/CN-FULLY-CREDITED/);
+    }
+  });
+
+  it('refuses to post a note worth nothing: receivable and VAT lines of 0, no base line (mutant: posted gross <= 0)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const empty = (await env.model('x_move').create(noteValues(inv, p, 0, 0, { x_line_ids: [line('receivable', '1120', p, 0, 'AR'), line('vat', '2150', null, 0)] }))).ids[0]!;
+    expect(await state(empty)).toBe('draft');
+    await expect(post('x_move', [empty], 'th_accounting.move_post')).rejects.toThrow(/CN-AMOUNT/);
+    expect(await state(empty)).toBe('draft');
+    expect(await residual(inv)).toBeCloseTo(1070, 2);
   });
 
   it('gives a clear error, not a quota failure, when one invoice has too many open notes (gate 2)', async () => {
