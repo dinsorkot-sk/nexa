@@ -19,6 +19,8 @@ const models: ModelDef[] = [
     link_id: { type: 'many2one', comodel: 'el.order', lockAfterCreate: true },
     sys_id: { type: 'many2one', comodel: 'el.order', writeGroups: ['base.group_system'] },
     amount: { type: 'float', lockAfterCreate: true },
+    due_at: { type: 'datetime', lockAfterCreate: true },
+    due_on: { type: 'date', lockAfterCreate: true },
   } },
   // shared master (SHARED_MASTER in security/records.ts): a lifecycle on company_type, so a transition can be attempted
   { name: 'res.partner', origin: 'module', fields: {
@@ -358,5 +360,38 @@ describe('PR #74 review regressions', () => {
     // a repeated value with nothing else to write is a no-op, not an error
     await alice.model('el.doc').browse(d).write({ amount: 10 });
     await expect(alice.model('el.doc').browse(d).write({ amount: 11 })).rejects.toThrow(/locked after creation/);
+  });
+});
+
+// Regression tests for the #74 re-review (N-L2): a locked datetime is compared by instant, a date by day.
+describe('lockAfterCreate on dates and datetimes (#75)', () => {
+  const doc = (id: number) => tenant.env({ uid: 1 }).model('el.doc').browse(id).read(['due_at', 'due_on', 'note']).then((r) => r[0]!);
+  const iso = (v: unknown) => new Date(String(v)).toISOString();
+
+  it('N-L2: the same instant in another format is a same-value write; the other fields still write', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'D1', due_at: '2026-03-01T10:00:00+07:00', due_on: '2026-03-01' })).ids[0]!;
+    expect(iso((await doc(d)).due_at)).toBe('2026-03-01T03:00:00.000Z');
+    let n = 0;
+    for (const same of ['2026-03-01T03:00:00Z', '2026-03-01T03:00:00.000Z', '2026-03-01 03:00:00', '2026-03-01T10:00:00+0700',
+      '2026-03-01T10:00:00.000000+07:00', new Date('2026-03-01T03:00:00Z')]) {
+      await alice.model('el.doc').browse(d).write({ due_at: same as string, due_on: '2026-03-01T22:00:00Z', note: `n${++n}` });
+    }
+    const row = await doc(d);
+    expect(iso(row.due_at)).toBe('2026-03-01T03:00:00.000Z');
+    expect(row.note).toBe('n6');
+    // nothing else to write: a no-op, not an error
+    await alice.model('el.doc').browse(d).write({ due_at: '2026-03-01T03:00:00+00:00' });
+  });
+
+  it('N-L2: another instant is refused in every format, and a zone-less value is read as UTC, not as the writer\'s offset', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'D2', due_at: '2026-03-01T10:00:00+07:00', due_on: '2026-03-01' })).ids[0]!;
+    for (const other of ['2026-03-01T03:00:01Z', '2026-03-01T10:00:00Z', '2026-03-01T10:00:00', '2026-03-01 03:00:00.001', '2026-03-02', 'tomorrow']) {
+      await expect(alice.model('el.doc').browse(d).write({ due_at: other, note: 'x' })).rejects.toThrow(/locked after creation/);
+    }
+    await expect(alice.model('el.doc').browse(d).write({ due_on: '2026-03-02' })).rejects.toThrow(/locked after creation/);
+    await expect(alice.model('el.doc').browse(d).write({ due_on: '2026-03-01T22:00:00Z', due_at: null as unknown as string })).rejects.toThrow(/locked after creation/);
+    const row = await doc(d);
+    expect(iso(row.due_at)).toBe('2026-03-01T03:00:00.000Z');
+    expect(row.note).toBeFalsy();
   });
 });
