@@ -177,7 +177,16 @@ export class RecordsetImpl implements Recordset {
       params,
     });
     return rows.map((row) => Object.fromEntries([
-      ...groups.map((group, index) => [group.granularity ? group.name + ':' + group.granularity : group.name, row['group_' + index]]),
+      ...groups.map((group, index) => {
+        const key = group.granularity ? group.name + ':' + group.granularity : group.name;
+        const value = row['group_' + index];
+        // A plain date key is a day, like read(): 'YYYY-MM-DD', not the driver's Date (#22).
+        // Date buckets (granularity) and datetime keys stay instants, see timestamps.test.ts.
+        if (group.field.type === 'date' && !group.granularity && value instanceof Date && Number.isFinite(value.getTime())) {
+          return [key, value.toISOString().slice(0, 10)];
+        }
+        return [key, value];
+      }),
       ['__count', row.__count],
       ...aggregates.map((aggregate, index) => {
         const value = row['__agg_' + index];
