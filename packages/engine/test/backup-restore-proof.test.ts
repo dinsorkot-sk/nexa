@@ -5,6 +5,10 @@ import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
 import { AttachmentService, backupOfflinePgliteTenant, MetadataStore, PgliteTenantManager, recoverOfflinePgliteTenant } from '../src/index.js';
 
+// Both tests open real disk-backed PGlite tenants (about 8 s to bootstrap a new one when the machine is idle) and copy or
+// dump the data directory, so they are I/O and CPU bound and several times slower under load. Measured alone: first test
+// about 40 s, second about 12 s. A shared bootstrapped template copied per test was tried and was not cheaper: dumping a
+// freshly copied data directory costs more than the bootstrap it saves. So the limit is explicit, not the 30 s default.
 const diskBackedRestoreTimeoutMs = 180_000;
 
 describe('PGlite tenant snapshot proof', () => {
@@ -100,5 +104,5 @@ describe('PGlite tenant snapshot proof', () => {
       await manager.closeAll();
       await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-  });
+  }, diskBackedRestoreTimeoutMs);
 });
