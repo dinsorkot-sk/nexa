@@ -215,8 +215,8 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     const inv = await invoice(p, 1000, 70);
     const cn = await draftNote(inv, p, 1000, 70);
     await post('x_move', [cn], 'th_accounting.move_post');
-    await expect(post('x_move', [cn], 'th_accounting.move_cancel')).rejects.toThrow();
-    await expect(quiet(env.model('x_move').browse([cn]).unlink())).rejects.toThrow();
+    await expect(post('x_move', [cn], 'th_accounting.move_cancel')).rejects.toThrow(/This operation is not allowed for record \d+ in its current state/);
+    await expect(quiet(env.model('x_move').browse([cn]).unlink())).rejects.toThrow(/cannot be deleted: a locked x_move_line record references it/);
     expect(await state(cn)).toBe('posted');
     await expect(draftNote(inv, p, 1, 0.07)).rejects.toThrow(/CN-FULLY-CREDITED/);
   });
@@ -273,7 +273,7 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     const a = await invoice(p, 1000, 70);
     const b = await invoice(p, 1000, 70);
     const cn = await draftNote(a, p, 100, 7);
-    await expect(quiet(clerk.model('x_move').browse([cn]).write({ x_origin_move_id: b }))).rejects.toThrow(/locked/);
+    await expect(quiet(clerk.model('x_move').browse([cn]).write({ x_origin_move_id: b }))).rejects.toThrow(/CN-ORIGIN-LOCKED/);
     expect((await env.model('x_move').browse([cn]).read(['x_origin_move_id']))[0]!.x_origin_move_id).toBe(a);
   });
 
@@ -383,5 +383,153 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     await post('x_move', [second], 'th_accounting.move_post');
     expect(await residual(inv)).toBeCloseTo(0, 2);
     expect(await openCredit(p)).toBeCloseTo(0, 2);
+  });
+
+  // ---- fix round: gates 2, 3, 4 and the four mutants that survived the first round ----
+  const rows = (n: number, role: string, account: string, each: number) =>
+    Array.from({ length: n }, (_, i) => line(role, account, null, each, `${role} ${i + 1}`));
+
+  it('credits an invoice with hundreds of lines: rows read grow with the notes, not the lines (gate 2)', async () => {
+    const p = await partner();
+    // 300 base lines: the first version read every line of the invoice into the script and ran out of its row budget at about 250
+    const inv = (await env.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-10', x_vat_rate: 7,
+      x_line_ids: [line('receivable', '1120', p, 321, 'AR'), line('vat', '2150', null, -21, 'Output VAT')],
+    })).ids[0]!;
+    // one bulk create keeps the fixture cheap: 300 lines of 1.00
+    await env.model('x_move_line').create(rows(300, 'base', '4100', -1).map((l) => ({ ...l.values, x_move_id: inv })));
+    await post('x_move', [inv], 'th_accounting.move_post');
+    const first = await draftNote(inv, p, 150, 10.5);
+    // the limit is also checked on a line edit of a note of such an invoice
+    await expect(quiet(env.model('x_move_line').browse([await lineOf(first, 'base')]).write({ x_debit: 300.01, x_amount_currency: 300.01 })))
+      .rejects.toThrow(/CN-LIMIT/);
+    await post('x_move', [first], 'th_accounting.move_post');
+    // the second note is also big: 300 lines of 0.50 added in one bulk create (one line rule run for 299 lines), exactly the remainder
+    const second = await draftNote(inv, p, 0.5, 10.5);
+    await env.model('x_move_line').create(rows(299, 'base', '4100', 0.5).map((l) => ({ ...l.values, x_move_id: second })));
+    await env.model('x_move_line').browse([await lineOf(second, 'receivable')]).write({ x_credit: 160.5, x_amount_currency: -160.5 });
+    await expect(quiet(env.model('x_move_line').create({ ...rows(1, 'base', '4100', 0.01)[0]!.values, x_move_id: second }))).rejects.toThrow(/CN-LIMIT/);
+    await post('x_move', [second], 'th_accounting.move_post');
+    expect(await residual(inv)).toBeCloseTo(0, 2);
+    await expect(draftNote(inv, p, 0.01, 0)).rejects.toThrow(/CN-FULLY-CREDITED/);
+  }, 240_000);
+
+  it('copies an invoice that has credit notes without copying the notes (gate 3)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const cn = await draftNote(inv, p, 100, 7);
+    const copy = (await env.model('x_move').browse([inv]).copy()).ids[0]!;
+    expect(copy).not.toBe(inv);
+    expect((await env.model('x_move').browse([copy]).read(['x_credit_note_ids']))[0]!.x_credit_note_ids).toEqual([]);
+    expect((await env.model('x_move').browse([inv]).read(['x_credit_note_ids']))[0]!.x_credit_note_ids).toEqual([cn]);
+    expect((await lineIds(copy)).length).toBe(3);
+    // copying a note is a new note of the same invoice: it counts against the limit like any other
+    const full = await draftNote(inv, p, 900, 63);
+    await expect(quiet(env.model('x_move').browse([full]).copy())).rejects.toThrow(/CN-FULLY-CREDITED|CN-LIMIT/);
+  });
+
+  it('refuses to post a note with lines of other roles hiding in it (gate 4)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    // base 100 + VAT 7 + a WHT-role debit of 893 on the sales account, receivable 1,000: balanced, but only 107 is counted by the limit
+    const sneaky = (await env.model('x_move').create(noteValues(inv, p, 100, 7, {
+      x_line_ids: [line('receivable', '1120', p, -1000, 'AR'), line('base', '4100', null, 100), line('vat', '2150', null, 7), line('wht', '4100', null, 893, 'hidden')],
+    }))).ids[0]!;
+    await expect(post('x_move', [sneaky], 'th_accounting.move_post')).rejects.toThrow(/CN-LINES/);
+    expect(await state(sneaky)).toBe('draft');
+    expect(await residual(inv)).toBeCloseTo(1070, 2);
+    // the same with a bank-role line
+    const bank = (await env.model('x_move').create(noteValues(inv, p, 100, 7, {
+      x_line_ids: [line('receivable', '1120', p, -500, 'AR'), line('base', '4100', null, 100), line('vat', '2150', null, 7), line('bank', '1110', null, 393)],
+    }))).ids[0]!;
+    await expect(post('x_move', [bank], 'th_accounting.move_post')).rejects.toThrow(/CN-LINES/);
+    expect(await residual(inv)).toBeCloseTo(1070, 2);
+    // base, VAT and receivable are exactly right and the move balances; a debit and a credit of other roles cancel each other out
+    const pair = (await env.model('x_move').create(noteValues(inv, p, 100, 7, {
+      x_line_ids: [line('receivable', '1120', p, -107, 'AR'), line('base', '4100', null, 100), line('vat', '2150', null, 7), line('wht', '4100', null, 50, 'hidden'), line('bank', '1110', null, -50)],
+    }))).ids[0]!;
+    await expect(post('x_move', [pair], 'th_accounting.move_post')).rejects.toThrow(/CN-LINES/);
+    expect(await state(pair)).toBe('draft');
+  });
+
+  it('settles the receivable once, however often the posted note is written (double reconcile)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const cn = await draftNote(inv, p, 500, 35);
+    await post('x_move', [cn], 'th_accounting.move_post');
+    expect(await residual(inv)).toBeCloseTo(535, 2);
+    await env.model('x_move').browse([cn]).write({ x_ref: 'first' });
+    await env.model('x_move').browse([cn]).write({ x_ref: 'second' });
+    expect(await residual(inv)).toBeCloseTo(535, 2);
+    expect(await residual(cn)).toBeCloseTo(0, 2);
+    // a second note then settles the rest and no more
+    const next = await draftNote(inv, p, 500, 35);
+    await post('x_move', [next], 'th_accounting.move_post');
+    await env.model('x_move').browse([cn, next]).write({ x_ref: 'again' });
+    expect(await residual(inv)).toBeCloseTo(0, 2);
+    expect(await openCredit(p)).toBeCloseTo(0, 2);
+  });
+
+  it('refuses an origin in another currency (mutant: currency check)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const [other] = (await env.model('res.currency').search([['id', '!=', currencyId]], { limit: 1, order: 'id' })).ids;
+    expect(other).toBeDefined();
+    const foreign = noteValues(inv, p, 100, 7, { x_currency_id: other });
+    foreign.x_line_ids = foreign.x_line_ids.map((l) => ({ ...l, values: { ...l.values, x_currency_id: other } }));
+    await expect(quiet(env.model('x_move').create(foreign))).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+  });
+
+  it('refuses an origin of another company (mutant: company check)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const [otherCompany] = (await env.model('res.company').create({ name: `Other company ${TENANT}` })).ids;
+    const foreign = noteValues(inv, p, 100, 7, { x_company_id: otherCompany });
+    foreign.x_line_ids = foreign.x_line_ids.map((l) => ({ ...l, values: { ...l.values, x_company_id: otherCompany } }));
+    await expect(quiet(env.model('x_move').create(foreign))).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+  });
+
+  it('adds up in whole satang, not in floating point (mutant: rounding)', async () => {
+    const p = await partner();
+    // 0.10 + 0.20 is 0.30000000000000004 as floats: the exact remainder must still pass
+    const small = await invoice(p, 0.3, 0);
+    await draftNote(small, p, 0.1, 0);
+    await draftNote(small, p, 0.2, 0);
+    await expect(draftNote(small, p, 0.01, 0)).rejects.toThrow(/CN-FULLY-CREDITED/);
+    // three notes of 33.335 on 100.00: the ledger keeps 33.34 a line, so two fit and the third is 33.34 above a remainder of 33.32
+    const q = await partner();
+    const inv = await invoice(q, 100, 0);
+    const stored: number[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const id = await draftNote(inv, q, 33.335, 0);
+      stored.push(Number((await env.model('x_move_line').browse([await lineOf(id, 'base')]).read(['x_amount_currency']))[0]!.x_amount_currency));
+    }
+    expect(stored).toEqual([33.34, 33.34]);
+    await expect(draftNote(inv, q, 33.335, 0)).rejects.toThrow(/CN-LIMIT-GROSS.*remaining 33\.32/);
+  });
+
+  it('gives a clear error, not a quota failure, when one invoice has too many open notes (gate 2)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000000, 70000);
+    const cn = await draftNote(inv, p, 1, 0.07);
+    // 600 more note rows copied straight in the database: creating that many through the engine would take minutes
+    const cols = (await handle.driver.query<{ column_name: string }>({
+      text: "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x_move' AND column_name <> 'id' ORDER BY ordinal_position", params: [],
+    })).map((c) => `"${c.column_name}"`).join(', ');
+    await handle.driver.query({ text: `INSERT INTO x_move (${cols}) SELECT ${cols} FROM x_move, generate_series(1, $2) WHERE id = $1`, params: [cn, 600] });
+    await expect(draftNote(inv, p, 1, 0.07)).rejects.toThrow(/CN-TOO-MANY-NOTES/);
+    await expect(quiet(env.model('x_move').browse([cn]).write({ x_ref: 'edit' }))).rejects.toThrow(/CN-TOO-MANY-NOTES/);
+  });
+
+  it('keeps the original invoice fixed for an administrator too (R10)', async () => {
+    const p = await partner();
+    const a = await invoice(p, 1000, 70);
+    const b = await invoice(p, 1000, 70);
+    const cn = await draftNote(a, p, 100, 7);
+    await expect(quiet(env.model('x_move').browse([cn]).write({ x_origin_move_id: b }))).rejects.toThrow(/CN-ORIGIN-LOCKED/);
+    await expect(quiet(env.model('x_move').browse([cn]).write({ x_origin_move_id: null }))).rejects.toThrow(/CN-ORIGIN-LOCKED/);
+    // writing the same value again is not a change
+    await env.model('x_move').browse([cn]).write({ x_origin_move_id: a });
   });
 });
