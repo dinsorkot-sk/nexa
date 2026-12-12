@@ -63,7 +63,12 @@ describe('platform control plane, pack export & studio copilot', () => {
   let defaultAdminToken = '';
   let defaultRegularToken = '';
 
-  it('provisions a tenant and sets up default-tenant admin & regular users', async () => {
+  // Each test below opens one PGlite tenant (bootstrap + install of base on first use), the dominant cost of this
+  // file: about 10 s each alone and about twice that under full-suite load. They were one test that opened both
+  // tenants (28 to 45 s against a 30 s limit), so the work is split in two, each with a limit well above its cost.
+  const TENANT_OPEN_TIMEOUT = 45_000;
+
+  it('provisions a tenant through platform signup', async () => {
     const signup = await request('POST', 'platform/signup', {
       tenant: tenantSlug,
       name: 'Nova Admin',
@@ -73,7 +78,10 @@ describe('platform control plane, pack export & studio copilot', () => {
     });
     expect(signup.status).toBe(201);
     tenantAdminToken = signup.body.accessToken as string;
+    expect(tenantAdminToken).toBeTruthy();
+  }, TENANT_OPEN_TIMEOUT);
 
+  it('sets up default-tenant admin & regular users', async () => {
     const defaultHandle = await engine.tenant('default');
     const suEnv = defaultHandle.env({ uid: SUPERUSER_ID });
     const [companyId] = (await suEnv.model('res.company').search([])).ids;
@@ -101,7 +109,9 @@ describe('platform control plane, pack export & studio copilot', () => {
     const authService = app.get(AuthService);
     defaultAdminToken = (await authService.issueSession('default', defaultAdminUid, 'Default admin')).token;
     defaultRegularToken = (await authService.issueSession('default', regularUid, 'Default regular')).token;
-  }, 30_000);
+    expect(defaultAdminToken).toBeTruthy();
+    expect(defaultRegularToken).toBeTruthy();
+  }, TENANT_OPEN_TIMEOUT);
 
   it('enforces platform admin authorization on /api/platform/tenants endpoints', async () => {
     const unauth = await request('GET', 'platform/tenants');
