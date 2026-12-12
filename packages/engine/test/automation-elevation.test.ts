@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AccessError, AutomationRuleService, PgliteTenantManager, ServerActionService, ValidationError,
+  AccessError, AutomationRuleService, PgliteTenantManager, ServerActionService, ValidationError, resolveModels,
   ensureSecurityTables, securityModels, writeModuleSecurity, type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 import { configModels } from '../src/base/config-models.js';
@@ -393,5 +393,30 @@ describe('lockAfterCreate on dates and datetimes (#75)', () => {
     const row = await doc(d);
     expect(iso(row.due_at)).toBe('2026-03-01T03:00:00.000Z');
     expect(row.note).toBeFalsy();
+  });
+});
+
+// Regression tests for the #74 re-review (N-L1): code-defined fields obey the same lock rule as custom fields.
+describe('lockAfterCreate on code-defined fields (#75)', () => {
+  const target: ModelDef = { name: 'lk.target', origin: 'module', fields: { name: { type: 'char' } } };
+  const build = (fields: ModelDef['fields']) => () => resolveModels([target, { name: 'lk.doc', origin: 'module', fields }]);
+
+  it('N-L1: a lock on a many2many, one2many, json, computed or related code-defined field is refused when the registry is built', () => {
+    expect(build({ tag_ids: { type: 'many2many', comodel: 'lk.target', lockAfterCreate: true } })).toThrow(/lockAfterCreate on 'lk.doc.tag_ids' needs a stored/);
+    expect(build({ line_ids: { type: 'one2many', comodel: 'lk.target', inverseName: 'doc_id', lockAfterCreate: true } })).toThrow(/'lk.doc.line_ids' needs a stored/);
+    expect(build({ data: { type: 'json', lockAfterCreate: true } })).toThrow(/'lk.doc.data' needs a stored/);
+    expect(build({ calc: { type: 'char', computeExpr: "'a'", lockAfterCreate: true } })).toThrow(/'lk.doc.calc' needs a stored/);
+    expect(build({ link_id: { type: 'many2one', comodel: 'lk.target' }, shown: { type: 'char', related: 'link_id.name', lockAfterCreate: true } }))
+      .toThrow(/'lk.doc.shown' needs a stored/);
+    expect(build({ flag: { type: 'char', lockAfterCreate: 'yes' as unknown as boolean } })).toThrow(/Invalid lockAfterCreate on 'lk.doc.flag'/);
+  });
+
+  it('N-L1: lockAfterCreate: false is accepted on any type, and a supported field still registers with the flag', () => {
+    expect(build({ tag_ids: { type: 'many2many', comodel: 'lk.target', lockAfterCreate: false } })).not.toThrow();
+    const models = build({
+      code: { type: 'char', lockAfterCreate: true }, link_id: { type: 'many2one', comodel: 'lk.target', lockAfterCreate: true },
+      due: { type: 'datetime', lockAfterCreate: true },
+    })();
+    expect([...models.get('lk.doc')!.fields.values()].filter((f) => f.lockAfterCreate).map((f) => f.name).sort()).toEqual(['code', 'due', 'link_id']);
   });
 });

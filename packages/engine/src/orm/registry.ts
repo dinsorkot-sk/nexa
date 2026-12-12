@@ -62,6 +62,21 @@ export function validateCompanyDependentOptions(model: string, name: string, f: 
   if (!valid) throw new ValidationError(`Company-dependent field '${label}' requires a supported literal default`);
 }
 
+/** Field types a lockAfterCreate flag may apply to (see recordset.ts checkLockedFields). */
+const LOCKABLE_TYPES = new Set<string>(['char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one']);
+
+/**
+ * lockAfterCreate compares one stored value, so it covers only stored, plain scalar and many2one fields. Shared by
+ * module-defined fields (model registry) and custom fields (metadata store), so neither can skip the rule (#75 N-L1).
+ */
+export function validateLockAfterCreate(model: string, name: string, f: FieldDef): void {
+  if (f.lockAfterCreate === undefined) return;
+  if (typeof f.lockAfterCreate !== 'boolean') throw new ValidationError(`Invalid lockAfterCreate on '${model}.${name}'`);
+  if (f.lockAfterCreate && (!LOCKABLE_TYPES.has(f.type) || f.companyDependent || f.compute || f.computeExpr || f.related || f.store === false)) {
+    throw new ValidationError(`lockAfterCreate on '${model}.${name}' needs a stored char, text, number, boolean, date, selection or many2one field`);
+  }
+}
+
 function mergeFields(base: Record<string, FieldDef>, additions: Record<string, FieldDef>): Record<string, FieldDef> {
   const result = { ...base };
   for (const [name, next] of Object.entries(additions)) {
@@ -164,6 +179,7 @@ export function resolveModels(defs: readonly ModelDef[]): Map<string, ResolvedMo
     const all = def.abstract ? def.fields : { ...MAGIC_FIELDS, ...def.fields };
     for (const [fname, f] of Object.entries(all)) {
       validateCompanyDependentOptions(name, fname, f);
+      validateLockAfterCreate(name, fname, f);
       if (f.computeExpr !== undefined && typeof f.computeExpr !== 'string') throw new EngineError(`Invalid compute expression on '${name}.${fname}'`);
       if (f.defaultExpr !== undefined && typeof f.defaultExpr !== 'string') throw new EngineError(`Invalid default expression on '${name}.${fname}'`);
       if (f.defaultExpr !== undefined && f.default !== undefined) throw new EngineError(`Field '${name}.${fname}' cannot have both default and defaultExpr`);
