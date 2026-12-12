@@ -64,7 +64,7 @@ export class RecordsetImpl implements Recordset {
 
   browse(ids: number | number[]): Recordset {
     const list = Array.isArray(ids) ? ids : [ids];
-    for (const id of list) if (!Number.isInteger(id) || id <= 0) throw new EngineError(`Invalid id ${id}`);
+    for (const id of list) if (!isRowId(id)) throw new EngineError(`Invalid id ${id}`);
     return new RecordsetImpl(this.env, this.model, [...new Set(list)]);
   }
 
@@ -1696,10 +1696,14 @@ async function validateRecomputed(env: EnvImpl, done: Todo): Promise<void> {
 function toCommands(f: ResolvedField, v: unknown): X2ManyCommand[] {
   if (v === false || v === null || v === undefined) return [{ op: 'clear' }];
   if (!Array.isArray(v)) throw new ValidationError(`Field '${f.name}' expects a list of ids or commands`);
-  if (v.every((x) => Number.isInteger(x))) return [{ op: 'set', ids: v as number[] }];
+  if (v.every((x) => Number.isInteger(x))) {
+    // an id outside the int4 row id range never reaches the database (#90)
+    if (!v.every(isRowId)) throw new ValidationError(`Field '${f.name}' expects a list of valid record ids`);
+    return [{ op: 'set', ids: v as number[] }];
+  }
   return v.map((c) => {
     const cmd = c as X2ManyCommand;
-    const okId = (x: unknown) => Number.isInteger(x) && (x as number) > 0;
+    const okId = isRowId;
     if (cmd && typeof cmd === 'object' && 'check_version' in cmd &&
         (f.type !== 'one2many' || (cmd.op !== 'update' && cmd.op !== 'delete') ||
          typeof cmd.check_version !== 'string' || !/^\d{1,10}$/.test(cmd.check_version))) {
@@ -1925,8 +1929,11 @@ function lockMoment(type: 'date' | 'datetime', v: unknown): unknown {
 
 /** A value that can be the id of a row: the id column is a 32-bit integer, so a larger or fractional number never reaches the lookup. */
 function isRowId(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= INT4_MAX;
 }
+
+const INT4_MIN = -2147483648;
+const INT4_MAX = 2147483647;
 
 function coerce(f: ResolvedField, v: unknown): unknown {
   if (v === null || v === undefined || (v === false && f.type !== 'boolean')) return null;
@@ -1935,8 +1942,12 @@ function coerce(f: ResolvedField, v: unknown): unknown {
     case 'boolean':
       return Boolean(v);
     case 'integer':
+      // INTEGER column (int4): a value outside its range would reach Postgres as a raw "out of range" error (#90)
+      if (!Number.isInteger(v) || (v as number) < INT4_MIN || (v as number) > INT4_MAX) throw new ValidationError(`Field '${f.name}' expects an integer`);
+      return v;
     case 'many2one':
-      if (!Number.isInteger(v)) throw new ValidationError(`Field '${f.name}' expects an integer`);
+      // the id column is SERIAL and a many2one is INTEGER (int4): a row id is 1..INT4_MAX
+      if (!isRowId(v)) throw new ValidationError(`Field '${f.name}' expects an integer`);
       return v;
     case 'float':
     case 'monetary':
