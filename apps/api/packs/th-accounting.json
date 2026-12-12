@@ -229,6 +229,7 @@
     { "field": { "model": "x_move_line", "name": "x_debit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Debit", "default": 0 } },
     { "field": { "model": "x_move_line", "name": "x_credit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Credit", "default": 0 } },
     { "field": { "model": "x_move_line", "name": "x_amount_currency", "type": "monetary", "currencyField": "x_currency_id", "label": "Amount in Currency", "default": 0 } },
+    { "field": { "model": "x_move_line", "name": "x_is_recv_debit", "type": "boolean", "label": "Is Receivable Debit", "store": true, "computeExpr": "x_role == 'receivable' && x_amount_currency > 0" } },
     { "field": { "model": "x_move_line", "name": "x_balance", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Balance", "store": true, "computeExpr": "float_round(x_debit - x_credit, 0.01)" } },
     { "field": { "model": "x_move_line", "name": "x_pnl_amount", "type": "monetary", "currencyField": "x_company_currency_id", "label": "P&L Amount", "store": true, "computeExpr": "float_round(x_credit - x_debit, 0.01)" } },
     {
@@ -294,6 +295,7 @@
     { "field": { "model": "x_move", "name": "x_cn_vat_total", "type": "float", "label": "VAT Lines Total", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_vat').sum('x_amount_currency'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_cn_recv_total", "type": "float", "label": "Receivable Lines Total", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_receivable').sum('x_amount_currency'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_cn_other_lines", "type": "integer", "label": "Lines of Other Roles", "store": true, "computeExpr": "x_line_ids.filtered('x_is_cn_other').count()" } },
+    { "field": { "model": "x_move", "name": "x_cn_recv_debits", "type": "integer", "label": "Receivable Debit Lines", "store": true, "computeExpr": "x_line_ids.filtered('x_is_recv_debit').count()" } },
     { "field": { "model": "x_move", "name": "x_cn_base_lines", "type": "integer", "label": "Base Lines", "store": true, "computeExpr": "x_line_ids.filtered('x_is_base').count()" } },
 
     { "model": { "name": "x_move_link", "description": "Reconciliation Links" } },
@@ -565,7 +567,7 @@
             { "expr": "x_line_ids.all('x_currency_ok')", "message": "Currency mismatch" },
             { "expr": "x_move_type != 'out_refund' || x_origin_move_id.id != null", "message": "[CN-NO-ORIGIN] A credit note must reference a posted original tax invoice. / ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิมที่ผ่านรายการแล้ว" },
             { "expr": "x_move_type != 'out_refund' || (x_cn_reason != null && (x_cn_reason != 'other_dg' || (x_cn_reason_text != null && x_cn_reason_text != '')))", "message": "[CN-NO-REASON] A legal reason is required before posting a credit note. / ต้องระบุสาเหตุการลดหนี้ตามที่กฎหมายกำหนดก่อนผ่านรายการ" },
-            { "expr": "x_move_type != 'out_refund' || (x_cn_other_lines == 0 && float_is_zero(x_cn_recv_total + x_cn_base_total + x_cn_vat_total, 0.01))", "message": "[CN-LINES] A credit note may only have base, VAT and receivable lines, and the receivable must equal base plus VAT exactly. / ใบลดหนี้มีได้เฉพาะรายการราคาก่อนภาษี ภาษีมูลค่าเพิ่ม และลูกหนี้ และยอดลูกหนี้ต้องเท่ากับราคาก่อนภาษีรวมภาษีทุกสตางค์" }
+            { "expr": "x_move_type != 'out_refund' || (x_cn_other_lines == 0 && x_cn_recv_debits == 0 && float_is_zero(x_cn_recv_total + x_cn_base_total + x_cn_vat_total, 0.01))", "message": "[CN-LINES] A credit note may only have base, VAT and receivable lines, the receivable must equal base plus VAT exactly, and no receivable line may be a debit. / ใบลดหนี้มีได้เฉพาะรายการราคาก่อนภาษี ภาษีมูลค่าเพิ่ม และลูกหนี้ ยอดลูกหนี้ต้องเท่ากับราคาก่อนภาษีรวมภาษีทุกสตางค์ และรายการลูกหนี้ต้องไม่เป็นเดบิต" }
           ],
           "effects": [
             {

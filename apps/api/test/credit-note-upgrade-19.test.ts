@@ -24,7 +24,7 @@ type Step = {
 const ADDED_FIELDS = new Set([
   'x_origin_move_id', 'x_cn_reason', 'x_cn_reason_text', 'x_credit_note_ids',
   'x_cn_base_total', 'x_cn_vat_total', 'x_cn_recv_total', 'x_cn_other_lines', 'x_cn_base_lines',
-  'x_is_vat', 'x_is_receivable', 'x_is_cn_other',
+  'x_is_vat', 'x_is_receivable', 'x_is_cn_other', 'x_is_recv_debit', 'x_cn_recv_debits',
 ]);
 const isAddedRecord = (id: string | undefined) => Boolean(id && /^(action|automation)_credit_note_/.test(id));
 
