@@ -1925,8 +1925,11 @@ function lockMoment(type: 'date' | 'datetime', v: unknown): unknown {
 
 /** A value that can be the id of a row: the id column is a 32-bit integer, so a larger or fractional number never reaches the lookup. */
 function isRowId(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= INT4_MAX;
 }
+
+const INT4_MIN = -2147483648;
+const INT4_MAX = 2147483647;
 
 function coerce(f: ResolvedField, v: unknown): unknown {
   if (v === null || v === undefined || (v === false && f.type !== 'boolean')) return null;
@@ -1935,8 +1938,12 @@ function coerce(f: ResolvedField, v: unknown): unknown {
     case 'boolean':
       return Boolean(v);
     case 'integer':
+      // INTEGER column (int4): a value outside its range would reach Postgres as a raw "out of range" error (#90)
+      if (!Number.isInteger(v) || (v as number) < INT4_MIN || (v as number) > INT4_MAX) throw new ValidationError(`Field '${f.name}' expects an integer`);
+      return v;
     case 'many2one':
-      if (!Number.isInteger(v)) throw new ValidationError(`Field '${f.name}' expects an integer`);
+      // the id column is SERIAL and a many2one is INTEGER (int4): a row id is 1..INT4_MAX
+      if (!isRowId(v)) throw new ValidationError(`Field '${f.name}' expects an integer`);
       return v;
     case 'float':
     case 'monetary':
