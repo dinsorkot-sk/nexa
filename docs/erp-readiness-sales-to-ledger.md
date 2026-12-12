@@ -97,6 +97,9 @@ Gaps, in recommended order:
     partly paid invoice can be credited in full. The `th_accounting` pack (1.2.0, #19) instead caps the
     total of all draft and posted credit notes of one invoice at the invoice (gross, base and VAT, each to
     the satang), whatever the payment state; an excess over the unpaid amount stays as an open customer credit.
+    A posted note must hold only base, VAT and receivable lines with the receivable equal to base plus VAT.
+    Notes made before 1.2.0 have no original invoice: they keep working but are not counted
+    (see "Known limits" in `docs/thai-tax-checklist.md`).
 - **Zero VAT line:** the Thai posting button always adds a VAT item, which is zero when no line is taxed.
 - **Configuration lives in a test.** The configuration is the proof's own fixture. A reusable Thai
   "starter pack" (data and records that an administrator imports) does not exist yet.
