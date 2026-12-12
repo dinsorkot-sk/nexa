@@ -53,7 +53,7 @@ default. The repository declares Node 26; these runs used Node 24.
 | 21 | Invoice payment state (paid / partial) back on the invoice | non-stored compute over its reconcilable ledger lines' `x_residual_currency` | Proven (HTTP) | T3a: not_paid → partial → paid → not_paid after unreconcile |
 | 22 | Concurrency (parallel post / match / lock edits) | row locks, lock order | Proven per primitive (real PostgreSQL); not on the assembled accounting fixture | `test/pg/policy-transition.test.ts` (two concurrent posts: one number, one skip), `policy-matching.test.ts` (no double consumption, duplicate unmatch), `policy-lifecycle.test.ts` (child writes vs lock transition), `policy-datelock.test.ts` (concurrent ratchet), `concurrency.test.ts` (no_gap sequence) |
 | 24 | Thai full tax invoice data and numbering | Studio `x_vat`/`x_branch` on company and partner; `post_th` transition checks `is_digits(x_vat, 13)` and branch; per-type no-gap sequences INV/CN/DN | Proven (HTTP) | T3b; a missing or 12-digit buyer tax ID is refused and rolled back; the number is engine-owned |
-| 25 | Credit and debit notes | credit note button copies base items negated with their taxes; posting requires the origin invoice and a reason; debit note created as a document of type `debit` | Proven (HTTP) | T3b: CN reverses revenue and VAT and settles the invoice by reconciliation |
+| 25 | Credit and debit notes | credit note button copies base items negated with their taxes; posting requires the origin invoice and a reason; debit note created as a document of type `debit` | Proven (HTTP); the cap is proven in the `th_accounting` pack | T3b: CN reverses revenue and VAT and settles the invoice by reconciliation. `apps/api/test/credit-note-limit-19.test.ts` (#19): the notes of one invoice cannot total more than its gross, base or VAT; drafts count; a posted note settles the open receivable up to the amount still due |
 | 26 | Customer payment with withholding tax | `x_wht_amount` on the payment; items: bank = amount − WHT, WHT asset, receivable −amount | Proven (HTTP) | T3b: 1,070 invoice paid as 1,040 bank + 30 WHT, invoice paid |
 | 23 | End-user UI | — | **Gap** | `apps/web` is a starter page (`app/pages/index.vue`); every proven surface is HTTP or engine |
 
@@ -80,7 +80,7 @@ default. The repository declares Node 26; these runs used Node 24.
   T3b limits: VAT is posted only for lines taxed with the company VAT tax (other taxes, e.g. 0% export,
   post no tax line); the Thai posting button always adds a VAT item, which is zero when no line is
   taxed; the WHT payment button requires a WHT amount above zero; the tax ID format is checked, not its
-  check digit; a credit note can be issued until the invoice is settled, so several drafts are possible;
+  check digit; the T3b proof lets a credit note be issued until the invoice is settled, so several drafts are possible (the `th_accounting` pack 1.2.0 is stricter: the notes of one invoice may never total more than the invoice, issue #19);
   the generic T3a buttons are narrowed so they cannot post VAT-company invoices or WHT payments.
 - Steps 12 and 14 are now available over HTTP (Studio `unique`; Studio fields on `res.company`,
   user decision 2026-11-27). The accounting proof still has to be rebuilt over HTTP to use them.
