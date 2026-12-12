@@ -1,0 +1,63 @@
+# Thai tax checklist for the accounting pack
+
+Items a Thai tax expert has to confirm before the features below are called compliant (issue #21). This file only holds the items raised by issue #19 so far; add the other areas (VAT, withholding tax, e-Tax Invoice) here.
+
+What the product does for #19 (th_accounting pack 1.2.0):
+
+- The credit notes of one tax invoice (draft and posted) may not total more than the invoice: gross, amount before VAT and VAT are each checked to the satang, whatever the payment state. TC-10 and TC-11 below are the legal basis questions behind this rule and are **unverified**.
+- A credit note must name its original invoice and a legal reason before it is posted (TC-2, TC-3). The reason list follows s.82/10 as paraphrased in TC-2; whether it is complete (Announcement No. 82) is **unverified**.
+- A posted credit note cannot be cancelled, deleted or reversed (TC-9, TC-12, Q5).
+- A credit note may only carry amount-before-VAT, VAT and customer-receivable lines, and the receivable must equal base plus VAT exactly, and no receivable line may be a debit (a hidden debit and credit pair would leave an extra open customer credit); it is checked when the note is posted (`[CN-LINES]`).
+- Not built yet: the date rule (Q9), the one-month posting warning (TC-4), the "ใบลดหนี้" print layout fields (TC-3, TC-5), a debit-note-aware limit (Q3), VAT rounding for a closing note (Q6), foreign currency VAT (Q7).
+
+## Known limits of the credit note rules (pack 1.2.0)
+
+Accepted gaps after review of issue #19. None is hidden by a test; each is listed so the expert and the next developer see it.
+
+1. **Note date vs invoice date (Q9):** a credit note dated before its invoice is not refused.
+2. **One-month warning (TC-4):** no warning when a note is posted after the following tax month.
+3. **Remaining creditable amount:** the user sees it only inside the error text of a refused note, not as a field or on the form.
+4. **Closing note VAT (Q6):** when the last note closes the invoice, its VAT is not adjusted for satang rounding; the user may have to enter 1 satang by hand.
+5. **Posted note lock text:** cancelling or deleting a posted note is refused by the engine's generic lifecycle message, not a Thai `[CN-...]` text.
+6. **Error code depends on order:** when one change breaks several rules, the first failing check wins (for example `CN-NO-ORIGIN` before `CN-NO-REASON`, `CN-LIMIT-GROSS` before `CN-LIMIT-BASE`).
+7. **Legacy notes:** credit notes created before 1.2.0 have no original invoice. They are not counted against any invoice, so an invoice that already has such a note can still be credited up to its full value. They cannot be back-filled, because the lifecycle freezes posted notes. A legacy draft can get its original set once, then it is checked like a new note. Legacy notes can still be edited and reconciled as before.
+8. **Original cannot be changed:** once a credit note has an original invoice, nobody (administrator included) can change or clear it; cancel the draft and create a new note.
+9. **Notes per invoice:** at most 600 draft and posted credit notes per invoice (`[CN-TOO-MANY-NOTES]`), because the script sandbox reads at most 1000 rows per run.
+10. **Concurrency:** two users posting notes for the same invoice at the same moment are serialised by a row lock on the invoice. This is tested only on the in-memory test database, not on a real PostgreSQL server (follow-up issue).
+11. **Copying:** copying an invoice does not copy its credit notes (`x_credit_note_ids` is not copied); copying a credit note copies its original link and is checked like any new note.
+
+## Credit notes (ใบลดหนี้): limit per invoice (issue #19)
+
+Each row: item, source, status, date checked 2026-12-12. "Verified" means the page on rd.go.th was read through a fetch agent. For statutes only a structured paraphrase was read, not a verbatim quote, so the expert must read the original before sign-off. Nothing here is legal advice.
+
+| ID | Item | Source | Status |
+|---|---|---|---|
+| TC-1 | Seller deducts the VAT on a credit note from output tax in the tax month the credit note is issued. A registered buyer deducts the same VAT from input tax in the month it receives the note. | Revenue Code s.82/10, https://www.rd.go.th/5206.html (ss.80-82/18, page updated 30-10-2023) | verified (paraphrase) |
+| TC-2 | Credit note is allowed only for these events: goods price reduced (defect, damage, shortage, price stated too high, or other cause set by the Director-General); the same for services; goods returned (defective, not as sampled or described, or other cause set by the Director-General); service contract terminated on grounds set by the Director-General. | s.82/10(1)-(4), https://www.rd.go.th/5206.html; extra causes under Director-General Announcement No. 82 (cited in https://rd.go.th/23427.html and found via https://rd.go.th/44639.html) | s.82/10: verified (paraphrase). Announcement No. 82 content: unverified (cited second-hand, text not read) |
+| TC-3 | Credit note shows (1) the word "ใบลดหนี้" (2) issuer name, address, tax ID (3) buyer name and address (4) date (5) original invoice number and book number, original value, correct value, difference, and VAT on the difference (6) short explanation of the cause (7) other items set by the Director-General. Item (5) is the only legal basis for "the note cannot exceed the invoice". | s.86/10, https://www.rd.go.th/5208.html (ss.85-86/14, page updated 16-09-2025) | verified (paraphrase). The conclusion that the total of all notes cannot exceed the original value is a derivation by the requirements author, not express text: unverified as an express rule |
+| TC-4 | Issue the credit note in the tax month the event occurs; if that is impossible, in the following month. | s.86/10 lead paragraph, https://www.rd.go.th/5208.html; ruling กค 0811(กม)/พ.279 (23 Feb 1999), https://rd.go.th/23427.html | verified |
+| TC-5 | Extra required content (buyer tax ID and branch / head office, e-document statement) for credit notes set by Director-General Announcements No. 195 and No. 201. | https://www.rd.go.th/48267.html (No. 195, updated 13-01-2023), https://www.rd.go.th/27984.html (No. 201, signed 26 Dec 2556); procedure order ป.80/2542, https://www.rd.go.th/3574.html | verified that the pages exist and what they add; the full field list is unverified (not read in full) |
+| TC-6 | A credit note without the word "ใบลดหนี้" (for example "ใบหักหนี้") is incomplete; the issuer is liable under s.90(12); a registered buyer can still deduct input VAT in the month received. | RD ruling, https://rd.go.th/23757.html | verified at summary level (page read by search result only, not by full fetch): treat as unverified until the expert reads it |
+| TC-7 | A discount that is not a s.82/10 event (volume-target rebate) cannot be issued as a s.86/10 credit note. If issued, the issuer pays the VAT on it (s.86/13) and a penalty of twice the VAT (s.89(6)). A commercial credit document is allowed. | RD ruling กค 0811/พ.7827 (25 Dec 2000), https://rd.go.th/24192.html | verified |
+| TC-8 | Wrong price entered ("ลดหนี้เนื่องจากออกราคาขายผิด") was held not to be a s.82/10 cause in one ruling; a return between VAT-registered traders under a trade agreement was held to be a cause in another. Cause text must match the real cause. | https://rd.go.th/28152.html (0702/4334, 27 May 2016); https://rd.go.th/31026.html (0706/พ./2067, 10 Mar 2006) | read through fetch-agent summary only; unverified in detail. Note: s.82/10(1) as paraphrased above lists "price stated too high" as a cause, so these two rulings must be reconciled by the expert (Q10) |
+| TC-9 | A second credit note for the same invoice and same event is a duplicate and not allowed. A debit note cannot be used to cancel a wrongly issued credit note (s.82/9). | RD ruling กค 0811/พ.09142 (2 Sep 1999), https://rd.go.th/23714.html | verified as a statement of that ruling; the rulings date from 1999-2000, so whether they still reflect current practice is unverified |
+| TC-10 | Total of credit notes per invoice cannot exceed the original invoice value (this issue's rule). | No express text found in s.82/10, s.86/10 or the rulings read | unverified. Needs expert confirmation (Q1) |
+| TC-11 | A credit note is not limited by payment state; refund of money is outside the tax document. | s.82/10 has no payment condition (paraphrase). RD site search found no ruling on a partly paid invoice (search run 2026-12-12) | unverified (absence of a ruling is not proof) |
+| TC-12 | The credit note is treated as a tax invoice for numbering and record rules (s.86/4 paragraph 2), so the gap-free numbering and immutability rules for tax invoices also apply. | s.86/10 closing paragraph, https://www.rd.go.th/5208.html | verified (paraphrase) |
+
+Checked on: 2026-12-12, at rd.go.th. Statute pages shown with their "page updated" dates. Please also compare with the Revenue Code in the Royal Gazette (ratchakitcha) before sign-off; It was not checked.
+
+## Open questions for the Thai tax expert (#21, do not block development)
+
+- Q1. Is there an express legal limit that credit notes in total cannot exceed the original tax invoice value? If not, is the product limit (original gross, base and VAT) acceptable as a control?
+- Q2. After one credit note for an event, can a second credit note for a different event on the same invoice be issued? How should the system prove "different event"?
+- Q3. After a debit note (s.82/9) raises the invoice value, may credit notes exceed the original invoice amount up to "original plus debit notes"?
+- Q4. When the buyer has paid in full or in part, is a credit note with the customer refunded or offset later acceptable, or does the Revenue Department expect the refund to be done at the same time? Is the recommended rule (limit = original gross regardless of payment) acceptable?
+- Q5. How should a wrongly issued posted credit note be corrected (cancel with buyer's return of the document, new credit note, reversal)? Ruling พ.09142 forbids a debit note for this. Meanwhile the system refuses to cancel or reverse a posted note.
+- Q6. Closing-note VAT rounding (R6): may the last note take the remaining VAT of the invoice when the base is fully credited?
+- Q7. Foreign-currency invoice: which exchange rate converts the credit note VAT to baht (original invoice rate, or note date rate)? What if baht VAT differs by a satang?
+- Q8. Invoice paid net of withholding tax: how does a credit note interact with the WHT certificate already issued? (WHT is v1-out of scope, but the expert should note it for the next round.)
+- Q9. May a credit note be dated before the original invoice date? (Proposed: no.)
+- Q10. Reconcile s.82/10(1) "price stated too high" with ruling 0702/4334, which refused "wrong price" as a cause. Which wording of the reason list is safe to ship?
+- Q11. Which events can be accepted as "other cause set by the Director-General" (Announcement No. 82) and which should be listed in the reason selection?
+- Q12. Credit note against an abbreviated tax invoice: allowed, and what buyer data is required?
