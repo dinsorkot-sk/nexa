@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -283,6 +283,10 @@
     { "field": { "model": "x_move", "name": "x_total", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Total Debit", "store": true, "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_residual", "type": "float", "label": "Amount Due", "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')" } },
     { "field": { "model": "x_move", "name": "x_payment_state", "type": "char", "label": "Payment Status", "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))" } },
+    { "field": { "model": "x_move", "name": "x_origin_move_id", "type": "many2one", "comodel": "x_move", "label": "Original Invoice", "ondelete": "restrict", "lockAfterCreate": true } },
+    { "field": { "model": "x_move", "name": "x_cn_reason", "type": "selection", "label": "Credit Note Reason", "selection": [["price_goods", "Goods price reduced"], ["price_service", "Service price reduced"], ["goods_return", "Goods returned"], ["service_cancel", "Service contract terminated"], ["other_dg", "Other cause set by the Director-General"]] } },
+    { "field": { "model": "x_move", "name": "x_cn_reason_text", "type": "text", "label": "Credit Note Reason Detail" } },
+    { "field": { "model": "x_move", "name": "x_credit_note_ids", "type": "one2many", "comodel": "x_move", "inverseName": "x_origin_move_id", "label": "Credit Notes" } },
 
     { "model": { "name": "x_move_link", "description": "Reconciliation Links" } },
     {
@@ -550,7 +554,8 @@
             { "expr": "x_line_ids.all('x_company_ok')", "message": "Company mismatch" },
             { "expr": "x_journal_id.id == null || x_journal_id.x_company_id == x_company_id", "message": "Journal company mismatch" },
             { "expr": "x_company_currency_id == x_company_id.currency_id", "message": "Company currency mismatch" },
-            { "expr": "x_line_ids.all('x_currency_ok')", "message": "Currency mismatch" }
+            { "expr": "x_line_ids.all('x_currency_ok')", "message": "Currency mismatch" },
+            { "expr": "x_move_type != 'out_refund' || (x_cn_reason != null && (x_cn_reason != 'other_dg' || (x_cn_reason_text != null && x_cn_reason_text != '')))", "message": "[CN-NO-REASON] A legal reason is required before posting a credit note. / ต้องระบุสาเหตุการลดหนี้ตามที่กฎหมายกำหนดก่อนผ่านรายการ" }
           ],
           "effects": [
             {
@@ -733,6 +738,91 @@
           "model_name": "x_move",
           "type": "transition",
           "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_credit_note_limit",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.credit_note_limit",
+          "name": "Credit notes of one invoice cannot exceed the invoice (gross, base and VAT)",
+          "model_name": "x_move",
+          "type": "script",
+          "code": "(() => {\n// Credit note limit (#19). Runs after a credit note or one of its lines is saved, and after it is posted: the sum of the\n// draft and posted credit notes of one original invoice may not exceed the invoice (gross, base and VAT, each to the satang).\n// Amounts come from the ledger lines (roles base and vat, in the document currency), not from x_amount_vat, which is a rate guess.\nconst sat = (v) => Math.round((Number(v) || 0) * 100);\nconst idOf = (v) => (Array.isArray(v) ? v[0] : (v && typeof v === 'object' ? v.id : v));\nconst money = (c) => {\n  const whole = String(Math.floor(Math.abs(c) / 100)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ',');\n  const frac = Math.abs(c) % 100;\n  return (c < 0 ? '-' : '') + whole + '.' + (frac < 10 ? '0' : '') + frac;\n};\nconst fail = (code, en, th) => raise('[' + code + '] ' + en + ' / ' + th);\nconst isLine = records.model === 'x_move_line';\nlet moveIds = records.ids;\nif (isLine) {\n  moveIds = [];\n  env.model('x_move_line').search([['id', 'in', records.ids]], { fields: ['x_move_id'] }).forEach((l) => {\n    const m = idOf(l.x_move_id);\n    if (m && moveIds.indexOf(m) < 0) moveIds.push(m);\n  });\n}\nconst notes = moveIds.length\n  ? env.model('x_move').search([['id', 'in', moveIds], ['x_move_type', '=', 'out_refund'], ['x_state', 'in', ['draft', 'posted']]],\n    { fields: ['x_state', 'x_origin_move_id', 'x_company_id', 'x_partner_id', 'x_currency_id'], order: 'id' })\n  : [];\nif (!notes.length) return null;\n\nconst originIds = [];\nnotes.forEach((n) => {\n  const o = idOf(n.x_origin_move_id);\n  if (!o) fail('CN-NO-ORIGIN', 'A credit note must reference a posted original tax invoice.', 'ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิมที่ผ่านรายการแล้ว');\n  if (originIds.indexOf(o) < 0) originIds.push(o);\n});\noriginIds.sort((a, b) => a - b);\n\n// The origin invoice rows are locked before anything is summed, in id order: two saves for one invoice cannot both pass.\nenv.model('x_move').lock(originIds);\nconst origins = {};\nenv.model('x_move').search([['id', 'in', originIds]], { fields: ['x_name', 'x_move_type', 'x_state', 'x_company_id', 'x_partner_id', 'x_currency_id'] })\n  .forEach((o) => { origins[o.id] = o; });\noriginIds.forEach((id) => { if (!origins[id] || origins[id].x_state !== 'posted') fail('CN-NO-ORIGIN', 'A credit note must reference a posted original tax invoice.', 'ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิมที่ผ่านรายการแล้ว'); });\noriginIds.forEach((id) => { if (origins[id].x_move_type !== 'out_invoice') fail('CN-ORIGIN-TYPE', 'A credit note can only reference a posted full tax invoice.', 'ใบลดหนี้อ้างอิงได้เฉพาะใบกำกับภาษีเต็มรูปที่ผ่านรายการแล้ว'); });\nnotes.forEach((n) => {\n  const o = origins[idOf(n.x_origin_move_id)];\n  if (idOf(n.x_company_id) !== idOf(o.x_company_id) || idOf(n.x_partner_id) !== idOf(o.x_partner_id) || idOf(n.x_currency_id) !== idOf(o.x_currency_id)) {\n    fail('CN-ORIGIN-MISMATCH', 'A credit note must have the same company, customer and currency as the original invoice.', 'ใบลดหนี้ต้องมีบริษัท ลูกค้า และสกุลเงินเดียวกับใบกำกับภาษีเดิม');\n  }\n});\n\n// original invoice amounts (credit side, so negated) and every draft or posted note of these invoices (debit side)\nconst original = {};\noriginIds.forEach((id) => { original[id] = { base: 0, vat: 0 }; });\nenv.model('x_move_line').search([['x_move_id', 'in', originIds], ['x_role', 'in', ['base', 'vat']]], { fields: ['x_move_id', 'x_role', 'x_amount_currency'] })\n  .forEach((l) => { original[idOf(l.x_move_id)][l.x_role] -= sat(l.x_amount_currency); });\nconst perNote = {};\nenv.model('x_move_line').search([['x_move_id.x_origin_move_id', 'in', originIds], ['x_move_id.x_move_type', '=', 'out_refund'], ['x_move_id.x_state', 'in', ['draft', 'posted']], ['x_role', 'in', ['base', 'vat']]],\n  { fields: ['x_move_id', 'x_role', 'x_amount_currency'] }).forEach((l) => {\n  const k = idOf(l.x_move_id);\n  perNote[k] = perNote[k] || { base: 0, vat: 0, lines: 0, baseLines: 0 };\n  perNote[k][l.x_role] += sat(l.x_amount_currency);\n  perNote[k].lines += 1;\n  if (l.x_role === 'base') perNote[k].baseLines += 1;\n});\nconst others = env.model('x_move').search([['x_origin_move_id', 'in', originIds], ['x_move_type', '=', 'out_refund'], ['x_state', 'in', ['draft', 'posted']]], { fields: ['x_origin_move_id'] });\n\nnotes.forEach((n) => {\n  const oid = idOf(n.x_origin_move_id);\n  const orig = original[oid];\n  const own = perNote[n.id] || { base: 0, vat: 0, lines: 0, baseLines: 0 };\n  const gross = own.base + own.vat;\n  // a note with a base line must have a positive base and no negative VAT; a posted note must be worth something. A negative note would free capacity for another.\n  if (own.base < 0 || own.vat < 0 || (own.baseLines > 0 && own.base === 0) || (n.x_state === 'posted' && gross <= 0)) {\n    fail('CN-AMOUNT', 'The credit note amount must be greater than 0.', 'มูลค่าใบลดหนี้ต้องมากกว่า 0');\n  }\n  let usedBase = 0;\n  let usedVat = 0;\n  others.forEach((m) => {\n    if (m.id === n.id || idOf(m.x_origin_move_id) !== oid || !perNote[m.id]) return;\n    usedBase += perNote[m.id].base;\n    usedVat += perNote[m.id].vat;\n  });\n  const origGross = orig.base + orig.vat;\n  const usedGross = usedBase + usedVat;\n  const inv = origins[oid].x_name || ('#' + oid);\n  if (gross <= 0) return;\n  if (usedGross + gross > origGross) {\n    const left = origGross - usedGross;\n    if (left <= 0) {\n      fail('CN-FULLY-CREDITED', 'Invoice ' + inv + ' is already fully credited. No further credit note is possible.',\n        'ใบกำกับภาษี ' + inv + ' ถูกลดหนี้ครบมูลค่าแล้ว ไม่สามารถออกใบลดหนี้เพิ่มได้');\n    }\n    fail('CN-LIMIT-GROSS', 'Credit note total exceeds the original tax invoice. Invoice ' + inv + ' is ' + money(origGross) + '. Already credited: ' + money(usedGross) + '. This note: ' + money(gross) + ', above the remaining ' + money(left) + '.',\n      'ยอดใบลดหนี้รวมเกินมูลค่าใบกำกับภาษีเดิม ใบกำกับภาษี ' + inv + ' มูลค่า ' + money(origGross) + ' บาท ออกใบลดหนี้ไปแล้ว ' + money(usedGross) + ' บาท ใบนี้ ' + money(gross) + ' บาท เกินยอดคงเหลือ ' + money(left) + ' บาท');\n  }\n  if (usedBase + own.base > orig.base) {\n    const left = orig.base - usedBase;\n    fail('CN-LIMIT-BASE', 'Credit note amount before VAT exceeds the amount before VAT on invoice ' + inv + ' (remaining ' + money(left) + ').',\n      'ราคาก่อนภาษีของใบลดหนี้รวมเกินราคาก่อนภาษีของใบกำกับภาษี ' + inv + ' (เหลือ ' + money(left) + ' บาท)');\n  }\n  if (usedVat + own.vat > orig.vat) {\n    const left = orig.vat - usedVat;\n    fail('CN-LIMIT-VAT', 'Credit note VAT exceeds the VAT on invoice ' + inv + ' (remaining ' + money(left) + ').',\n      'ภาษีมูลค่าเพิ่มของใบลดหนี้รวมเกินภาษีมูลค่าเพิ่มของใบกำกับภาษี ' + inv + ' (เหลือ ' + money(left) + ' บาท)');\n  }\n});\nreturn null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_credit_note_line_limit",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.credit_note_line_limit",
+          "name": "Credit note lines: run the credit note limit on their notes",
+          "model_name": "x_move_line",
+          "type": "script",
+          "code": "call_action('th_accounting.credit_note_limit', { ids: (function(){ var out = []; env.model('x_move_line').search([['id', 'in', records.ids]], { fields: ['x_move_id'] }).forEach(function(l){ var m = Array.isArray(l.x_move_id) ? l.x_move_id[0] : l.x_move_id; if (m && out.indexOf(m) < 0) out.push(m); }); return out; })() });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_credit_note_limit",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.credit_note_limit",
+          "name": "Check the credit note limit when a credit note is created, changed or posted",
+          "model_name": "x_move",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_move_type", "=", "out_refund"], ["x_state", "in", ["draft", "posted"]]] },
+          "action": "th_accounting.credit_note_limit"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_credit_note_line_limit",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.credit_note_line_limit",
+          "name": "Check the credit note limit when a line of a credit note is created or changed",
+          "model_name": "x_move_line",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_move_type", "=", "out_refund"]] },
+          "action": "th_accounting.credit_note_line_limit"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_credit_note_reconcile",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.credit_note_reconcile",
+          "name": "A posted credit note settles the open receivable of its invoice, up to the amount still due",
+          "model_name": "x_move",
+          "type": "script",
+          "code": "(function () {\n  var idOf = function (v) { return Array.isArray(v) ? v[0] : (v && typeof v === 'object' ? v.id : v); };\n  var open = function (moveId) {\n    return env.model('x_move_line').search([['x_move_id', '=', moveId], ['x_role', '=', 'receivable']], { fields: ['x_residual'] })\n      .filter(function (l) { return Math.abs(l.x_residual || 0) >= 0.005; });\n  };\n  env.model('x_move').search([['id', 'in', records.ids], ['x_move_type', '=', 'out_refund'], ['x_state', '=', 'posted']], { fields: ['x_origin_move_id'] }).forEach(function (note) {\n    var origin = idOf(note.x_origin_move_id);\n    if (!origin) return;\n    var credit = open(note.id);\n    var invoice = open(origin);\n    if (credit.length && invoice.length) call_action('th_accounting.reconcile', { ids: [invoice[0].id, credit[0].id] });\n  });\n  return null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_credit_note_reconcile",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.credit_note_reconcile",
+          "name": "Reconcile a credit note with its invoice when the note is posted",
+          "model_name": "x_move",
+          "trigger": "on_write",
+          "filter_pre_domain": { "$jsonText": [["x_state", "=", "draft"]] },
+          "filter_domain": { "$jsonText": [["x_move_type", "=", "out_refund"], ["x_state", "=", "posted"]] },
+          "action": "th_accounting.credit_note_reconcile"
         }
       }
     },
@@ -1264,6 +1354,9 @@
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
                     { "tag": "field", "attrs": { "name": "x_date" } },
                     { "tag": "field", "attrs": { "name": "x_ref" } },
+                    { "tag": "field", "attrs": { "name": "x_origin_move_id" } },
+                    { "tag": "field", "attrs": { "name": "x_cn_reason" } },
+                    { "tag": "field", "attrs": { "name": "x_cn_reason_text" } },
                     { "tag": "field", "attrs": { "name": "x_company_id" } },
                     { "tag": "field", "attrs": { "name": "x_currency_id" } },
                     { "tag": "field", "attrs": { "name": "x_company_currency_id" } },
