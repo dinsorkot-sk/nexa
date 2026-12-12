@@ -1888,7 +1888,8 @@ function nonNegInt(n: number, what: string): number {
 
 /**
  * Comparable form of a stored or incoming value of a lockAfterCreate field (L3): a many2one is compared by id
- * (read as [id, name], or as {id}), numeric fields by number ('10.00' equals 10), and empty values as null.
+ * (read as [id, name], or as {id}), numeric fields by number ('10.00' equals 10), dates by day and datetimes by
+ * instant (N-L2: '2026-03-01T10:00:00+07:00' equals '2026-03-01T03:00:00.000Z'), and empty values as null.
  */
 function lockKey(f: ResolvedField, v: unknown): string {
   let x: unknown = v;
@@ -1896,10 +1897,30 @@ function lockKey(f: ResolvedField, v: unknown): string {
   else if (x && typeof x === 'object' && 'id' in x) x = (x as { id: unknown }).id;
   if (x === '' || (x === false && f.type !== 'boolean')) x = null;
   if (f.type === 'boolean') return JSON.stringify(Boolean(x));
+  if (f.type === 'date' || f.type === 'datetime') x = lockMoment(f.type, x);
   if (typeof x === 'string' && ['integer', 'float', 'monetary', 'many2one'].includes(f.type) && x.trim() !== '' && Number.isFinite(Number(x))) {
     x = Number(x);
   }
   return JSON.stringify(x ?? null);
+}
+
+const LOCK_MOMENT_RE = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?)?$/i;
+
+/**
+ * A date as 'YYYY-MM-DD' and a datetime as a UTC ISO instant at millisecond precision (what read() returns), for the
+ * lockAfterCreate comparison. A datetime without a zone is UTC, like the pinned session zone. A value that does not
+ * parse is returned unchanged, so it still differs from the stored one and the write is refused.
+ */
+function lockMoment(type: 'date' | 'datetime', v: unknown): unknown {
+  if (v instanceof Date) return Number.isFinite(v.getTime()) ? (type === 'date' ? v.toISOString().slice(0, 10) : v.toISOString()) : null;
+  if (typeof v !== 'string') return v;
+  const m = LOCK_MOMENT_RE.exec(v.trim());
+  if (!m) return v;
+  if (type === 'date') return m[1];
+  const zone = (m[5] ?? 'Z').toUpperCase();
+  const offset = zone.length === 3 && zone !== 'Z' ? `${zone}:00` : zone.length === 5 ? `${zone.slice(0, 3)}:${zone.slice(3)}` : zone;
+  const ms = Date.parse(`${m[1]}T${m[2] ?? '00:00'}:${m[3] ?? '00'}.${`${m[4] ?? ''}000`.slice(0, 3)}${offset}`);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : v;
 }
 
 /** A value that can be the id of a row: the id column is a 32-bit integer, so a larger or fractional number never reaches the lookup. */
