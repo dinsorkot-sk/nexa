@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AccessError, AutomationRuleService, PgliteTenantManager, ServerActionService, ValidationError,
+  AccessError, AutomationRuleService, PgliteTenantManager, ServerActionService, ValidationError, resolveModels,
   ensureSecurityTables, securityModels, writeModuleSecurity, type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 import { configModels } from '../src/base/config-models.js';
@@ -19,6 +19,8 @@ const models: ModelDef[] = [
     link_id: { type: 'many2one', comodel: 'el.order', lockAfterCreate: true },
     sys_id: { type: 'many2one', comodel: 'el.order', writeGroups: ['base.group_system'] },
     amount: { type: 'float', lockAfterCreate: true },
+    due_at: { type: 'datetime', lockAfterCreate: true },
+    due_on: { type: 'date', lockAfterCreate: true },
   } },
   // shared master (SHARED_MASTER in security/records.ts): a lifecycle on company_type, so a transition can be attempted
   { name: 'res.partner', origin: 'module', fields: {
@@ -358,5 +360,63 @@ describe('PR #74 review regressions', () => {
     // a repeated value with nothing else to write is a no-op, not an error
     await alice.model('el.doc').browse(d).write({ amount: 10 });
     await expect(alice.model('el.doc').browse(d).write({ amount: 11 })).rejects.toThrow(/locked after creation/);
+  });
+});
+
+// Regression tests for the #74 re-review (N-L2): a locked datetime is compared by instant, a date by day.
+describe('lockAfterCreate on dates and datetimes (#75)', () => {
+  const doc = (id: number) => tenant.env({ uid: 1 }).model('el.doc').browse(id).read(['due_at', 'due_on', 'note']).then((r) => r[0]!);
+  const iso = (v: unknown) => new Date(String(v)).toISOString();
+
+  it('N-L2: the same instant in another format is a same-value write; the other fields still write', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'D1', due_at: '2026-03-01T10:00:00+07:00', due_on: '2026-03-01' })).ids[0]!;
+    expect(iso((await doc(d)).due_at)).toBe('2026-03-01T03:00:00.000Z');
+    let n = 0;
+    for (const same of ['2026-03-01T03:00:00Z', '2026-03-01T03:00:00.000Z', '2026-03-01 03:00:00', '2026-03-01T10:00:00+0700',
+      '2026-03-01T10:00:00.000000+07:00', new Date('2026-03-01T03:00:00Z')]) {
+      await alice.model('el.doc').browse(d).write({ due_at: same as string, due_on: '2026-03-01T22:00:00Z', note: `n${++n}` });
+    }
+    const row = await doc(d);
+    expect(iso(row.due_at)).toBe('2026-03-01T03:00:00.000Z');
+    expect(row.note).toBe('n6');
+    // nothing else to write: a no-op, not an error
+    await alice.model('el.doc').browse(d).write({ due_at: '2026-03-01T03:00:00+00:00' });
+  });
+
+  it('N-L2: another instant is refused in every format, and a zone-less value is read as UTC, not as the writer\'s offset', async () => {
+    const d = (await alice.model('el.doc').create({ name: 'D2', due_at: '2026-03-01T10:00:00+07:00', due_on: '2026-03-01' })).ids[0]!;
+    for (const other of ['2026-03-01T03:00:01Z', '2026-03-01T10:00:00Z', '2026-03-01T10:00:00', '2026-03-01 03:00:00.001', '2026-03-02', 'tomorrow']) {
+      await expect(alice.model('el.doc').browse(d).write({ due_at: other, note: 'x' })).rejects.toThrow(/locked after creation/);
+    }
+    await expect(alice.model('el.doc').browse(d).write({ due_on: '2026-03-02' })).rejects.toThrow(/locked after creation/);
+    await expect(alice.model('el.doc').browse(d).write({ due_on: '2026-03-01T22:00:00Z', due_at: null as unknown as string })).rejects.toThrow(/locked after creation/);
+    const row = await doc(d);
+    expect(iso(row.due_at)).toBe('2026-03-01T03:00:00.000Z');
+    expect(row.note).toBeFalsy();
+  });
+});
+
+// Regression tests for the #74 re-review (N-L1): code-defined fields obey the same lock rule as custom fields.
+describe('lockAfterCreate on code-defined fields (#75)', () => {
+  const target: ModelDef = { name: 'lk.target', origin: 'module', fields: { name: { type: 'char' } } };
+  const build = (fields: ModelDef['fields']) => () => resolveModels([target, { name: 'lk.doc', origin: 'module', fields }]);
+
+  it('N-L1: a lock on a many2many, one2many, json, computed or related code-defined field is refused when the registry is built', () => {
+    expect(build({ tag_ids: { type: 'many2many', comodel: 'lk.target', lockAfterCreate: true } })).toThrow(/lockAfterCreate on 'lk.doc.tag_ids' needs a stored/);
+    expect(build({ line_ids: { type: 'one2many', comodel: 'lk.target', inverseName: 'doc_id', lockAfterCreate: true } })).toThrow(/'lk.doc.line_ids' needs a stored/);
+    expect(build({ data: { type: 'json', lockAfterCreate: true } })).toThrow(/'lk.doc.data' needs a stored/);
+    expect(build({ calc: { type: 'char', computeExpr: "'a'", lockAfterCreate: true } })).toThrow(/'lk.doc.calc' needs a stored/);
+    expect(build({ link_id: { type: 'many2one', comodel: 'lk.target' }, shown: { type: 'char', related: 'link_id.name', lockAfterCreate: true } }))
+      .toThrow(/'lk.doc.shown' needs a stored/);
+    expect(build({ flag: { type: 'char', lockAfterCreate: 'yes' as unknown as boolean } })).toThrow(/Invalid lockAfterCreate on 'lk.doc.flag'/);
+  });
+
+  it('N-L1: lockAfterCreate: false is accepted on any type, and a supported field still registers with the flag', () => {
+    expect(build({ tag_ids: { type: 'many2many', comodel: 'lk.target', lockAfterCreate: false } })).not.toThrow();
+    const models = build({
+      code: { type: 'char', lockAfterCreate: true }, link_id: { type: 'many2one', comodel: 'lk.target', lockAfterCreate: true },
+      due: { type: 'datetime', lockAfterCreate: true },
+    })();
+    expect([...models.get('lk.doc')!.fields.values()].filter((f) => f.lockAfterCreate).map((f) => f.name).sort()).toEqual(['code', 'due', 'link_id']);
   });
 });
