@@ -31,7 +31,7 @@ The proof is `apps/api/test/nocode-accounting.suite.ts`, with 12 tests run on bo
 | Payments | A payment document posts bank and receivable lines. Reconcile and unreconcile move the invoice between not paid, partial and paid. |
 | Thai VAT | 7% output VAT is posted only on lines taxed with the company VAT tax. Exempt and 0% lines get no VAT. |
 | Thai tax invoice | Seller and buyer 13-digit tax IDs (a leading 0 is allowed) and branch are checked. INV, CN and DN have separate gap-free numbers that only the engine can write. |
-| Credit and debit notes | A note needs the original invoice and a reason. A credit note reverses revenue and VAT and settles the invoice. A settled invoice cannot be credited again. |
+| Credit and debit notes | A note needs the original invoice and a reason. A credit note reverses revenue and VAT and settles the invoice. In the `th_accounting` pack the notes of one invoice can never total more than the invoice (gross, base and VAT), whether the invoice is paid or not; draft notes count and a posted note cannot be cancelled. The T3b proof is looser: it only refuses a settled invoice. |
 | Withholding tax | A customer payment net of WHT books the net amount to the bank and the WHT as an asset, and clears the receivable in full. |
 | Isolation | Company record rules and per-company account codes, through a composite unique key. |
 
@@ -93,8 +93,13 @@ Gaps, in recommended order:
 - **Checks are partial:**
   - Tax IDs are checked for 13 digits, not for the check digit.
   - There is one VAT rate per company.
-  - A credit note is allowed until the invoice is settled, so several drafts are possible and a partly
-    paid invoice can be credited in full.
+  - The T3b proof allows a credit note until the invoice is settled, so several drafts are possible and a
+    partly paid invoice can be credited in full. The `th_accounting` pack (1.2.0, #19) instead caps the
+    total of all draft and posted credit notes of one invoice at the invoice (gross, base and VAT, each to
+    the satang), whatever the payment state; an excess over the unpaid amount stays as an open customer credit.
+    A posted note must hold only base, VAT and receivable lines with the receivable equal to base plus VAT.
+    Notes made before 1.2.0 have no original invoice: they keep working but are not counted
+    (see "Known limits" in `docs/thai-tax-checklist.md`).
 - **Zero VAT line:** the Thai posting button always adds a VAT item, which is zero when no line is taxed.
 - **Configuration lives in a test.** The configuration is the proof's own fixture. A reusable Thai
   "starter pack" (data and records that an administrator imports) does not exist yet.
