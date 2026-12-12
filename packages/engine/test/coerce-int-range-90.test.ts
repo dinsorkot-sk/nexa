@@ -9,7 +9,7 @@ const mod: ModuleManifest = {
     { name: 'ci90.tag', origin: 'module', fields: { name: { type: 'char' } } },
     {
       name: 'ci90.item', origin: 'module',
-      fields: { name: { type: 'char' }, qty: { type: 'integer' }, ratio: { type: 'float' }, tag_id: { type: 'many2one', comodel: 'ci90.tag' } },
+      fields: { name: { type: 'char' }, qty: { type: 'integer' }, ratio: { type: 'float' }, tag_id: { type: 'many2one', comodel: 'ci90.tag' }, tag_ids: { type: 'many2many', comodel: 'ci90.tag' } },
     },
   ],
 };
@@ -64,5 +64,25 @@ describe('integer and many2one range in coerce() (#90)', () => {
   it('does not change other types: a float keeps its wide range', async () => {
     const [id] = (await env.model('ci90.item').create({ name: 'big', ratio: 1e20 })).ids;
     expect((await env.model('ci90.item').browse(id!).read(['ratio']))[0]!.ratio).toBe(1e20);
+  });
+
+  it.each([[3e9], [2_147_483_648], [0], [-1], [1.5]])('refuses browse(%s) as an invalid id', (bad) => {
+    expect(() => env.model('ci90.item').browse(bad)).toThrow(/Invalid id/);
+  });
+
+  it('looks up the largest int4 id and reports it missing, not out of range', async () => {
+    await expect(env.model('ci90.item').browse(2_147_483_647).read(['name'])).rejects.toThrow(/Records not found/);
+  });
+
+  it.each([[[3e9]], [[2_147_483_648]], [[0]], [[-1]], [[{ op: 'link', id: 3e9 }]], [[{ op: 'set', ids: [3e9] }]]])('refuses the many2many value %j before the database', async (bad) => {
+    await expect(env.model('ci90.item').create({ name: 'x', tag_ids: bad as never })).rejects.toThrow(ValidationError);
+  });
+
+  it('still links real ids as a plain list and as commands', async () => {
+    const [id] = (await env.model('ci90.item').create({ name: 'm2m', tag_ids: [tag] })).ids;
+    expect((await env.model('ci90.item').browse(id!).read(['tag_ids']))[0]!.tag_ids).toEqual([tag]);
+    await env.model('ci90.item').browse(id!).write({ tag_ids: [{ op: 'clear' }] });
+    await env.model('ci90.item').browse(id!).write({ tag_ids: [{ op: 'link', id: tag }] });
+    expect((await env.model('ci90.item').browse(id!).read(['tag_ids']))[0]!.tag_ids).toEqual([tag]);
   });
 });
