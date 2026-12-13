@@ -12,7 +12,7 @@ import { PlatformTenantRegistry } from '../src/engine/platform-tenants';
 let app: INestApplication;
 let base: URL;
 let engine: EngineService;
-let dataDir: string;
+let registryDir: string;
 
 async function request(method: 'GET' | 'POST', path: string, body?: unknown, token?: string) {
   const response = await fetch(new URL(`/api/${path}`, base), {
@@ -28,9 +28,10 @@ async function request(method: 'GET' | 'POST', path: string, body?: unknown, tok
 }
 
 beforeAll(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'nexa-platform-test-'));
+  registryDir = await mkdtemp(join(tmpdir(), 'nexa-platform-test-'));
   vi.stubEnv('NODE_ENV', 'production');
-  vi.stubEnv('NEXA_DATA_DIR', dataDir);
+  vi.stubEnv('NEXA_DATA_DIR', ':memory:');
+  vi.stubEnv('NEXA_REGISTRY_DIR', registryDir);
   vi.stubEnv('NEXA_TENANTS', 'dev');
   vi.stubEnv('NEXA_MODULES', 'base');
   app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
@@ -42,7 +43,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close();
   vi.unstubAllEnvs();
-  await rm(dataDir, { recursive: true, force: true });
+  await rm(registryDir, { recursive: true, force: true });
 });
 
 describe('platform tenant signup & lifecycle', () => {
@@ -143,7 +144,7 @@ describe('platform tenant signup & lifecycle', () => {
   });
 
   it('persists registered tenants across registry reloads', () => {
-    const reloaded = new PlatformTenantRegistry(dataDir);
+    const reloaded = new PlatformTenantRegistry(registryDir);
     expect(reloaded.get(slug)).toMatchObject({
       slug,
       name: 'Alice Admin',
