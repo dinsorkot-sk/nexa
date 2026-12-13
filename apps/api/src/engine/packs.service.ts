@@ -96,6 +96,8 @@ const recordStep = z.strictObject({
   noupdate: z.boolean().optional(),
   /** one record per target company (needs the `company` parameter) */
   perCompany: z.boolean().optional(),
+  /** when no external id is bound yet, adopt an existing record matching these value fields */
+  adoptBy: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,62}$/)).min(1).max(10).optional(),
 });
 /**
  * A menu entry of the tenant, with the window action it opens when `model` is given. Stored as `nx_menu` / `nx_action`
@@ -583,8 +585,26 @@ export class PacksService {
             const existing = await boundRecord(tx, ids, ns, r.id, r.model);
             if (existing !== undefined && r.noupdate) return 'unchanged';
             const values = await resolve(tx, r.values, where) as Record<string, unknown>;
-            if (existing !== undefined) {
-              const records = tx.withContext({ activeTest: false }).model(r.model).browse(existing);
+            let targetId = existing;
+            if (targetId === undefined && r.adoptBy?.length) {
+              const domain: Domain = r.adoptBy.map((field) => {
+                if (!Object.hasOwn(values, field)) {
+                  throw new ValidationError(`${where}: adoptBy field '${field}' is missing from resolved values`);
+                }
+                return [field, '=', values[field]];
+              });
+              const found = await tx.withContext({ activeTest: false }).model(r.model).search(domain, { limit: 2 });
+              if (found.ids.length > 1) {
+                throw new ValidationError(`${where}: adoptBy matched multiple existing '${r.model}' records`);
+              }
+              if (found.ids.length === 1) {
+                targetId = found.ids[0]!;
+                await ids.bind(ns, r.id, r.model, targetId, r.noupdate ?? false);
+                if (r.noupdate) return 'unchanged';
+              }
+            }
+            if (targetId !== undefined) {
+              const records = tx.withContext({ activeTest: false }).model(r.model).browse(targetId);
               // Compare only readable values; a field omitted by ACLs still goes through normal write checks.
               const [stored] = await records.read(Object.keys(values));
               if (stored && Object.entries(values).every(([key, value]) => Object.hasOwn(stored, key) && sameJson(stored[key], value))) return 'unchanged';
