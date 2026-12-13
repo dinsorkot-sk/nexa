@@ -240,15 +240,18 @@ describe('review follow-ups', () => {
     expect((await fresh().model('rc.partner').browse(p).read(['discount']))[0]!.discount).toBe(1);
   });
 
-  it('lets an administrator restrict a custom computed field to groups', async () => {
+  it('lets an administrator restrict a custom field (computed or stored) to groups', async () => {
     const store = MetadataStore.for(h);
-    await expect(store.addField('rc.order', 'x_plain', { type: 'float', groups: ['base.group_system'] })).rejects.toThrow(/Only a computed/);
     await expect(store.addField('rc.order', 'x_bad', { type: 'float', computeExpr: 'untaxed', groups: ['nope'] })).rejects.toThrow(/Invalid groups/);
+    await expect(store.addField('rc.order', 'x_req_secret', { type: 'float', required: true, groups: ['base.group_system'] })).rejects.toThrow(/needs a default/);
+    await store.addField('rc.order', 'x_plain', { type: 'float', default: 0, groups: ['base.group_system'] });
+    expect(h.registry.get('rc.order').fields.get('x_plain')!.groups).toEqual(['base.group_system']);
     await store.addField('rc.order', 'x_margin', { type: 'float', store: true, computeExpr: "line_ids.sum('subtotal')", groups: ['base.group_system'] });
     expect(h.registry.get('rc.order').fields.get('x_margin')!.groups).toEqual(['base.group_system']);
     const [o] = (await fresh().model('rc.order').create({ name: 'G', line_ids: [{ op: 'create', values: { qty: 2, price: 3 } }] })).ids as [number];
-    expect((await fresh().model('rc.order').browse(o).read(['x_margin']))[0]!.x_margin).toBe(6);
+    expect((await fresh().model('rc.order').browse(o).read(['x_margin', 'x_plain']))[0]).toMatchObject({ x_margin: 6, x_plain: 0 });
     await expect(h.env({ uid: alice.uid }).model('rc.order').browse(o).read(['x_margin'])).rejects.toThrow();
+    await expect(h.env({ uid: alice.uid }).model('rc.order').browse(o).read(['x_plain'])).rejects.toThrow();
   });
 });
 

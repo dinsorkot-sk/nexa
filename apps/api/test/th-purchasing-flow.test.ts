@@ -263,20 +263,25 @@ describe('th_purchasing V06-T3 E2E purchase flow', () => {
     expect(allBills.ids.length).toBe(2);
   }, 60_000);
 
-  it('blocks PO cancel when a done receipt or active bill exists, but allows cancelling with only draft receipt', async () => {
+  it('blocks PO cancel when a done receipt or posted bill exists, but allows cancelling with draft receipt/bill', async () => {
     const actions = new ServerActionService(buyerEnv);
 
-    // Case 1: Draft receipt only -> cancel allowed
+    // Case 1: Draft receipt and draft bill only -> cancel allowed
     const draftRecPo = await createPo('PO-2026-006A', 5, 100, 7);
     await actions.run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [draftRecPo] });
+    await actions.run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [draftRecPo] });
     await actions.run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [draftRecPo] });
     const [cancelledPo] = await buyerEnv.model('x_purchase_order').browse(draftRecPo).read(['x_state']);
     expect(cancelledPo?.x_state).toBe('cancel');
 
-    // Case 2: Active draft bill exists -> cancel blocked
+    // Case 2: Posted vendor bill exists -> cancel blocked
     const billedPo = await createPo('PO-2026-006B', 5, 100, 7);
     await actions.run('th_purchasing.po_confirm', { model: 'x_purchase_order', ids: [billedPo] });
+    const [billedPoRec] = await buyerEnv.model('x_purchase_order').browse(billedPo).read(['x_receipt_id']);
+    await actions.run('th_purchasing.receipt_validate', { model: 'x_purchase_receipt', ids: [oneId(billedPoRec?.x_receipt_id)] });
     await actions.run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [billedPo] });
+    const [billedPoBill] = await buyerEnv.model('x_purchase_order').browse(billedPo).read(['x_bill_id']);
+    await actions.run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [oneId(billedPoBill?.x_bill_id)] });
     await expect(actions.run('th_purchasing.po_cancel', { model: 'x_purchase_order', ids: [billedPo] })).rejects.toThrow(/vendor bill/i);
 
     // Case 3: Done receipt exists -> cancel blocked
