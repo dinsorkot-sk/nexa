@@ -11,7 +11,7 @@ const isForbidden = computed(() => props.error?.statusCode === 403);
 const isNotFound = computed(() => props.error?.statusCode === 404);
 
 const title = computed(() => {
-  if (isForbidden.value) return 'Access Denied';
+  if (isForbidden.value) return 'Access Denied / ไม่มีสิทธิ์เข้าถึง';
   if (isNotFound.value) return 'Page Not Found';
   return 'Something went wrong';
 });
@@ -19,7 +19,7 @@ const title = computed(() => {
 const description = computed(() => {
   if (props.error?.statusMessage) return props.error.statusMessage;
   if (isForbidden.value) {
-    return 'You do not have permission to access this resource, or your workspace is suspended.';
+    return 'You do not have permission to access this resource. / คุณไม่มีสิทธิ์เข้าถึงข้อมูลหรือการทำรายการนี้';
   }
   if (isNotFound.value) {
     return 'The page you requested could not be found.';
