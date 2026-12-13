@@ -243,6 +243,7 @@ export interface MetadataWriter {
   /** Choose (or clear) the archive flag; turning it on also sets NULL values of that column to true. */
   setModelActiveField(model: string, field: string | null): Promise<void>;
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
+  setFieldGroups(model: string, field: string, groups: string[] | null): Promise<void>;
 }
 
 export interface MetadataBatchOptions { summary?: string }
@@ -253,6 +254,7 @@ interface MetadataBatchOperations {
   setModelRecName(model: string, field: string | null): Promise<void>;
   setModelActiveField(model: string, field: string | null): Promise<void>;
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void>;
+  setFieldGroups(model: string, field: string, groups: string[] | null): Promise<void>;
 }
 
 /** Staged additive metadata writer passed to `MetadataStore.batch`. */
@@ -290,6 +292,10 @@ export class MetadataBatch implements MetadataWriter {
 
   setModelExpressions(model: string, input: CustomModelExpressions): Promise<void> {
     return this.enqueue(() => this.operations.setModelExpressions(model, input));
+  }
+
+  setFieldGroups(model: string, field: string, groups: string[] | null): Promise<void> {
+    return this.enqueue(() => this.operations.setFieldGroups(model, field, groups));
   }
 
   /**
@@ -522,10 +528,12 @@ function validateField(model: string, name: string, f: FieldDef): void {
     throw new ValidationError('Invalid compute dependencies');
   }
   if (f.groups !== undefined) {
-    if (f.computeExpr === undefined) throw new ValidationError(`Only a computed custom field can be restricted to groups ('${model}.${name}')`);
     if (!Array.isArray(f.groups) || !f.groups.length || f.groups.length > 20 ||
         f.groups.some((g) => typeof g !== 'string' || !/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/.test(g))) {
       throw new ValidationError(`Invalid groups on '${model}.${name}'`);
+    }
+    if (f.required && f.default === undefined && f.defaultExpr === undefined) {
+      throw new ValidationError(`'${model}.${name}' is required with groups, so it needs a default (other users could not create records)`);
     }
   }
   if (f.selectionAdd) throw new ValidationError(`Custom field '${model}.${name}' cannot extend a selection`);
@@ -725,6 +733,10 @@ export class MetadataStore implements MetadataWriter {
     await this.batch((writer) => writer.setModelExpressions(model, input), { summary: 'Live metadata change' });
   }
 
+  async setFieldGroups(model: string, field: string, groups: string[] | null): Promise<void> {
+    await this.batch((writer) => writer.setFieldGroups(model, field, groups), { summary: 'Live metadata change' });
+  }
+
   async addField(model: string, name: string, def: FieldDef): Promise<void> {
     await this.batch((writer) => writer.addField(model, name, def), { summary: 'Live metadata change' });
   }
@@ -815,6 +827,33 @@ export class MetadataStore implements MetadataWriter {
             params: [model, JSON.stringify(expressions)],
           });
           if (!rows.length) throw new ValidationError(`Unknown custom model '${model}'`);
+          await rebuild();
+        },
+        setFieldGroups: async (model, field, groups) => {
+          const target = staged.get(model);
+          const existing = target?.fields.get(field) ?? target?.companyDependentFields?.get(field);
+          const rows = await tx.query<{ field_options: Record<string, unknown> | null }>({
+            text: `SELECT field_options FROM nx_field WHERE model = $1 AND name = $2`,
+            params: [model, field],
+          });
+          if (!target || !existing || !rows.length) throw new ValidationError(`Unknown custom field '${model}.${field}'`);
+          if (groups !== null) {
+            if (!Array.isArray(groups) || !groups.length || groups.length > 20 ||
+                groups.some((g) => typeof g !== 'string' || !/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/.test(g))) {
+              throw new ValidationError(`Invalid groups on '${model}.${field}'`);
+            }
+            if (existing.required && existing.default === undefined && existing.defaultExpr === undefined) {
+              throw new ValidationError(`'${model}.${field}' is required with groups, so it needs a default (other users could not create records)`);
+            }
+            await this.checkGroupCodes(tx, staged, groups, 'groups');
+          }
+          const nextOpts: Record<string, unknown> = { ...(rows[0]!.field_options ?? {}) };
+          if (groups === null) delete nextOpts.groups;
+          else nextOpts.groups = groups;
+          await tx.query({
+            text: `UPDATE nx_field SET field_options = $3::jsonb WHERE model = $1 AND name = $2`,
+            params: [model, field, JSON.stringify(nextOpts)],
+          });
           await rebuild();
         },
       });
@@ -986,18 +1025,24 @@ export class MetadataStore implements MetadataWriter {
     }
   }
 
+  private async checkGroupCodes(
+    tx: SqlDriver, models: ReadonlyMap<string, ResolvedModel>, codes: string[] | undefined, label: string,
+  ): Promise<void> {
+    if (!codes?.length) return;
+    const groups = models.get('res.groups');
+    if (!groups?.table) throw new ValidationError(`${label} requires the base module`);
+    const marks = codes.map((_, i) => `$${i + 1}`).join(', ');
+    const found = await tx.query<{ code: string }>({ text: `SELECT code FROM "${groups.table}" WHERE code IN (${marks})`, params: codes });
+    const have = new Set(found.map((r) => r.code));
+    const unknown = codes.filter((g) => !have.has(g));
+    if (unknown.length) throw new ValidationError(`Unknown group(s) in ${label}: ${unknown.join(', ')}`);
+  }
+
   private async insertField(
     tx: SqlDriver, model: string, name: string, f: FieldDef, models: ReadonlyMap<string, ResolvedModel>,
   ): Promise<void> {
-    if (f.writeGroups?.length) {
-      const groups = models.get('res.groups');
-      if (!groups?.table) throw new ValidationError('writeGroups requires the base module');
-      const marks = f.writeGroups.map((_, i) => `$${i + 1}`).join(', ');
-      const found = await tx.query<{ code: string }>({ text: `SELECT code FROM "${groups.table}" WHERE code IN (${marks})`, params: f.writeGroups });
-      const have = new Set(found.map((r) => r.code));
-      const unknown = f.writeGroups.filter((g) => !have.has(g));
-      if (unknown.length) throw new ValidationError(`Unknown group(s) in writeGroups: ${unknown.join(', ')}`);
-    }
+    await this.checkGroupCodes(tx, models, f.writeGroups, 'writeGroups');
+    await this.checkGroupCodes(tx, models, f.groups, 'groups');
     if (f.comodel && f.comodel !== model && !models.has(f.comodel)) {
       const known = await tx.query({ text: `SELECT 1 FROM nx_model WHERE name = $1`, params: [f.comodel] });
       if (!known.length) throw new ValidationError(`Field '${model}.${name}' references unknown model '${f.comodel}'`);
