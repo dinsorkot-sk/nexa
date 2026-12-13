@@ -28,6 +28,8 @@ export function compileDomain(
 /** Field used for hierarchy operators (Odoo `_parent_name` default). */
 const PARENT_FIELD = 'parent_id';
 const MAX_DEPTH = 32;
+const INT4_MIN = -2_147_483_648;
+const INT4_MAX = 2_147_483_647;
 
 class Compiler {
   private aliasSeq = 0;
@@ -194,7 +196,9 @@ class Compiler {
     }
     if (op === 'in' || op === 'not in' || op === '=' || op === '!=') {
       const ids = Array.isArray(value) ? value : [value];
-      if (!ids.every((v) => Number.isInteger(v))) throw new EngineError(`'${model.name}.${f.name}' ${op} expects record ids`);
+      if (!ids.every((v) => Number.isInteger(v) && v >= 1 && v <= INT4_MAX)) {
+        throw new ValidationError(`'${model.name}.${f.name}' ${op} expects valid record ids`);
+      }
       return this.any(model, f, [['id', 'in', ids]], alias, op === 'not in' || op === '!=');
     }
     throw new EngineError(`Operator '${op}' not supported on x2many '${model.name}.${f.name}'`);
@@ -213,7 +217,9 @@ class Compiler {
       throw new EngineError(`'${op}' needs '${target.name}.${PARENT_FIELD}' (many2one to itself)`);
     }
     const ids = (Array.isArray(value) ? value : [value]).filter((v) => v !== false && v !== null);
-    if (!ids.every((v) => Number.isInteger(v))) throw new EngineError(`'${op}' expects record ids`);
+    if (!ids.every((v) => Number.isInteger(v) && v >= 1 && v <= INT4_MAX)) {
+      throw new ValidationError(`'${op}' expects valid record ids`);
+    }
     if (ids.length === 0) return 'FALSE';
     const tbl = this.table(target);
     const r = this.newAlias();
@@ -229,6 +235,14 @@ class Compiler {
   private scalar(field: ResolvedField, col: string, op: string, value: unknown): string {
     const isBool = field.type === 'boolean';
     const unset = (v: unknown): boolean => v === null || v === undefined || v === false;
+    const isIntLike = field.type === 'integer' || field.type === 'many2one';
+    const assertInt32 = (v: unknown): void => {
+      if (isIntLike && typeof v === 'number' && (!Number.isInteger(v) || v < INT4_MIN || v > INT4_MAX)) {
+        throw new ValidationError(`Domain value for '${field.model}.${field.name}' is outside the integer range`);
+      }
+    };
+    if (Array.isArray(value)) value.forEach(assertInt32);
+    else assertInt32(value);
 
     switch (op) {
       case '=':

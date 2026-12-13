@@ -87,6 +87,8 @@ async function lockAndCountAdmins(db: SqlDriver): Promise<number | null> {
 }
 
 async function countSettingsAdmins(db: SqlDriver): Promise<number> {
+  // Settings group implies ERP manager in base: counting both implied roles protects admins
+  // created with base.group_system while leaving ERP-only/bootstrap users out of the lock.
   const [row] = await db.query<{ count: number }>({
     text: `WITH RECURSIVE groups_that_imply_roles(id, role_code) AS (
              SELECT id, code FROM res_groups WHERE code IN ('base.group_system', 'base.group_erp_manager')

@@ -52,7 +52,7 @@ export function isReferenceModel(env: EnvImpl, model: string): boolean {
 }
 
 /** Shared master data that no elevated automation may touch: one write would change every company's records. */
-const SHARED_MASTER = new Set(['res.partner']);
+const SHARED_MASTER = new Set(['res.partner', 'mail.activity.type']);
 
 /**
  * Models an automation's `elevated_models` may never name (define time) and an elevated run never reaches

@@ -895,14 +895,17 @@ export class RecordsetImpl implements Recordset {
 
   /** fromContext: the names come from request-context defaults, which elevation never bypasses. */
   private async checkFieldWrite(names: string[], fromContext = false): Promise<void> {
+    const engineSetInverse = this.env.context.__nexa_engine_set_inverse;
+    const engineSet = engineSetInverse instanceof Set ? engineSetInverse as Set<string> : new Set<string>();
     const hidden = await hiddenFields(this.env, this.model);
-    for (const n of names) if (hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
+    for (const n of names) if (!engineSet.has(n) && hidden.has(n)) throw new AccessError(`Field '${this.model}.${n}' is restricted`);
     // an elevated automation (run_as 'system') on this model may write writeGroups fields (e.g. system-set links)
     if (this.env.su || (!fromContext && isElevatedModel(this.env, this.model))) return;
     const fields = names.map((n) => this.meta.fields.get(n) ?? this.meta.companyDependentFields?.get(n)).filter((f) => f?.writeGroups?.length);
     if (!fields.length) return;
     const sec = await userSecurity(this.env);
     for (const f of fields) {
+      if (engineSet.has(f!.name)) continue;
       if (!f!.writeGroups!.some((g) => sec.groups.has(g))) throw new AccessError(`Field '${this.model}.${f!.name}' is read-only for you`);
     }
   }
@@ -1215,7 +1218,14 @@ export class RecordsetImpl implements Recordset {
       await this.checkLineVersions(co, inv, id, cmds);
       for (const c of cmds) {
         switch (c.op) {
-          case 'create': await co.create({ ...c.values, [inv]: id }); break;
+          case 'create': {
+            const engineEnv = co.env.withContext({
+              ...co.env.context,
+              __nexa_engine_set_inverse: new Set([inv]),
+            }) as EnvImpl;
+            await (engineEnv.model(f.comodel!) as RecordsetImpl).create({ ...c.values, [inv]: id });
+            break;
+          }
           case 'update': await this.ownedLine(co, inv, id, c.id).write(c.values); break;
           case 'delete': await this.ownedLine(co, inv, id, c.id).unlink(); break;
           case 'unlink': {
