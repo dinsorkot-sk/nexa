@@ -337,7 +337,7 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     expect(postedInv?.x_name).toMatch(/^INV\/\d{4}\/0003$/);
   });
 
-  it('blocks cancelling a sales order when an active or posted invoice exists, and allows cancel if invoice is cancelled', async () => {
+  it('blocks cancelling a sales order when a posted invoice exists, and allows cancel when invoice is draft', async () => {
     const [soId] = (await su.model('x_sale_order').create({
       x_name: 'QT-INV-GUARD',
       x_partner_id: partnerId,
@@ -361,15 +361,36 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
     const [soRow] = await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']);
     const invId = oneId(soRow?.x_invoice_id);
+    await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invId] });
 
     await expect(
       new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [soId!] }),
-    ).rejects.toThrow(/invoice already exists/i);
+    ).rejects.toThrow(/posted invoice already exists/i);
     expect((await salesEnv.model('x_sale_order').browse(soId!).read(['x_state']))[0]?.x_state).toBe('sale');
 
-    await new TransitionService(salesEnv).run('x_sale_invoice', [invId], 'cancel');
-    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [soId!] });
-    expect((await salesEnv.model('x_sale_order').browse(soId!).read(['x_state']))[0]?.x_state).toBe('cancel');
+    const [soDraftInvId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-INV-DRAFT-CANCEL',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: prodId,
+          x_name: 'Thai Silk Scarf',
+          x_qty: 1,
+          x_uom_id: uomId,
+          x_tax_id: taxId,
+          x_price_unit: 1000,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    expect((await salesEnv.model('x_sale_order').browse(soDraftInvId!).read(['x_state']))[0]?.x_state).toBe('cancel');
   });
 
   it('denies sales order and invoice access to a user without th_sales group or from another company', async () => {

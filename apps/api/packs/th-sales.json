@@ -2878,7 +2878,7 @@
           "checks": [
             { "expr": "x_delivery_id.x_state != 'done'", "message": "Cannot cancel: the delivery is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบส่งของเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" },
             { "expr": "x_delivery_id.x_picking_id.x_state != 'done'", "message": "Cannot cancel: the stock transfer is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบโอนสต็อกเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" },
-            { "expr": "x_invoice_id.id == null || x_invoice_id.x_state == 'cancel'", "message": "Cannot cancel: an invoice already exists for this sales order. / ไม่สามารถยกเลิกได้: มีใบแจ้งหนี้สำหรับใบสั่งขายนี้แล้ว" }
+            { "expr": "x_invoice_id.id == null || x_invoice_id.x_state != 'posted'", "message": "Cannot cancel: a posted invoice already exists for this sales order. / ไม่สามารถยกเลิกได้: มีใบแจ้งหนี้ที่ผ่านรายการแล้วสำหรับใบสั่งขายนี้" }
           ],
           "effects": []
         }
