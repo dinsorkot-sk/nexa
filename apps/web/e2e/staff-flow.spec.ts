@@ -317,7 +317,6 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
         });
       }
     }
-
     if (path.startsWith('/ui/buttons/')) {
       const model = path.replace('/ui/buttons/', '');
       if (model === 'x_sale_order') {
@@ -471,7 +470,6 @@ test.describe('Staff Flow (#17) — Thai UI, Full Flow & Role States', () => {
     await expect(page.getByText('ไม่สามารถโหลดรายการได้')).toBeVisible();
     await expect(page.getByRole('button', { name: 'ลองใหม่' })).toBeVisible();
   });
-
   test('imports bank statement CSV with journal selector and reconciles GL move line', async ({ page }) => {
     const state = createDefaultState();
     let bankLines: Array<{ id: number; x_date: string; x_name: string; x_ref: string; x_amount: number; x_is_reconciled: boolean; x_move_line_id?: number }> = [];
