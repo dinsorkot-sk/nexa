@@ -8,13 +8,14 @@ What the product does for #19 (th_accounting pack 1.2.0):
 - A credit note must name its original invoice and a legal reason before it is posted (TC-2, TC-3). The reason list follows s.82/10 as paraphrased in TC-2; whether it is complete (Announcement No. 82) is **unverified**.
 - A posted credit note cannot be cancelled, deleted or reversed (TC-9, TC-12, Q5).
 - A credit note may only carry amount-before-VAT, VAT and customer-receivable lines, and the receivable must equal base plus VAT exactly, and no receivable line may be a debit (a hidden debit and credit pair would leave an extra open customer credit); it is checked when the note is posted (`[CN-LINES]`).
-- Not built yet: the date rule (Q9), the one-month posting warning (TC-4), the "ใบลดหนี้" print layout fields (TC-3, TC-5), a debit-note-aware limit (Q3), VAT rounding for a closing note (Q6), foreign currency VAT (Q7).
+- A credit note dated before its original invoice is refused (`[CN-DATE]`); Q9 below remains open for Thai tax expert confirmation.
+- Not built yet: the one-month posting warning (TC-4), the "ใบลดหนี้" print layout fields (TC-3, TC-5), a debit-note-aware limit (Q3), VAT rounding for a closing note (Q6), foreign currency VAT (Q7).
 
 ## Known limits of the credit note rules (pack 1.2.0)
 
 Accepted gaps after review of issue #19. None is hidden by a test; each is listed so the expert and the next developer see it.
 
-1. **Note date vs invoice date (Q9):** a credit note dated before its invoice is not refused.
+1. **Note date vs invoice date (Q9):** resolved in `#105` — a credit note dated before its original invoice is refused (`[CN-DATE]`). Q9 remains open for Thai tax expert confirmation (#21).
 2. **One-month warning (TC-4):** no warning when a note is posted after the following tax month.
 3. **Remaining creditable amount:** the user sees it only inside the error text of a refused note, not as a field or on the form.
 4. **Closing note VAT (Q6):** when the last note closes the invoice, its VAT is not adjusted for satang rounding; the user may have to enter 1 satang by hand.
@@ -23,7 +24,7 @@ Accepted gaps after review of issue #19. None is hidden by a test; each is liste
 7. **Legacy notes:** credit notes created before 1.2.0 have no original invoice. They are not counted against any invoice, so an invoice that already has such a note can still be credited up to its full value. They cannot be back-filled, because the lifecycle freezes posted notes. A legacy draft can get its original set once, then it is checked like a new note. Legacy notes can still be edited and reconciled as before.
 8. **Original cannot be changed:** once a credit note has an original invoice, nobody (administrator included) can change or clear it; cancel the draft and create a new note.
 9. **Notes per invoice:** at most 600 draft and posted credit notes per invoice (`[CN-TOO-MANY-NOTES]`), because the script sandbox reads at most 1000 rows per run.
-10. **Concurrency:** two users posting notes for the same invoice at the same moment are serialised by a row lock on the invoice. This is tested only on the in-memory test database, not on a real PostgreSQL server (follow-up issue).
+10. **Concurrency:** two users posting notes for the same invoice at the same moment are serialised by a row lock on the invoice. The PGlite suite runs single-connection; a real-PostgreSQL concurrency test is in `credit-note-limit-19.test.ts` (runs when `NEXA_TEST_PG_URL` or `DATABASE_URL` is set).
 11. **Copying:** copying an invoice does not copy its credit notes (`x_credit_note_ids` is not copied); copying a credit note copies its original link and is checked like any new note.
 
 ## Credit notes (ใบลดหนี้): limit per invoice (issue #19)

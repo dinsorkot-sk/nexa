@@ -24,7 +24,8 @@ type Step = {
 const ADDED_FIELDS = new Set([
   'x_origin_move_id', 'x_cn_reason', 'x_cn_reason_text', 'x_credit_note_ids',
   'x_cn_base_total', 'x_cn_vat_total', 'x_cn_recv_total', 'x_cn_other_lines', 'x_cn_base_lines',
-  'x_is_vat', 'x_is_receivable', 'x_is_cn_other', 'x_is_recv_debit', 'x_cn_recv_debits',
+  // x_is_vat is kept in the 1.1.0 baseline because #121/#122's x_move.x_amount_vat depends on it
+  'x_is_receivable', 'x_is_cn_other', 'x_is_recv_debit', 'x_cn_recv_debits',
 ]);
 const isAddedRecord = (id: string | undefined) => Boolean(id && /^(action|automation)_credit_note_/.test(id));
 
@@ -56,6 +57,8 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
   let accounts: Record<string, number> = {};
   let customer: number;
   const ids: Record<string, number> = {};
+  let scaleIds: number[] = [];
+  let upgradeMs = 0;
 
   const quiet = (work: Promise<unknown>) => work.then(() => 'was allowed');
   const post = async (e: Env, model: string, rec: readonly number[], action: string): Promise<void> => {
@@ -113,7 +116,27 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
     ids.legacyDraft = await move('out_refund', 200, 14);
     ids.legacyBig = await move('out_refund', 2000, 140);
 
+    // Seed 200 additional 1.1.0 credit notes (600 lines) directly in SQL to verify stored-total backfill at scale (#105).
+    const scaleCount = 200;
+    const colsMove = (await handle.driver.query<{ column_name: string }>({
+      text: "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x_move' AND column_name <> 'id' ORDER BY ordinal_position", params: [],
+    })).map((c) => `"${c.column_name}"`).join(', ');
+    const insertedMoves = await handle.driver.query<{ id: number }>({
+      text: `INSERT INTO x_move (${colsMove}) SELECT ${colsMove} FROM x_move, generate_series(1, $2) WHERE id = $1 RETURNING id`,
+      params: [ids.legacyDraft!, scaleCount],
+    });
+    scaleIds = insertedMoves.map((r) => r.id);
+    const lineCols = (await handle.driver.query<{ column_name: string }>({
+      text: "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'x_move_line' AND column_name NOT IN ('id', 'x_move_id') ORDER BY ordinal_position", params: [],
+    })).map((c) => `"${c.column_name}"`).join(', ');
+    await handle.driver.query({
+      text: `INSERT INTO x_move_line (x_move_id, ${lineCols}) SELECT m.id, ${lineCols} FROM x_move_line l CROSS JOIN (SELECT id FROM x_move WHERE id = ANY($1)) m WHERE l.x_move_id = $2`,
+      params: [scaleIds, ids.legacyDraft!],
+    });
+
+    const t0 = Date.now();
     await apply(current);
+    upgradeMs = Date.now() - t0;
     const [groupId] = (await env.model('res.groups').search([['code', '=', 'th_accounting.user']], { limit: 1 })).ids;
     const [userId] = (await env.model('res.users').create({
       name: 'CN upgrade clerk', login: 'cn-up-clerk@cn19.test', company_id: companyId, company_ids: [companyId],
@@ -181,5 +204,21 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
     await expect(strict('out_refund', 800.01, 56, { x_origin_move_id: ids.invoice!, x_cn_reason: 'price_goods' })).rejects.toThrow(/CN-LIMIT/);
     const fits = await move('out_refund', 800, 56, { x_origin_move_id: ids.invoice!, x_cn_reason: 'price_goods' }, clerk);
     expect(await state(fits)).toBe('draft');
+  });
+
+  it('forbids turning an origin-less legacy draft into a journal entry (#105)', async () => {
+    await expect(quiet(env.model('x_move').browse([scaleIds[0]!]).write({ x_move_type: 'entry' }))).rejects.toThrow(/CN-TYPE-LOCKED/);
+  });
+
+  it('backfills stored totals across hundreds of existing moves within budget (#105)', async () => {
+    const sample = await env.model('x_move').searchRead(
+      [['id', 'in', scaleIds]],
+      ['x_cn_base_total', 'x_cn_vat_total', 'x_cn_recv_total', 'x_cn_base_lines'],
+    );
+    expect(sample.length).toBe(scaleIds.length);
+    for (const row of sample) {
+      expect([row.x_cn_base_total, row.x_cn_vat_total, row.x_cn_recv_total, row.x_cn_base_lines]).toEqual([200, 14, -214, 1]);
+    }
+    expect(upgradeMs).toBeLessThan(60_000);
   });
 });
