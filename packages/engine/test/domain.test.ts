@@ -25,6 +25,7 @@ const models: ModelDef[] = [
       order_id: { type: 'many2one', comodel: 'sale.order', ondelete: 'cascade' },
       product: { type: 'char' },
       qty: { type: 'float' },
+      sequence: { type: 'integer', default: 0 },
     },
   },
 ];
@@ -132,6 +133,15 @@ describe('compiler safety', () => {
     expect(() => compileDomain(reg, order, [['name', 'child_of', [1]]], [])).toThrow(/many2one/);
     expect(() => compileDomain(reg, order, [['line_ids', 'in', ['x']]], [])).toThrow(/record ids/);
     expect(() => compileDomain(reg, order, [['name', 'bogus' as never, 1]], [])).toThrow(/Unknown domain operator/);
+  });
+
+  it('rejects integer and record-id values outside int32 range', () => {
+    const line = all.get('sale.line')!;
+    expect(() => compileDomain(reg, line, [['sequence', '=', 3_000_000_000]], [])).toThrow(/outside the integer range/);
+    expect(() => compileDomain(reg, line, [['sequence', 'in', [1, 3_000_000_000]]], [])).toThrow(/outside the integer range/);
+    expect(() => compileDomain(reg, order, [['partner_id', '=', 3_000_000_000]], [])).toThrow(/outside the integer range/);
+    expect(() => compileDomain(reg, order, [['id', 'in', [1, 3_000_000_000]]], [])).toThrow(/outside the integer range/);
+    expect(() => compileDomain(reg, order, [['line_ids', 'in', [1, 3_000_000_000]]], [])).toThrow(/valid record ids/);
   });
 
   it('limits nesting depth', () => {
