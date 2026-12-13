@@ -39,7 +39,7 @@ const models: ModelDef[] = [
   },
   {
     name: 'cw22.line', origin: 'module',
-    fields: { doc_id: { type: 'many2one', comodel: 'cw22.doc', ondelete: 'cascade' }, txt: { type: 'char' }, line_restricted: { type: 'char', writeGroups: managerOnly } },
+    fields: { doc_id: { type: 'many2one', comodel: 'cw22.doc', ondelete: 'cascade', writeGroups: managerOnly }, txt: { type: 'char' }, line_restricted: { type: 'char', writeGroups: managerOnly } },
   },
 ];
 
@@ -75,6 +75,17 @@ const asAlice = (): Env => h.env({ uid: id.alice, companyIds: [id.c1] });
 const asBob = (): Env => h.env({ uid: id.bob, companyIds: [id.c1] });
 
 describe('copy() by a non-member with writeGroups fields (issue #22, regression guards)', () => {
+  it('allows plain create and copy to set a one2many inverse restricted to managers', async () => {
+    const alice = asAlice();
+    const [doc] = (await alice.model('cw22.doc').create({
+      name: 'inverse-create',
+      line_ids: [{ op: 'create', values: { txt: 'plain-child' } }] as never,
+    } as never)).ids;
+    expect(doc).toBeGreaterThan(0);
+
+    const copied = await alice.model('cw22.doc').browse(doc!).copy();
+    expect(copied.ids).toHaveLength(1);
+  });
   it('copies the plain fields and omits many2one, many2many, company-dependent and lockAfterCreate writeGroups fields', async () => {
     const root = asRoot();
     const [tag] = (await root.model('cw22.tag').create({ name: 'T' })).ids;
