@@ -56,6 +56,14 @@
       }
     },
 
+    {
+      "fieldGroups": {
+        "model": "x_product_template",
+        "field": "x_standard_price",
+        "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"]
+      }
+    },
+
     { "model": { "name": "x_stock_location", "description": "Stock Locations" } },
     { "field": { "model": "x_stock_location", "name": "x_name", "type": "char", "label": "Location Name", "required": true } },
     { "field": { "model": "x_stock_location", "name": "x_code", "type": "char", "label": "Short Code" } },

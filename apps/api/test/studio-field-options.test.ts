@@ -219,23 +219,29 @@ describe('Studio field options over HTTP', () => {
     }
   });
 
-  it('groups: restricts a computed field to its groups and refuses it on stored fields', async () => {
+  it('groups: restricts computed and stored fields to their groups and rejects invalid definitions', async () => {
     await ok('studio/field', { model: 'x_parent', name: 'x_secret', type: 'integer', computeExpr: '1 + 1', groups: ['base.group_system'] });
+    await ok('studio/field', { model: 'x_parent', name: 'x_plain_groups', type: 'char', default: 'hidden', groups: ['base.group_system'] });
     const parent = ((await ok('model/x_parent/create', { values: { x_name: 'g' } }, member)).ids as number[])[0]!;
     const denied = await post('model/x_parent/read', { ids: [parent], fields: ['x_name', 'x_secret'] }, member);
     expect(denied.status).toBe(403);
     expect(JSON.stringify(denied.body)).toMatch(/x_secret/);
-    // an unspecified read drops it (non-stored computed fields are only read on request) and never errors
+    const deniedStored = await post('model/x_parent/read', { ids: [parent], fields: ['x_name', 'x_plain_groups'] }, member);
+    expect(deniedStored.status).toBe(403);
+    expect(JSON.stringify(deniedStored.body)).toMatch(/x_plain_groups/);
+    // an unspecified read drops them and never errors
     const plain = await post('model/x_parent/read', { ids: [parent] }, member);
     expect(plain.status).toBe(200);
     expect(JSON.stringify(plain.body)).not.toContain('x_secret');
-    const allowed = await post('model/x_parent/read', { ids: [parent], fields: ['x_secret'] }, admin);
+    expect(JSON.stringify(plain.body)).not.toContain('x_plain_groups');
+    const allowed = await post('model/x_parent/read', { ids: [parent], fields: ['x_secret', 'x_plain_groups'] }, admin);
     expect(allowed.status).toBe(200);
     expect(JSON.stringify(allowed.body)).toContain('2');
-    const stored = await field('x_parent', 'x_plain_groups', { type: 'char', groups: ['base.group_system'] });
-    expect(stored.status).toBeGreaterThanOrEqual(400);
-    expect(stored.status).toBeLessThan(500);
-    expect(JSON.stringify(stored.body)).toMatch(/Only a computed custom field/);
+    expect(JSON.stringify(allowed.body)).toContain('hidden');
+    const reqNoDefault = await field('x_parent', 'x_req_groups', { type: 'char', required: true, groups: ['base.group_system'] });
+    expect(reqNoDefault.status).toBeGreaterThanOrEqual(400);
+    expect(reqNoDefault.status).toBeLessThan(500);
+    expect(JSON.stringify(reqNoDefault.body)).toMatch(/needs a default/);
     const bad = await field('x_parent', 'x_bad_groups', { type: 'integer', computeExpr: '1', groups: ['Not A Group'] });
     expect(bad.status).toBeGreaterThanOrEqual(400);
     expect(bad.status).toBeLessThan(500);
