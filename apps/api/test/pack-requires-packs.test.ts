@@ -134,9 +134,19 @@ describe('starter pack requires.packs', () => {
       expect(JSON.stringify(outdatedRes.body)).toMatch(/apply req_base_dep first/);
       expect(await new ConfigParameterService(handle.env({ uid: 1 })).get('pack.req_child_too_new.version')).toBeNull();
 
+      const checkSpy = vi.spyOn(service as unknown as { checkRequiredPacks: (...args: unknown[]) => Promise<void> }, 'checkRequiredPacks');
       const childRes = await apply(childOk);
       expect(childRes.status).toBe(200);
       expect(childRes.body).toMatchObject({ created: { models: 1, fields: 1 } });
+      expect(checkSpy).toHaveBeenCalledTimes(1);
+
+      const reapplyRes = await apply(childOk);
+      expect(reapplyRes.status).toBe(200);
+      expect(reapplyRes.body).toMatchObject({
+        created: { models: 0, fields: 0, records: 0, menus: 0, views: 0 },
+      });
+      expect(checkSpy).toHaveBeenCalledTimes(2);
+      checkSpy.mockRestore();
     } finally { load.mockRestore(); }
   });
 });
