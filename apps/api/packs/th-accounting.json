@@ -281,7 +281,7 @@
     { "field": { "model": "x_move_full", "name": "x_line_ids", "type": "one2many", "comodel": "x_move_line", "inverseName": "x_full_id", "label": "Reconciled Lines" } },
     { "field": { "model": "x_move", "name": "x_line_ids", "type": "one2many", "comodel": "x_move_line", "inverseName": "x_move_id", "label": "Journal Items" } },
     { "field": { "model": "x_move", "name": "x_amount_untaxed", "type": "monetary", "currencyField": "x_currency_id", "label": "Untaxed Amount", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_base').sum('x_credit') - x_line_ids.filtered('x_is_base').sum('x_debit'), 0.01)" } },
-    { "field": { "model": "x_move", "name": "x_amount_vat", "type": "monetary", "currencyField": "x_currency_id", "label": "VAT (7%)", "store": true, "computeExpr": "float_round(x_amount_untaxed * (x_vat_rate / 100), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_amount_vat", "type": "monetary", "currencyField": "x_currency_id", "label": "VAT", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_vat').sum('x_credit') - x_line_ids.filtered('x_is_vat').sum('x_debit'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_amount_wht", "type": "monetary", "currencyField": "x_currency_id", "label": "Withholding Tax", "store": true, "computeExpr": "float_round(x_amount_untaxed * (x_wht_rate / 100), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_amount_total", "type": "monetary", "currencyField": "x_currency_id", "label": "Total", "store": true, "computeExpr": "float_round(x_amount_untaxed + x_amount_vat - x_amount_wht, 0.01)" } },
     { "field": { "model": "x_move", "name": "x_total", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Total Debit", "store": true, "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)" } },
@@ -451,6 +451,7 @@
 
     { "record": { "id": "seq_je", "model": "ir.sequence", "perCompany": true, "values": { "name": "Journal Entry", "code": "th_accounting.je", "prefix": "JE/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_bill", "model": "ir.sequence", "perCompany": true, "values": { "name": "Vendor Bill", "code": "th_accounting.bill", "prefix": "BILL/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
+    { "record": { "id": "seq_vcn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Vendor Credit Note", "code": "th_accounting.vcn", "prefix": "VCN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
 
     { "record": { "id": "seq_inv", "model": "ir.sequence", "perCompany": true, "values": { "name": "Customer Invoice", "code": "th_accounting.inv", "prefix": "INV/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
     { "record": { "id": "seq_cn", "model": "ir.sequence", "perCompany": true, "values": { "name": "Credit Note", "code": "th_accounting.cn", "prefix": "CN/", "padding": 4, "implementation": "no_gap", "company_id": { "$param": "company" } } } },
@@ -579,7 +580,7 @@
             {
               "type": "sequence",
               "field": "x_name",
-              "code": "x_move_type == 'entry' ? 'th_accounting.je' : (x_move_type == 'in_invoice' || x_move_type == 'in_refund' ? 'th_accounting.bill' : (x_move_type == 'out_refund' ? 'th_accounting.cn' : (x_move_type == 'out_debit' ? 'th_accounting.dn' : 'th_accounting.inv')))",
+              "code": "x_move_type == 'entry' ? 'th_accounting.je' : (x_move_type == 'in_invoice' ? 'th_accounting.bill' : (x_move_type == 'in_refund' ? 'th_accounting.vcn' : (x_move_type == 'out_refund' ? 'th_accounting.cn' : (x_move_type == 'out_debit' ? 'th_accounting.dn' : 'th_accounting.inv'))))",
               "date": "x_date",
               "company": "x_company_id"
             },
@@ -905,6 +906,34 @@
     },
     {
       "record": {
+        "id": "action_move_closed_fiscal_year_check",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.move_closed_fiscal_year_check",
+          "name": "Block posting journal entries in a closed fiscal year",
+          "model_name": "x_move",
+          "type": "script",
+          "code": "(function () {\n  var idOf = function (v) { return Array.isArray(v) ? v[0] : (v && typeof v === 'object' ? v.id : v); };\n  var moves = env.model('x_move').search([['id', 'in', records.ids], ['x_state', '=', 'posted']], { fields: ['x_company_id', 'x_date'] });\n  moves.forEach(function (m) {\n    var cid = idOf(m.x_company_id);\n    if (!cid || !m.x_date) return;\n    var closed = env.model('x_fiscal_year').search([['x_company_id', '=', cid], ['x_state', '=', 'closed'], ['x_date_from', '<=', m.x_date], ['x_date_to', '>=', m.x_date]], { fields: ['x_name'], limit: 1 });\n    if (closed.length) {\n      raise('Cannot post move on ' + m.x_date + ': fiscal year ' + closed[0].x_name + ' is closed (locked).');\n    }\n  });\n  return null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_move_closed_fiscal_year_check",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.move_closed_fiscal_year_check",
+          "name": "Block posting moves into a closed fiscal year",
+          "model_name": "x_move",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_state", "=", "posted"]] },
+          "action": "th_accounting.move_closed_fiscal_year_check"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_payment_post",
         "model": "ir.actions.server",
         "values": {
@@ -1167,6 +1196,17 @@
     },
     {
       "menu": {
+        "id": "lock_dates",
+        "name": "Lock Dates",
+        "parent": "accounting",
+        "model": "res.company",
+        "sequence": 65,
+        "groups": ["th_accounting.manager"],
+        "viewTypes": ["list", "form"]
+      }
+    },
+    {
+      "menu": {
         "id": "reporting",
         "name": "Reporting",
         "parent": "accounting",
@@ -1235,6 +1275,48 @@
       }
     },
 
+    {
+      "view": {
+        "id": "company_lock_dates_list",
+        "model": "res.company",
+        "type": "list",
+        "groups": ["th_accounting.manager"],
+        "arch": {
+          "tag": "list",
+          "children": [
+            { "tag": "field", "attrs": { "name": "name" } },
+            { "tag": "field", "attrs": { "name": "x_lock_date" } },
+            { "tag": "field", "attrs": { "name": "x_fiscalyear_lock_date" } }
+          ]
+        }
+      }
+    },
+    {
+      "view": {
+        "id": "company_lock_dates_form",
+        "model": "res.company",
+        "type": "form",
+        "groups": ["th_accounting.manager"],
+        "arch": {
+          "tag": "form",
+          "children": [
+            {
+              "tag": "sheet",
+              "children": [
+                {
+                  "tag": "group",
+                  "children": [
+                    { "tag": "field", "attrs": { "name": "name" } },
+                    { "tag": "field", "attrs": { "name": "x_lock_date" } },
+                    { "tag": "field", "attrs": { "name": "x_fiscalyear_lock_date" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
     {
       "view": {
         "id": "journal_list",
@@ -1428,6 +1510,7 @@
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
                     { "tag": "field", "attrs": { "name": "x_move_type" } },
+                    { "tag": "field", "attrs": { "name": "x_journal_id" } },
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
                     { "tag": "field", "attrs": { "name": "x_date" } },
                     { "tag": "field", "attrs": { "name": "x_ref" } },
@@ -1665,9 +1748,12 @@
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
                     { "tag": "field", "attrs": { "name": "x_payment_type" } },
+                    { "tag": "field", "attrs": { "name": "x_journal_id" } },
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
                     { "tag": "field", "attrs": { "name": "x_date" } },
                     { "tag": "field", "attrs": { "name": "x_amount" } },
+                    { "tag": "field", "attrs": { "name": "x_wht_form" } },
+                    { "tag": "field", "attrs": { "name": "x_wht_rate" } },
                     { "tag": "field", "attrs": { "name": "x_wht_amount" } },
                     { "tag": "field", "attrs": { "name": "x_bank_account_id" } },
                     { "tag": "field", "attrs": { "name": "x_receivable_id" } },
