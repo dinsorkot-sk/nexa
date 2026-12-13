@@ -574,4 +574,166 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     // writing the same value again is not a change
     await env.model('x_move').browse([cn]).write({ x_origin_move_id: a });
   });
+
+  // ---- #105 follow-ups ----
+  it('refuses a credit note dated before its original invoice (#105)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70); // 2026-07-10
+    await expect(draftNote(inv, p, 100, 7, { x_date: '2026-07-09' })).rejects.toThrow(/CN-DATE/);
+    const sameDay = await draftNote(inv, p, 100, 7, { x_date: '2026-07-10' });
+    await post('x_move', [sameDay], 'th_accounting.move_post');
+    expect(await state(sameDay)).toBe('posted');
+  });
+
+  it('refuses a VAT-only credit note with zero base (#105)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    await expect(quiet(env.model('x_move').create(noteValues(inv, p, 0, 7, {
+      x_line_ids: [line('receivable', '1120', p, -7, 'AR'), line('vat', '2150', null, 7, 'Output VAT')],
+    })))).rejects.toThrow(/CN-AMOUNT/);
+  });
+
+  it('reconciles a receivable on another reconcilable account (#105)', async () => {
+    const p = await partner();
+    const [altArId] = (await env.model('x_account').create({
+      x_code: '1121', x_name: 'AR Other', x_type: 'asset', x_reconcile: true, x_partner_required: true, x_company_id: companyId,
+    })).ids;
+    accounts['1121'] = altArId!;
+    const inv = (await env.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-10', x_vat_rate: 7,
+      x_line_ids: [line('receivable', '1121', p, 1070, 'AR Other'), line('base', '4100', null, -1000, 'Sales'), line('vat', '2150', null, -70, 'Output VAT')],
+    })).ids[0]!;
+    await post('x_move', [inv], 'th_accounting.move_post');
+    const cn = (await env.model('x_move').create(noteValues(inv, p, 1000, 70, {
+      x_line_ids: [line('receivable', '1121', p, -1070, 'AR Other'), line('base', '4100', null, 1000, 'Sales return'), line('vat', '2150', null, 70, 'Output VAT')],
+    }))).ids[0]!;
+    await post('x_move', [cn], 'th_accounting.move_post');
+    expect(await residual(inv)).toBeCloseTo(0, 2);
+    expect(await residual(cn)).toBeCloseTo(0, 2);
+  });
+
+  it('reconciles all installment receivable lines, not only the first (#105)', async () => {
+    const p = await partner();
+    const inv = (await env.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-10', x_vat_rate: 7,
+      x_line_ids: [
+        line('receivable', '1120', p, 535, 'Installment 1'),
+        line('receivable', '1120', p, 535, 'Installment 2'),
+        line('base', '4100', null, -1000, 'Sales'),
+        line('vat', '2150', null, -70, 'Output VAT'),
+      ],
+    })).ids[0]!;
+    await post('x_move', [inv], 'th_accounting.move_post');
+    const cn = await draftNote(inv, p, 1000, 70);
+    await post('x_move', [cn], 'th_accounting.move_post');
+    expect(await residual(inv)).toBeCloseTo(0, 2);
+    expect(await residual(cn)).toBeCloseTo(0, 2);
+    const invLines = await env.model('x_move_line').searchRead([['x_move_id', '=', inv], ['x_role', '=', 'receivable']], ['x_residual']);
+    expect(invLines.map((l) => Number(l.x_residual))).toEqual([0, 0]);
+  });
+
+  it('locks x_move_type on credit notes and checks origin when switching to out_refund (#105)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70);
+    const cn = await draftNote(inv, p, 100, 7);
+    await expect(quiet(env.model('x_move').browse([cn]).write({ x_move_type: 'entry' }))).rejects.toThrow(/CN-TYPE-LOCKED/);
+    const je = (await env.model('x_move').create({
+      x_move_type: 'entry', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_date: '2026-07-20', x_line_ids: [line('base', '4100', null, 100), line('bank', '1110', null, -100)],
+    })).ids[0]!;
+    await expect(quiet(env.model('x_move').browse([je]).write({ x_move_type: 'out_refund' }))).rejects.toThrow(/CN-NO-ORIGIN/);
+  });
+
+  it('refuses in_refund referencing a customer invoice (#105)', async () => {
+    const p = await partner();
+    const outInv = await invoice(p, 1000, 70);
+    await expect(quiet(env.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-20', x_origin_move_id: outInv,
+      x_line_ids: [line('payable', '2100', p, 107, 'AP'), line('base', '5200', null, -100), line('vat', '1140', null, -7)],
+    }))).rejects.toThrow(/CN-ORIGIN-TYPE/);
+    // in_refund without origin or with a posted in_invoice origin is allowed
+    const inInv = (await env.model('x_move').create({
+      x_move_type: 'in_invoice', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-10',
+      x_line_ids: [line('payable', '2100', p, -107, 'AP'), line('base', '5200', null, 100), line('vat', '1140', null, 7)],
+    })).ids[0]!;
+    await post('x_move', [inInv], 'th_accounting.move_post');
+    const vcn = (await env.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-20', x_origin_move_id: inInv,
+      x_line_ids: [line('payable', '2100', p, 107, 'AP'), line('base', '5200', null, -100), line('vat', '1140', null, -7)],
+    })).ids[0]!;
+    expect(await state(vcn)).toBe('draft');
+  });
+});
+
+const pgUrl = process.env.NEXA_TEST_PG_URL ?? process.env.DATABASE_URL;
+if (!pgUrl) console.warn('[api] skipping real-Postgres concurrent credit-note test: NEXA_TEST_PG_URL / DATABASE_URL not set');
+
+describe.skipIf(!pgUrl)('Credit note limit concurrency on real PostgreSQL (#105)', { timeout: 120_000 }, () => {
+  const TENANT = `cn105pg_${Date.now().toString(36)}`;
+  let engine: EngineService;
+  let handle: TenantHandle;
+  let companyId: number;
+  let currencyId: number;
+  let accounts: Record<string, number> = {};
+
+  beforeAll(async () => {
+    vi.stubEnv('NEXA_DB', 'postgres');
+    vi.stubEnv('NEXA_PG_URL', pgUrl!);
+    vi.stubEnv('NEXA_TENANTS', TENANT);
+    vi.stubEnv('NEXA_MODULES', 'base');
+    engine = new EngineService();
+    const packs = new PacksService();
+    handle = await engine.tenant(TENANT);
+    const env = handle.env({ uid: 1 });
+    [companyId] = (await env.model('res.company').search([], { limit: 1, order: 'id' })).ids as [number];
+    await packs.apply(handle, async () => handle.env({ uid: 1 }), await packs.load('th_accounting'), { company: companyId });
+    const [company] = await env.model('res.company').browse([companyId]).read(['currency_id']);
+    currencyId = company!.currency_id as number;
+    const rows = await env.model('x_account').searchRead([['x_company_id', '=', companyId]], ['x_code']);
+    accounts = Object.fromEntries(rows.map((a) => [a.x_code as string, a.id as number]));
+  }, 240_000);
+
+  afterAll(async () => {
+    await engine?.onApplicationShutdown();
+    vi.unstubAllEnvs();
+  });
+
+  it('serializes two concurrent credit-note saves on the same invoice so only one passes', async () => {
+    const env = handle.env({ uid: 1 });
+    const [partnerId] = (await env.model('res.partner').create({ name: 'PG Concurrent Customer' })).ids;
+    const line = (role: string, account: string, pId: number | null, amount: number) => ({
+      op: 'create',
+      values: {
+        x_name: role, x_account_id: accounts[account], x_role: role, x_partner_id: pId ?? undefined,
+        x_debit: amount > 0 ? amount : 0, x_credit: amount < 0 ? -amount : 0,
+        x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId, x_amount_currency: amount,
+      },
+    });
+    const [invId] = (await env.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerId, x_date: '2026-07-10', x_vat_rate: 7,
+      x_line_ids: [line('receivable', '1120', partnerId!, 1070), line('base', '4100', null, -1000), line('vat', '2150', null, -70)],
+    })).ids;
+    await new ButtonService(env).execute('x_move', [invId!], { action: 'th_accounting.move_post' });
+
+    const notePayload = () => ({
+      x_move_type: 'out_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerId, x_date: '2026-07-20', x_vat_rate: 7, x_origin_move_id: invId, x_cn_reason: 'price_goods',
+      x_line_ids: [line('receivable', '1120', partnerId!, -642), line('base', '4100', null, 600), line('vat', '2150', null, 42)],
+    });
+    const results = await Promise.allSettled([
+      handle.env({ uid: 1 }).model('x_move').create(notePayload()),
+      handle.env({ uid: 1 }).model('x_move').create(notePayload()),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0]!.reason)).toMatch(/CN-LIMIT/);
+  });
 });
