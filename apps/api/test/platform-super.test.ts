@@ -15,7 +15,7 @@ import { PlatformTenantRegistry } from '../src/engine/platform-tenants';
 let app: INestApplication;
 let base: URL;
 let engine: EngineService;
-let dataDir: string;
+let registryDir: string;
 
 const ADMIN_KEY = 'super-secret-platform-admin-key';
 
@@ -39,9 +39,10 @@ async function request(
 }
 
 beforeAll(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'nexa-platform-super-test-'));
+  registryDir = await mkdtemp(join(tmpdir(), 'nexa-platform-super-test-'));
   vi.stubEnv('NODE_ENV', 'production');
-  vi.stubEnv('NEXA_DATA_DIR', dataDir);
+  vi.stubEnv('NEXA_DATA_DIR', ':memory:');
+  vi.stubEnv('NEXA_REGISTRY_DIR', registryDir);
   vi.stubEnv('NEXA_TENANTS', 'default');
   vi.stubEnv('NEXA_MODULES', 'base');
   vi.stubEnv('NEXA_PLATFORM_ADMIN_KEY', ADMIN_KEY);
@@ -54,7 +55,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await app?.close();
   vi.unstubAllEnvs();
-  await rm(dataDir, { recursive: true, force: true });
+  await rm(registryDir, { recursive: true, force: true });
 });
 
 describe('platform control plane, pack export & studio copilot', () => {
@@ -63,9 +64,8 @@ describe('platform control plane, pack export & studio copilot', () => {
   let defaultAdminToken = '';
   let defaultRegularToken = '';
 
-  // Each test below opens one PGlite tenant (bootstrap + install of base on first use), the dominant cost of this
-  // file: about 10 s each alone and about twice that under full-suite load. They were one test that opened both
-  // tenants (28 to 45 s against a 30 s limit), so the work is split in two, each with a limit well above its cost.
+  // Each test below opens one in-memory PGlite tenant (bootstrap + install of base on first use),
+  // kept in memory via NEXA_DATA_DIR=:memory: while NEXA_REGISTRY_DIR persists platform-tenants.json.
   const TENANT_OPEN_TIMEOUT = 45_000;
 
   it('provisions a tenant through platform signup', async () => {
@@ -198,7 +198,7 @@ describe('platform control plane, pack export & studio copilot', () => {
     );
     expect(missingRes.status).toBe(404);
 
-    const reloaded = new PlatformTenantRegistry(dataDir);
+    const reloaded = new PlatformTenantRegistry(registryDir);
     expect(reloaded.list()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ slug: tenantSlug, plan: 'enterprise', status: 'active' }),
