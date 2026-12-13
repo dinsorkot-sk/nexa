@@ -5,11 +5,15 @@ surfaces: Studio models and fields, model expressions, and ordinary records (acc
 policies, sequences, server actions, buttons, master data), plus menus and views. Decision:
 [ADR 0005](../../../docs/adr/0005-starter-packs.md).
 
-**No pack is shipped.** The Thai accounting, purchasing and inventory packs were removed together
-with the business modules (`uom`, `product`, `account_core`); the engine is a generic platform and
-business content is a later, optional add-on. Put your own pack files in this directory as
-`<name with - for _>.json` (for example `my-sales.json` for the pack `my_sales`); `GET /api/packs`
-lists them, and with none present it returns an empty list.
+**Official Thai packs** are shipped in this directory and must be applied in dependency order:
+1. `th_accounting` (`apps/api/packs/th-accounting.json`)
+2. `th_product` (`apps/api/packs/th-product.json`)
+3. `th_inventory` (`apps/api/packs/th-inventory.json`, requires `th_product`, `th_accounting`)
+4. `th_sales` (`apps/api/packs/th-sales.json`, requires `th_product`, `th_accounting`, `th_inventory`) and `th_purchasing` (`apps/api/packs/th-purchasing.json`, requires `th_product`, `th_accounting`, `th_inventory`)
+5. `th_crm` (`apps/api/packs/th-crm.json`, requires `th_sales`)
+
+Summary order: `th_accounting` > `th_product` > `th_inventory` > `th_sales` / `th_purchasing` > `th_crm`.
+Put your own pack files in this directory as `<name with - for _>.json` (for example `my-sales.json` for the pack `my_sales`); `GET /api/packs` lists them.
 
 ## Apply
 
@@ -35,11 +39,14 @@ Each step commits on its own. If a step fails, fix the cause and apply again.
 
 ## Versions
 
-The applied version is recorded in `ir.config_parameter` as `pack.<name>.version`. Applying a newer
-version upgrades in place; applying an older version than the recorded one is refused (no
-downgrade). A pack may declare `freshFrom`: a tenant that applied a version older than that (or
-applied the pack before versions were recorded) is refused with "create a new tenant", because
-re-applying would keep its old access rights.
+The applied version is recorded in `ir.config_parameter` as `pack.<name>.version`. Because pack
+schemas, groups, and menus are tenant-wide, `pack.<name>.version` and `requires.packs` checks are
+also tenant-wide. Applying a newer version upgrades in place; applying an older version than the
+recorded one is refused (no downgrade). A pack may declare `freshFrom`: a tenant that applied a
+version older than that (or applied the pack before versions were recorded) is refused with
+"create a new tenant", because re-applying would keep its old access rights. Note: `freshFrom`
+guards `th_sales` (and `th_inventory` / `th_purchasing`), not `th_product`; applying `th_product` on
+an old 1.1/1.2 dev tenant duplicates the UoM/tax seeds, so **recreate dev tenants** when upgrading.
 
 ## Menus, actions and views (steps `menu` and `view`)
 
@@ -62,6 +69,7 @@ re-applying would keep its old access rights.
     { "field":  { "model": "x_order", "name": "x_state", "type": "selection", "selection": [["draft", "Draft"]] } },  // POST /api/studio/field rules
     { "recName": { "model": "x_order", "field": "x_name" } },     // the field that names the records
     { "activeField": { "model": "x_order", "field": "x_active" } }, // the boolean field that archives records (needs default: true)
+    { "fieldGroups": { "model": "x_order", "field": "x_cost", "groups": ["my_sales.manager"] } }, // restrict an existing custom field to groups (null clears)
     { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
