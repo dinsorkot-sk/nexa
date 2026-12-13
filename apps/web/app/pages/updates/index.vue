@@ -44,8 +44,8 @@ const entries: ChangelogEntry[] = [
     description: 'ขยาย Thai Starter Packs ให้ครบวงจรขาย-ซื้อ-คลัง พร้อมสิทธิ์ยกระดับเฉพาะ automation (run_as) และการติดตั้งแพ็กแบบ batch',
     date: '2026-12-10',
     badge: {
-      label: 'Latest · v0.6.0',
-      color: 'primary',
+      label: 'v0.6.0',
+      color: 'neutral',
       variant: 'subtle',
     },
     highlights: [
@@ -80,14 +80,14 @@ const entries: ChangelogEntry[] = [
     to: '/app/reconciliation',
   },
   {
-    id: 'v1.0.0-rc.4',
+    id: 'v0.6.1',
     category: 'web',
-    version: 'v1.0.0-rc.4',
+    version: 'v0.6.1',
     title: 'User Manual (/docs), Layout Scrollbar & Navbar Polish',
     description: 'เพิ่มหน้าคู่มือการใช้งานฉบับสมบูรณ์ พร้อมแก้ไขปัญหา vertical scrollbar ซ้อนกันและปุ่ม sidebar toggle ซ้ำใน App Shell',
     date: '2026-12-06',
     badge: {
-      label: 'v1.0.0-rc.4',
+      label: 'v0.6.1',
       color: 'neutral',
       variant: 'subtle',
     },
@@ -99,9 +99,9 @@ const entries: ChangelogEntry[] = [
     to: '/docs',
   },
   {
-    id: 'v1.0.0-rc.3',
+    id: 'v0.5.0',
     category: 'platform',
-    version: 'v1.0.0-rc.3',
+    version: 'v0.5.0',
     title: 'P3: AI Studio Copilot, Pack Export & Tenant Control Plane',
     description: 'ยกระดับการสร้างแอปและบริหารจัดการหลายองค์กรด้วย AI Copilot, ระบบ Export แพ็กเกจ และหน้าควบคุม Tenant',
     date: '2026-12-06',
@@ -118,9 +118,9 @@ const entries: ChangelogEntry[] = [
     to: '/studio/copilot',
   },
   {
-    id: 'v1.0.0-rc.2',
+    id: 'v0.4.0',
     category: 'packs',
-    version: 'v1.0.0-rc.2',
+    version: 'v0.4.0',
     title: 'P2: Official Thai Starter Packs (5 Core Modules)',
     description: 'ชุดแพ็กเกจมาตรฐานสำหรับธุรกิจ SME ไทยแบบ Data-only ติดตั้งซ้ำได้โดยไม่ทับข้อมูลที่ปรับแต่งไว้',
     date: '2026-12-06',
@@ -137,9 +137,9 @@ const entries: ChangelogEntry[] = [
     to: '/admin/company',
   },
   {
-    id: 'v1.0.0-rc.1',
+    id: 'v0.3.0',
     category: 'web',
-    version: 'v1.0.0-rc.1',
+    version: 'v0.3.0',
     title: 'P1: Multi-View Workspace, Command Palette & Chatter Plus',
     description: 'เพิ่มมุมมองวิเคราะห์ข้อมูลครบชุด พร้อมตัวช่วยค้นหาด่วนและระบบติดตามงานในเอกสาร',
     date: '2026-12-06',
@@ -156,9 +156,9 @@ const entries: ChangelogEntry[] = [
     to: '/app',
   },
   {
-    id: 'v0.9.0',
+    id: 'v0.2.0',
     category: 'web',
-    version: 'v0.9.0',
+    version: 'v0.2.0',
     title: 'W1–W7: Nuxt 4 Web App Shell, Studio Builder & Portal',
     description: 'วางโครงสร้างเว็บแอปพลิเคชันด้วย Nuxt 4 + Nuxt UI v4 พร้อมธีม Cobalt, หน้าแอดมิน และ Portal ภายนอก',
     date: '2026-12-06',
@@ -175,9 +175,9 @@ const entries: ChangelogEntry[] = [
     to: '/studio/models',
   },
   {
-    id: 'v0.8.0',
+    id: 'v0.1.0',
     category: 'engine',
-    version: 'v0.8.0',
+    version: 'v0.1.0',
     title: 'Engine Core, Accounting Invariants & Sales-to-Ledger Proof',
     description: 'ปิดช่องว่างสำคัญของ Metadata Engine และพิสูจน์ความถูกต้องทางบัญชีบน PGlite และ PostgreSQL 17',
     date: '2026-12-05',
@@ -207,7 +207,7 @@ const filteredEntries = computed(() => {
       <div class="mx-auto w-full max-w-2xl flex flex-col gap-4 border-b border-default pb-8">
         <div class="flex flex-wrap items-center gap-2">
           <UBadge label="UPDATES" color="primary" variant="subtle" size="sm" class="font-mono" />
-          <UBadge label="v1.0.0-rc.4" color="neutral" variant="outline" size="sm" class="font-mono" />
+          <UBadge label="v0.6.1" color="neutral" variant="outline" size="sm" class="font-mono" />
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
