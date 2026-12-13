@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  AccessError, ButtonService, deliverWebhooks, PgliteTenantManager, receiveWebhook, ServerActionService, ensureSecurityTables, securityModels, writeModuleSecurity,
+  AccessError, ButtonService, deliverWebhooks, ensureUiTables, getView, PgliteTenantManager, receiveWebhook, ServerActionService, ensureSecurityTables, securityModels, writeModuleSecurity, writeModuleUi,
   type Env, type ModelDef, type TenantHandle,
 } from '../src/index.js';
 import { configAccess, configModels, configRules } from '../src/base/config-models.js';
@@ -16,6 +16,8 @@ const models: ModelDef[] = [
     name: { type: 'char' },
     state: { type: 'selection', selection: [['draft', 'Draft'], ['done', 'Done']], default: 'draft' },
     note: { type: 'char' },
+  }, methods: {
+    ping: async (records) => { await records.write({ note: 'pong' }); return true; },
   } },
 ];
 
@@ -50,7 +52,11 @@ beforeAll(async () => {
   const [aliceUid] = (await root.model('res.users').create({
     name: 'Alice', login: 'alice', company_id: company, company_ids: [company], group_ids: [user],
   })).ids;
-  await writeModuleSecurity(tenant.driver, 'base', [...configAccess, { model: 'cfga.order', group: 'base.group_user', perms: all }], configRules);
+  await writeModuleSecurity(tenant.driver, 'base', [
+    ...configAccess,
+    { model: 'res.groups', group: 'base.group_system', perms: { read: true, write: false, create: false, unlink: false } },
+    { model: 'cfga.order', group: 'base.group_user', perms: all },
+  ], configRules);
   admin = tenant.env({ uid: adminUid! });
   alice = tenant.env({ uid: aliceUid! });
 }, 60_000);
@@ -251,5 +257,96 @@ describe('ir.actions.server records', () => {
     expect(await order.read(['state'])).toEqual([{ id: order.ids[0], state: 'done' }]);
     await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.lock_done' }))
       .rejects.toThrow(/not allowed/);
+  });
+
+  it('enforces ir.button group_ids on execution, replay/view checks, and view serialization', async () => {
+    const [systemGroupId] = (await root.model('res.groups').search([['code', '=', 'base.group_system']])).ids as number[];
+    const order = await alice.model('cfga.order').create({ name: 'Group Test', state: 'draft' });
+    await admin.model('ir.actions.server').create([
+      { key: 'cfga.restricted_btn', type: 'update_record', model_name: 'cfga.order', values_json: JSON.stringify({ note: "'restricted'" }) },
+      { key: 'cfga.open_btn', type: 'update_record', model_name: 'cfga.order', values_json: JSON.stringify({ note: "'open'" }) },
+    ]);
+    const [restrictedBtnId] = (await admin.model('ir.button').create({
+      name: 'Restricted', model_name: 'cfga.order', action: 'cfga.restricted_btn', group_ids: [systemGroupId!],
+    })).ids as number[];
+    await admin.model('ir.button').create({
+      name: 'Open', model_name: 'cfga.order', action: 'cfga.open_btn',
+    });
+    await admin.model('ir.button').create({
+      name: 'Restricted Ping', model_name: 'cfga.order', method: 'ping', group_ids: [systemGroupId!],
+    });
+
+    const nxRows = await tenant.driver.query<{ kind: string; ref: string; groups: string[] }>({
+      text: `SELECT kind, ref, groups FROM nx_button WHERE model=$1 AND ref IN ('cfga.restricted_btn', 'cfga.open_btn', 'ping') ORDER BY ref`,
+      params: ['cfga.order'],
+    });
+    expect(nxRows).toEqual([
+      { kind: 'action', ref: 'cfga.open_btn', groups: [] },
+      { kind: 'action', ref: 'cfga.restricted_btn', groups: ['base.group_system'] },
+      { kind: 'object', ref: 'ping', groups: ['base.group_system'] },
+    ]);
+
+    // Server-side execution, checkViewAccess, and checkReplayAccess reject users lacking the button's groups
+    await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.restricted_btn' }))
+      .rejects.toBeInstanceOf(AccessError);
+    await expect(new ButtonService(alice).checkViewAccess('cfga.order', { action: 'cfga.restricted_btn' }))
+      .rejects.toBeInstanceOf(AccessError);
+    await expect(new ButtonService(alice).checkReplayAccess('cfga.order', order.ids, { action: 'cfga.restricted_btn' }))
+      .rejects.toBeInstanceOf(AccessError);
+    await expect(new ButtonService(alice).execute('cfga.order', order.ids, { method: 'ping' }))
+      .rejects.toBeInstanceOf(AccessError);
+    await expect(new ButtonService(alice).checkViewAccess('cfga.order', { method: 'ping' }))
+      .rejects.toBeInstanceOf(AccessError);
+
+    // View serialization hides buttons whose ir.button group_ids exclude the caller
+    await ensureUiTables(tenant.driver);
+    await writeModuleUi(tenant.driver, 'cfga', new Map([['cfga.order', tenant.registry.get('cfga.order')]]), [
+      {
+        xmlId: 'cfga.order_form',
+        model: 'cfga.order',
+        type: 'form',
+        arch: {
+          tag: 'form',
+          children: [
+            { tag: 'header', children: [
+              { tag: 'button', attrs: { type: 'action', name: 'cfga.restricted_btn', string: 'Restricted' } },
+              { tag: 'button', attrs: { type: 'action', name: 'cfga.open_btn', string: 'Open' } },
+              { tag: 'button', attrs: { type: 'object', name: 'ping', string: 'Ping' } },
+            ] },
+            { tag: 'sheet', children: [{ tag: 'field', attrs: { name: 'name' } }] },
+          ],
+        },
+      },
+    ], [], []);
+
+    const aliceHeader = (await getView(alice, 'cfga.order', 'form')).arch.children?.[0]?.children ?? [];
+    expect(aliceHeader.map((n) => n.attrs?.name)).toEqual(['cfga.open_btn']);
+
+    const adminHeader = (await getView(admin, 'cfga.order', 'form')).arch.children?.[0]?.children ?? [];
+    expect(adminHeader.map((n) => n.attrs?.name)).toEqual(['cfga.restricted_btn', 'cfga.open_btn', 'ping']);
+
+    const rootHeader = (await getView(root, 'cfga.order', 'form')).arch.children?.[0]?.children ?? [];
+    expect(rootHeader.map((n) => n.attrs?.name)).toEqual(['cfga.restricted_btn', 'cfga.open_btn', 'ping']);
+
+    // Admin and superuser can execute the restricted buttons
+    await new ButtonService(admin).execute('cfga.order', order.ids, { action: 'cfga.restricted_btn' });
+    expect(await admin.model('cfga.order').browse(order.ids).read(['note'])).toEqual([{ id: order.ids[0], note: 'restricted' }]);
+    await new ButtonService(root).execute('cfga.order', order.ids, { method: 'ping' });
+    expect(await root.model('cfga.order').browse(order.ids).read(['note'])).toEqual([{ id: order.ids[0], note: 'pong' }]);
+
+    // Clearing group_ids on ir.button updates nx_button and allows alice to run and see it
+    await admin.model('ir.button').browse(restrictedBtnId!).write({ group_ids: [] });
+    const aliceHeaderAfter = (await getView(alice, 'cfga.order', 'form')).arch.children?.[0]?.children ?? [];
+    expect(aliceHeaderAfter.map((n) => n.attrs?.name)).toEqual(['cfga.restricted_btn', 'cfga.open_btn']);
+    await new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.restricted_btn' });
+
+    // importServiceConfigRecords preserves groups from nx_button into ir.button.group_ids
+    await admin.model('ir.actions.server').create({
+      key: 'cfga.svc_grouped', type: 'update_record', model_name: 'cfga.order', values_json: JSON.stringify({ note: "'svc'" }),
+    });
+    await new ButtonService(root).define({ model: 'cfga.order', action: 'cfga.svc_grouped', groups: ['base.group_system'] });
+    expect(await importServiceConfigRecords(admin)).toBeGreaterThanOrEqual(1);
+    const [imported] = await admin.model('ir.button').searchRead([['model_name', '=', 'cfga.order'], ['action', '=', 'cfga.svc_grouped']], ['group_ids']);
+    expect(imported?.group_ids).toEqual([systemGroupId]);
   });
 });
