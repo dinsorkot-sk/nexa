@@ -48,7 +48,7 @@
               "op": "set",
               "ids": [
                 { "$ref": "group_inventory_user" },
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } }
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.stock_posting"]] } }
               ]
             }
           ]
@@ -273,7 +273,7 @@
     },
 
     { "model": { "name": "x_stock_picking", "description": "Transfers" } },
-    { "field": { "model": "x_stock_picking", "name": "x_name", "type": "char", "label": "Reference", "defaultExpr": "sequence_next('th_inventory.wh_in')" } },
+    { "field": { "model": "x_stock_picking", "name": "x_name", "type": "char", "label": "Reference", "readonly": true } },
     {
       "field": {
         "model": "x_stock_picking",
@@ -339,7 +339,7 @@
     { "field": { "model": "x_stock_move", "name": "x_location_dest_id", "type": "many2one", "comodel": "x_stock_location", "label": "To", "required": true, "checkCompany": true } },
     { "field": { "model": "x_stock_move", "name": "x_date", "type": "date", "label": "Date", "defaultExpr": "today" } },
     { "field": { "model": "x_stock_move", "name": "x_posted_date", "type": "date", "label": "Posted Date", "readonly": true } },
-    { "field": { "model": "x_stock_move", "name": "x_late_entry_warning", "type": "boolean", "label": "Late Entry (>3 Working Days)", "default": false, "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_late_entry_warning", "writeGroups": ["base.group_system"], "type": "boolean", "label": "Late Entry (>3 Working Days)", "default": false, "readonly": true } },
     { "field": { "model": "x_stock_move", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
     {
       "field": {
@@ -425,6 +425,12 @@
             "expression": "x_price_unit >= 0",
             "fields": ["x_price_unit"],
             "message": "Stock move unit price/cost cannot be negative."
+          },
+          {
+            "name": "x_stock_move_vat89_retention",
+            "expression": "x_state != 'done' || x_active || ((x_posted_date != null ? x_posted_date : x_date) != null && today >= date_add_months(x_posted_date != null ? x_posted_date : x_date, 60))",
+            "fields": ["x_active", "x_state", "x_posted_date", "x_date"],
+            "message": "Done stock moves cannot be archived for 5 years (RD VAT No. 89 retention)."
           }
         ]
       }
@@ -432,7 +438,7 @@
 
     { "field": { "model": "x_stock_picking", "name": "x_move_ids", "type": "one2many", "comodel": "x_stock_move", "inverseName": "x_picking_id", "label": "Stock Moves" } },
     { "field": { "model": "x_move", "name": "x_auto_post_inventory", "type": "boolean", "label": "Auto-Post Inventory Entry", "default": false } },
-    { "field": { "model": "x_move", "name": "x_stock_picking_id", "type": "many2one", "comodel": "x_stock_picking", "label": "Stock Transfer", "readonly": true } },
+    { "field": { "model": "x_move", "name": "x_stock_picking_id", "writeGroups": ["base.group_system"], "type": "many2one", "comodel": "x_stock_picking", "label": "Stock Transfer", "readonly": true } },
 
     { "model": { "name": "x_stock_reorder_rule", "description": "Reordering Rules" } },
     { "field": { "model": "x_stock_reorder_rule", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
@@ -531,7 +537,7 @@
           "model": "x_stock_picking",
           "state_field": "x_state",
           "initial_state": "draft",
-          "transition_only": ["x_state"],
+          "transition_only": ["x_state", "x_name"],
           "locks": [
             { "states": ["done"], "writable": ["x_gl_move_id"], "unlink": false, "frozen_children": ["x_move_ids"] },
             { "states": ["cancel"], "writable": [], "unlink": false, "frozen_children": ["x_move_ids"] }
@@ -575,7 +581,7 @@
     { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_stock_move inventory manager", "model_name": "x_stock_move", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_system", "model": "ir.model.access", "values": { "name": "x_stock_move system", "model_name": "x_stock_move", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
-    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_reorder_manager", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory manager", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_reorder_system", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule system", "model_name": "x_stock_reorder_rule", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
@@ -599,6 +605,7 @@
           "code": "th_inventory.wh_in",
           "prefix": "WH/IN/%(year)s/",
           "padding": 4,
+          "implementation": "no_gap",
           "use_date_range": true,
           "date_range_period": "year",
           "company_id": { "$param": "company" }
@@ -615,6 +622,41 @@
           "code": "th_inventory.wh_out",
           "prefix": "WH/OUT/%(year)s/",
           "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_wh_int",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Warehouse Internal Transfers (WH/INT)",
+          "code": "th_inventory.wh_int",
+          "prefix": "WH/INT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_wh_adj",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Warehouse Adjustments (WH/ADJ)",
+          "code": "th_inventory.wh_adj",
+          "prefix": "WH/ADJ/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
           "use_date_range": true,
           "date_range_period": "year",
           "company_id": { "$param": "company" }
@@ -688,6 +730,15 @@
           "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"],
           "checks": [
             { "expr": "x_move_ids.count() > 0", "message": "Add at least one stock move before confirming." }
+          ],
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : (x_picking_type == 'adjustment' ? 'th_inventory.wh_adj' : 'th_inventory.wh_in'))",
+              "date": "x_scheduled_date",
+              "company": "x_company_id"
+            }
           ]
         }
       }
@@ -812,6 +863,13 @@
               "checks": [
                 { "expr": "line.x_product_id.x_tracking != 'serial' || balance.x_qty <= 1", "message": "Serial number already on hand in another location in this company." }
               ]
+            },
+            {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : 'th_inventory.wh_in')",
+              "date": "x_scheduled_date",
+              "company": "x_company_id"
             },
             {
               "type": "child_set",
@@ -946,6 +1004,13 @@
               ]
             },
             {
+              "type": "sequence",
+              "field": "x_name",
+              "code": "'th_inventory.wh_adj'",
+              "date": "x_scheduled_date",
+              "company": "x_company_id"
+            },
+            {
               "type": "child_set",
               "field": "x_move_ids",
               "values": { "x_state": "'done'", "x_posted_date": "today" }
@@ -1047,6 +1112,20 @@
     },
     {
       "record": {
+        "id": "action_move_return_qty_guard",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Enforce Return Move Quantity Limit",
+          "model_name": "x_stock_move",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_origin_move_id', 'x_state'] });\nconst originIds = [];\nfor (const m of rows) {\n  if (m.x_state === 'cancel') continue;\n  const oid = idOf(m.x_origin_move_id);\n  if (oid && !originIds.includes(oid)) originIds.push(oid);\n}\nif (originIds.length) {\n  const origins = env.model('x_stock_move').search([['id', 'in', originIds]], { fields: ['id', 'x_qty'] });\n  const origQty = {};\n  for (const o of origins) origQty[o.id] = Number(o.x_qty || 0);\n  for (const oid of originIds) {\n    const allReturns = env.model('x_stock_move').search([['x_origin_move_id', '=', oid], ['x_state', '!=', 'cancel']], { fields: ['x_qty'] });\n    let total = 0;\n    for (const rm of allReturns) total += Number(rm.x_qty || 0);\n    if (total > (origQty[oid] || 0) + 0.0001) {\n      raise('Return quantity exceeds the original move quantity.');\n    }\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_reorder_refresh",
         "model": "ir.actions.server",
         "values": {
@@ -1105,6 +1184,22 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "done"]] },
           "action": "th_inventory.move_done_hook"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "auto_move_return_qty_guard",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_move\"]",
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Guard Return Move Quantity",
+          "model_name": "x_stock_move",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_origin_move_id", "!=", false], ["x_state", "!=", "cancel"]] },
+          "action": "th_inventory.move_return_qty_guard"
         }
       }
     },

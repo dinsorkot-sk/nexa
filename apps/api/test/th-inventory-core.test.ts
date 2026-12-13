@@ -415,6 +415,14 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       group_ids: [{ op: 'set', ids: [invMgrGroupId!] }],
     })).ids;
     const invManagerB = handle.env({ uid: uidMgrB!, companyIds: [companyB!] });
+    await su.model('ir.sequence').create({
+      name: 'Warehouse Adjustments B',
+      code: 'th_inventory.wh_adj',
+      prefix: 'WH/ADJ/%(year)s/',
+      padding: 4,
+      implementation: 'no_gap',
+      company_id: companyB,
+    });
     const [locStockB] = (await su.model('x_stock_location').create({
       x_name: 'WH/Stock B',
       x_usage: 'internal',
@@ -661,5 +669,165 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     await expect(
       invUserB.model('x_stock_picking').browse(intPick!).write({ x_note: 'Cross-company write' }),
     ).rejects.toThrow(/not found|access|denied|rule/i);
+  });
+
+  it('enforces #67 follow-ups: stock-posting group, per-type numbering, multi-line AVCO, VAT 89 locks, return qty guard, link protection, and reorder access', async () => {
+    // D1: invManagerA has th_accounting.stock_posting (not th_accounting.user), so cannot create/post manual JEs, payments, or bank statements
+    await expect(
+      invManagerA.model('x_move').create({ x_move_type: 'entry', x_company_id: companyA }),
+    ).rejects.toThrow(/access|permission|create|not allowed/i);
+    await expect(
+      invManagerA.model('x_payment').create({ x_amount: 100, x_company_id: companyA }),
+    ).rejects.toThrow(/access|permission|create|not allowed/i);
+    await expect(
+      invManagerA.model('x_bank_statement').create({ x_name: 'STMT-1', x_company_id: companyA }),
+    ).rejects.toThrow(/access|permission|create|not allowed/i);
+    // Still can read accounts and journals for stock settings
+    const accs = await invManagerA.model('x_account').search([['x_company_id', '=', companyA]], { limit: 1 });
+    expect(accs.ids.length).toBeGreaterThan(0);
+
+    // L11: invUserA cannot edit reorder min/max
+    const [existingRuleId] = (await invManagerA.model('x_stock_reorder_rule').search([['x_company_id', '=', companyA]], { limit: 1 })).ids;
+    await expect(
+      invUserA.model('x_stock_reorder_rule').browse(existingRuleId!).write({ x_min_qty: 999 }),
+    ).rejects.toThrow(/access|permission|write|not allowed/i);
+
+    // L3 + L6: per-type transfer numbering (WH/IN vs WH/OUT) and multi-line, same-product running AVCO
+    const [tmplMultiId] = (await su.model('x_product_template').create({
+      x_name: 'Multi-Line AVCO Item',
+      x_uom_id: uomUnitId,
+      x_tracking: 'none',
+      x_company_id: companyA,
+    })).ids;
+    const [prodMultiId] = (await su.model('x_product').create({
+      x_name: 'Multi-Line AVCO Item',
+      x_sku: 'MLT-AVCO',
+      x_template_id: tmplMultiId,
+      x_company_id: companyA,
+    })).ids;
+
+    const [multiIn] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'incoming',
+      x_location_id: locVendA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    await invUserA.model('x_stock_move').create([
+      {
+        x_picking_id: multiIn,
+        x_name: 'Line 1: 10 @ 20',
+        x_product_id: prodMultiId,
+        x_uom_id: uomUnitId,
+        x_qty: 10,
+        x_price_unit: 20,
+        x_location_id: locVendA,
+        x_location_dest_id: locStockA,
+        x_company_id: companyA,
+      },
+      {
+        x_picking_id: multiIn,
+        x_name: 'Line 2: 10 @ 30',
+        x_product_id: prodMultiId,
+        x_uom_id: uomUnitId,
+        x_qty: 10,
+        x_price_unit: 30,
+        x_location_id: locVendA,
+        x_location_dest_id: locStockA,
+        x_company_id: companyA,
+      },
+    ]);
+    await new ButtonService(invUserA).execute('x_stock_picking', [multiIn!], { action: 'th_inventory.picking_validate' });
+    const [multiInRow] = await invUserA.model('x_stock_picking').browse(multiIn!).read(['x_name']);
+    expect(String(multiInRow?.x_name)).toMatch(/^WH\/IN\//);
+
+    const [qMultiIn] = await invUserA.model('x_stock_quant').searchRead(
+      [['x_product_id', '=', prodMultiId], ['x_location_id', '=', locStockA]],
+      ['x_qty', 'x_value', 'x_avg_cost'],
+    );
+    expect(qMultiIn?.x_qty).toBeCloseTo(20, 4);
+    expect(qMultiIn?.x_value).toBeCloseTo(500, 2);
+    expect(qMultiIn?.x_avg_cost).toBeCloseTo(25, 4);
+
+    // Multi-line outgoing delivery of the same product: 5 + 15 = 20 -> AVCO 25, value 125 + 375 = 500, remaining 0
+    const [multiOut] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'outgoing',
+      x_location_id: locStockA,
+      x_location_dest_id: locCustA,
+      x_company_id: companyA,
+    })).ids;
+    const outMoveIds = (await invUserA.model('x_stock_move').create([
+      {
+        x_picking_id: multiOut,
+        x_name: 'Out line 1: 5',
+        x_product_id: prodMultiId,
+        x_uom_id: uomUnitId,
+        x_qty: 5,
+        x_location_id: locStockA,
+        x_location_dest_id: locCustA,
+        x_company_id: companyA,
+      },
+      {
+        x_picking_id: multiOut,
+        x_name: 'Out line 2: 15',
+        x_product_id: prodMultiId,
+        x_uom_id: uomUnitId,
+        x_qty: 15,
+        x_location_id: locStockA,
+        x_location_dest_id: locCustA,
+        x_company_id: companyA,
+      },
+    ])).ids;
+    await new ButtonService(invUserA).execute('x_stock_picking', [multiOut!], { action: 'th_inventory.picking_validate' });
+    const [multiOutRow] = await invUserA.model('x_stock_picking').browse(multiOut!).read(['x_name']);
+    expect(String(multiOutRow?.x_name)).toMatch(/^WH\/OUT\//);
+
+    const outMoves = await invUserA.model('x_stock_move').browse([...outMoveIds]).read(['x_value', 'x_unit_cost', 'x_qty_balance']);
+    expect(outMoves[0]?.x_unit_cost).toBeCloseTo(25, 4);
+    expect(outMoves[0]?.x_value).toBeCloseTo(125, 2);
+    expect(outMoves[0]?.x_qty_balance).toBeCloseTo(15, 4);
+    expect(outMoves[1]?.x_unit_cost).toBeCloseTo(25, 4);
+    expect(outMoves[1]?.x_value).toBeCloseTo(375, 2);
+    expect(outMoves[1]?.x_qty_balance).toBeCloseTo(0, 4);
+
+    const [qMultiOut] = await invUserA.model('x_stock_quant').searchRead(
+      [['x_product_id', '=', prodMultiId], ['x_location_id', '=', locStockA]],
+      ['x_qty', 'x_value'],
+    );
+    expect(qMultiOut?.x_qty).toBeCloseTo(0, 4);
+    expect(qMultiOut?.x_value).toBeCloseTo(0, 2);
+
+    // L4: x_late_entry_warning cannot be edited by users, and done moves cannot be archived for 5 years
+    const doneMoveId = outMoveIds[0]!;
+    await expect(
+      invManagerA.model('x_stock_move').browse(doneMoveId).write({ x_late_entry_warning: true }),
+    ).rejects.toThrow(/read-only/i);
+    await expect(
+      invManagerA.model('x_stock_move').browse(doneMoveId).write({ x_active: false }),
+    ).rejects.toThrow(/5 years|vat no\. 89|frozen/i);
+
+    // L9: x_move.x_stock_picking_id cannot be written by non-system users (even th_accounting.user with x_move write access)
+    const [accUserGroupId] = (await su.model('res.groups').search([['code', '=', 'th_accounting.user']], { limit: 1 })).ids;
+    const [uidAccUser] = (await su.model('res.users').create({
+      name: 'Accountant A',
+      login: 'acc.user.a@nexa.test',
+      company_id: companyA,
+      company_ids: [companyA!],
+      group_ids: [{ op: 'set', ids: [accUserGroupId!] }],
+    })).ids;
+    const accUserA = handle.env({ uid: uidAccUser!, companyIds: [companyA!] });
+    const [someGlMoveId] = (await su.model('x_move').search([['x_company_id', '=', companyA]], { limit: 1 })).ids;
+    await expect(
+      accUserA.model('x_move').browse(someGlMoveId!).write({ x_stock_picking_id: multiOut! }),
+    ).rejects.toThrow(/read-only/i);
+
+    // L10: draft return x_qty cannot be raised above the original move quantity
+    await new ButtonService(invUserA).execute('x_stock_picking', [multiOut!], { action: 'th_inventory.picking_return' });
+    const [retPickId] = (await invUserA.model('x_stock_picking').search([['x_origin_picking_id', '=', multiOut!]], { limit: 1 })).ids;
+    const retMoves = await invUserA.model('x_stock_move').searchRead([['x_picking_id', '=', retPickId!]], ['id', 'x_qty'], { order: 'id' });
+    expect(retMoves.length).toBe(2);
+    const firstRetMove = retMoves.find((m) => Number(m.x_qty) === 5)!;
+    await expect(
+      invUserA.model('x_stock_move').browse(firstRetMove.id as number).write({ x_qty: 6 }),
+    ).rejects.toThrow(/return quantity|exceed/i);
   });
 });
