@@ -810,26 +810,25 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
         const before = await rows(id);
         expect(before).toHaveLength(200);
         const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD }));
-        expect(message).toMatch(/200 different changes, maximum 41/);
-        expect(message).toMatch(/แบบ สูงสุด 41/);
+        expect(message).toMatch(/200 different changes, maximum 17/);
+        expect(message).toMatch(/แบบ สูงสุด 17/);
         expect(await rows(id)).toEqual(before);
         expect((await root().model('x_sale_order').browse(id).read(['x_currency_id']))[0]!.x_currency_id).toBeFalsy();
       }, 300_000);
 
       it('refuses exactly one group more than the maximum for the number of lines', async () => {
-        // 69 lines allow floor(1600 / (15 + 0.12 * 69)) = 68 different writes
-        const id = await orderOf(69, (i) => ({ productId: products[i]! }));
+        // 24 lines allow floor(1600 / (65 + 0.12 * 24)) = 23 different writes
+        const id = await orderOf(24, (i) => ({ productId: products[i]! }));
         const before = await rows(id);
         const message = await rejection(root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD }));
-        expect(message).toMatch(/69 different changes, maximum 68/);
+        expect(message).toMatch(/24 different changes, maximum 23/);
         expect(await rows(id)).toEqual(before);
       }, 120_000);
 
-      it('reprices 200 lines with 10 different resulting prices in one call', async () => {
-        // The script runs one write per group of lines with the same change, about 65 ms each on this tenant plus about 1 s
-        // fixed, and has a 5 s wall-clock quota. 40 groups took 2.6 to 3.7 s alone, too close to the quota when the machine
-        // is busy; 10 groups take about 1.5 s. The limit itself (41 groups at 200 lines) is pinned by the refusal tests above.
-        const prices = 10;
+      it('reprices 200 lines at the 17-group maximum in one call with margin under the 5 s quota', async () => {
+        // The script runs one write per group of lines with the same change (~65-90 ms each plus fixed read/mark overhead),
+        // and has a 5 s wall-clock quota. GROUP_MAX is 17 at 200 lines (~1.6 s write budget), leaving safe headroom.
+        const prices = 17;
         const id = await orderOf(200, (i) => ({ productId: products[i % prices]! }));
         await root().model('x_sale_order').browse(id).write({ x_currency_id: cur.USD });
         const after = await rows(id);
@@ -1289,12 +1288,12 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
     it('refuses new lines created together that would need too many different writes (line_create)', async () => {
       const env = root();
       const order = await newOrder(env);
-      // 80 typed prices on one product: 80 different snapshots, and 80 lines allow 65 writes
+      // 80 typed prices on one product: 80 different snapshots, and 80 lines allow 21 writes
       const message = await rejection(env.model('x_sale_order_line').create(Array.from({ length: 80 }, (_, i) => ({
         x_order_id: order, x_name: '', x_product_id: prods[0], x_uom_id: unitA, x_qty: 1, x_company_id: companyA, x_price_unit: 200 + i,
       }))));
-      expect(message).toMatch(/80 different changes, maximum 65/);
-      expect(message).toMatch(/แบบ สูงสุด 65/);
+      expect(message).toMatch(/80 different changes, maximum 21/);
+      expect(message).toMatch(/แบบ สูงสุด 21/);
       expect(await orderLines(env, order)).toEqual([]);
     });
 
@@ -1309,7 +1308,7 @@ describe('Thailand sales pack pricing', { timeout: 60_000 }, () => {
       const ids = before.map((l) => l.id as number);
       // every product has its own price, so the dozen price of each line is a different write
       const message = await rejection(env.model('x_sale_order_line').browse(ids).write({ x_uom_id: dozenA }));
-      expect(message).toMatch(/80 different changes, maximum 65/);
+      expect(message).toMatch(/80 different changes, maximum 21/);
       expect(await orderLines(env, order)).toEqual(before);
       await env.model('x_sale_order_line').browse(ids.slice(0, 10)).write({ x_uom_id: dozenA });
       const after = await orderLines(env, order);
