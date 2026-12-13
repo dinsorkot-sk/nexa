@@ -188,6 +188,7 @@ const step = z.union([
   // marks the stored boolean field that archives records of a model the pack created (put it after the model's fields);
   // null clears the flag. The field must default to true, otherwise records created without it would be archived at once.
   z.strictObject({ activeField: z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63).nullable() }) }),
+  z.strictObject({ fieldGroups: z.strictObject({ model: modelName, field: z.string().regex(/^x_[a-z0-9_]+$/).max(63), groups: z.array(z.string().regex(/^[a-z][a-z0-9_]*[.][a-z][a-z0-9_]*$/)).min(1).max(20).nullable() }) }),
   z.strictObject({ expressions: studioExpressions.omit({ draft: true, revisionId: true }) }),
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
@@ -235,15 +236,16 @@ export interface PackResult {
 }
 
 type PackStep = StarterPack['steps'][number];
-type SchemaStep = Extract<PackStep, { model: unknown } | { field: unknown } | { recName: unknown } | { activeField: unknown } | { expressions: unknown }>;
+type SchemaStep = Extract<PackStep, { model: unknown } | { field: unknown } | { recName: unknown } | { activeField: unknown } | { fieldGroups: unknown } | { expressions: unknown }>;
 /** Steps that only change metadata; a contiguous run of them is applied as one metadata batch. */
-const isSchemaStep = (s: PackStep): s is SchemaStep => 'model' in s || 'field' in s || 'recName' in s || 'activeField' in s || 'expressions' in s;
+const isSchemaStep = (s: PackStep): s is SchemaStep => 'model' in s || 'field' in s || 'recName' in s || 'activeField' in s || 'fieldGroups' in s || 'expressions' in s;
 
 function stepLabel(step: PackStep, index: number): string {
   const label = 'model' in step ? `model ${step.model.name}`
     : 'field' in step ? `field ${step.field.model}.${step.field.name}`
     : 'recName' in step ? `recName ${step.recName.model}`
     : 'activeField' in step ? `activeField ${step.activeField.model}`
+    : 'fieldGroups' in step ? `fieldGroups ${step.fieldGroups.model}.${step.fieldGroups.field}`
     : 'expressions' in step ? `expressions ${step.expressions.model}`
     : 'record' in step ? `record ${step.record.id}`
     : 'menu' in step ? `menu ${step.menu.id}`
@@ -291,6 +293,7 @@ function checkFieldDefinition(f: z.infer<typeof studioField>, existing: NonNulla
     // a re-apply cannot add or drop a lock or a write group on a live field: that would fail open or closed silently
     && Boolean(f.lockAfterCreate) === Boolean(existing.lockAfterCreate)
     && sameJson(f.writeGroups ?? [], existing.writeGroups ?? [])
+    && (f.groups === undefined || sameJson(f.groups, existing.groups ?? []))
     && sameJson((f.selection ?? []).map(([key]) => key), (existing.selection ?? []).map(([key]) => key));
   if (!same) throw new ValidationError(`${where}: field '${f.model}.${f.name}' exists with a different definition`);
 }
@@ -410,7 +413,7 @@ export class PacksService {
     const companyModule = params.company !== undefined ? `pack_${pack.name}_c${params.company}` : undefined;
     const result: PackResult = { pack: pack.name, version: pack.version, created: { models: 0, fields: 0, records: 0, menus: 0, views: 0 }, updated: 0, unchanged: 0 };
     const advanceVersion = await this.checkVersion(env, pack);
-    await this.preflight(handle, env, pack, params, module, companyModule);
+    await this.preflight(handle, env, pack, params, module, companyModule, false);
     const versionKey = `pack.${pack.name}.version`;
     if (advanceVersion) {
       // Reserve the version before any step can commit, including on a partially completed upgrade.
@@ -479,6 +482,21 @@ export class PacksService {
         }
         // staged in the same batch as the field steps: the writer backfills NULL to TRUE once the column exists
         await writer.setModelActiveField(model, field);
+        counts.updated++;
+        return true;
+      }
+      if ('fieldGroups' in s) {
+        const { model, field, groups } = s.fieldGroups;
+        const target = writer.models.get(model);
+        const existing = packField(target, field);
+        if (!target || target.def.origin !== 'custom' || !existing) {
+          throw new ValidationError(`${where}: custom field '${model}.${field}' does not exist`);
+        }
+        if (sameJson(existing.groups ?? [], groups ?? [])) {
+          counts.unchanged++;
+          return false;
+        }
+        await writer.setFieldGroups(model, field, groups);
         counts.updated++;
         return true;
       }
@@ -637,9 +655,9 @@ export class PacksService {
 
   /** Validate deterministic references against the metadata that will exist at each step. */
   private async preflight(
-    handle: TenantHandle, env: Env, pack: StarterPack, params: Record<string, number>, module: string, companyModule?: string,
+    handle: TenantHandle, env: Env, pack: StarterPack, params: Record<string, number>, module: string, companyModule?: string, checkRequired = true,
   ): Promise<void> {
-    await this.checkRequiredPacks(env, pack);
+    if (checkRequired) await this.checkRequiredPacks(env, pack);
     const models = new Map(handle.registry.models);
     const registry = new ModelRegistry(async () => []);
     registry.swap(models);
@@ -743,6 +761,23 @@ export class PacksService {
             }
           }
           models.set(model, { ...meta, def: { ...meta.def, activeField: field ?? undefined } });
+        } else if ('fieldGroups' in step) {
+          const { model, field, groups } = step.fieldGroups;
+          const meta = packModel(registry, model, where);
+          if (meta.def.origin !== 'custom') throw new ValidationError(`'${model}' is not a custom model of this tenant`);
+          const existing = packField(meta, field);
+          if (!existing) throw new ValidationError(`Custom field '${model}.${field}' does not exist yet`);
+          if (groups !== null) {
+            if (existing.required && existing.default === undefined && existing.defaultExpr === undefined) {
+              throw new ValidationError(`'${model}.${field}' is required with groups, so it needs a default (other users could not create records)`);
+            }
+            await checkGroups(groups, where);
+          }
+          const fields = new Map(meta.fields);
+          const companyDependentFields = new Map(meta.companyDependentFields);
+          const updated = { ...existing, groups: groups ?? undefined };
+          (existing.companyDependent ? companyDependentFields : fields).set(field, updated);
+          models.set(meta.name, { ...meta, fields, companyDependentFields });
         } else if ('expressions' in step) {
           const { model, onchange, constraints } = step.expressions;
           const meta = packModel(registry, model, where);
@@ -839,6 +874,10 @@ export class PacksService {
     if (missing.length) throw new ValidationError(`Starter pack '${pack.name}' needs the modules: ${missing.join(', ')}`);
   }
 
+  /**
+   * Prerequisite check for `requires.packs`. Versions (`pack.<name>.version` in `ir.config_parameter`)
+   * are tenant-wide — matching tenant-wide pack schemas, groups, and menus — so this check is tenant-wide.
+   */
   private async checkRequiredPacks(env: Env, pack: StarterPack): Promise<void> {
     const required = pack.requires?.packs;
     if (!required?.length) return;
