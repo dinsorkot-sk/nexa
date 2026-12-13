@@ -17,7 +17,7 @@ export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule];
 export class EngineService implements OnApplicationShutdown {
   private readonly logger = new Logger('Engine');
   readonly config: EngineConfig = loadEngineConfig();
-  readonly platformTenants = new PlatformTenantRegistry(this.config.dataDir);
+  readonly platformTenants = new PlatformTenantRegistry(this.config.registryDir);
   private readonly manager = this.createManager();
   private readonly ready = new Map<string, Promise<TenantHandle>>();
   private closing = false;
