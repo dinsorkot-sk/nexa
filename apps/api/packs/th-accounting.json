@@ -405,11 +405,12 @@
     { "field": { "model": "x_bank_statement_line", "name": "x_date", "type": "date", "label": "Date", "required": true } },
     { "field": { "model": "x_bank_statement_line", "name": "x_name", "type": "char", "label": "Description", "required": true } },
     { "field": { "model": "x_bank_statement_line", "name": "x_ref", "type": "char", "label": "Reference" } },
-    { "field": { "model": "x_bank_statement_line", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_partner_id", "type": "many2one", "comodel": "res.partner", "label": "Partner", "ondelete": "restrict", "checkCompany": true } },
     { "field": { "model": "x_bank_statement_line", "name": "x_amount", "type": "float", "label": "Amount", "required": true, "default": 0 } },
     { "field": { "model": "x_bank_statement_line", "name": "x_is_reconciled", "type": "boolean", "label": "Reconciled", "default": false } },
-    { "field": { "model": "x_bank_statement_line", "name": "x_move_line_id", "type": "many2one", "comodel": "x_move_line", "label": "Matched Move Line", "ondelete": "restrict" } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_move_line_id", "type": "many2one", "comodel": "x_move_line", "label": "Matched Move Line", "ondelete": "restrict", "checkCompany": true } },
     { "field": { "model": "x_bank_statement_line", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "required": true } },
+    { "field": { "model": "x_bank_statement_line", "name": "x_company_ok", "type": "boolean", "label": "Company OK", "computeExpr": "x_statement_id.x_company_id == x_company_id && (x_move_line_id.id == null || x_move_line_id.x_company_id == x_company_id)" } },
     { "recName": { "model": "x_bank_statement_line", "field": "x_name" } },
 
     { "field": { "model": "x_bank_statement", "name": "x_line_ids", "type": "one2many", "comodel": "x_bank_statement_line", "inverseName": "x_statement_id", "label": "Statement Lines" } },
@@ -523,6 +524,20 @@
           "engine_fields": ["x_name", "x_move_id"],
           "locks": [
             { "states": ["posted", "cancel"], "writable": [], "unlink": false }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "lifecycle_bank_statement",
+        "model": "ir.lifecycle",
+        "values": {
+          "model": "x_bank_statement",
+          "state_field": "x_state",
+          "initial_state": "open",
+          "locks": [
+            { "states": ["posted"], "writable": [], "unlink": false, "frozen_children": ["x_line_ids"] }
           ]
         }
       }
@@ -645,6 +660,24 @@
           "from": ["draft"],
           "to": "cancel",
           "groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_bank_statement_post",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_bank_statement",
+          "key": "post",
+          "from": ["open"],
+          "to": "posted",
+          "already": "skip",
+          "groups": ["th_accounting.user", "base.group_system"],
+          "checks": [
+            { "expr": "x_line_ids.all('x_company_ok')", "message": "Statement line company mismatch" },
+            { "expr": "x_journal_id.id == null || x_journal_id.x_company_id == x_company_id", "message": "Journal company mismatch" }
+          ]
         }
       }
     },
@@ -975,6 +1008,45 @@
         }
       }
     },
+    {
+      "record": {
+        "id": "action_bank_statement_post",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.bank_statement_post",
+          "model_name": "x_bank_statement",
+          "type": "transition",
+          "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bank_statement_line_company_check",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.bank_statement_line_company_check",
+          "name": "Bank statement lines must match statement and move line company",
+          "model_name": "x_bank_statement_line",
+          "type": "script",
+          "code": "(function () {\n  var bad = env.model('x_bank_statement_line').search([['id', 'in', records.ids]], { fields: ['x_company_ok'] }).filter(function (l) { return !l.x_company_ok; });\n  if (bad.length) raise('Statement line company mismatch');\n  return null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_bank_statement_line_company_check",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.bank_statement_line_company_check",
+          "name": "Enforce company match on bank statement lines",
+          "model_name": "x_bank_statement_line",
+          "trigger": "on_create_or_write",
+          "action": "th_accounting.bank_statement_line_company_check"
+        }
+      }
+    },
 
     {
       "record": {
@@ -1047,6 +1119,17 @@
         "values": {
           "model_name": "x_fiscal_year",
           "action": "th_accounting.fiscal_year_close",
+          "guard": "x_state == 'open'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_bank_statement_post",
+        "model": "ir.button",
+        "values": {
+          "model_name": "x_bank_statement",
+          "action": "th_accounting.bank_statement_post",
           "guard": "x_state == 'open'"
         }
       }
@@ -1550,6 +1633,7 @@
             {
               "tag": "header",
               "children": [
+                { "tag": "button", "attrs": { "name": "th_accounting.bank_statement_post", "string": "Post", "type": "object" } },
                 { "tag": "field", "attrs": { "name": "x_state", "widget": "statusbar" } }
               ]
             },

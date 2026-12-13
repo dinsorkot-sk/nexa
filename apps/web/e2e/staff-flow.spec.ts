@@ -219,6 +219,9 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
       if (!isAccounting) {
         return fulfillJson(403, { message: 'Access denied' });
       }
+      if (path.endsWith('/create')) {
+        return fulfillJson(200, { ids: [99] });
+      }
       if (path.endsWith('/search_read')) {
         return fulfillJson(200, {
           records: [{ id: 10, x_name: 'INV/2026/0001', x_move_type: 'out_invoice', x_amount_total: 1070, x_state: state.invoiceState, x_payment_state: state.reconciled ? 'paid' : 'not_paid' }],
@@ -264,17 +267,54 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
 
     if (path.startsWith('/model/x_move_line/')) {
       if (path.endsWith('/search_read')) {
+        const domain = Array.isArray(postData?.domain) ? (postData.domain as Array<[string, string, unknown]>) : [];
+        if (domain.some((d) => d[0] === 'x_move_id' && d[2] === 99)) {
+          return fulfillJson(200, { records: [{ id: 991 }] });
+        }
         const lines = state.reconciled
           ? []
           : [
-              { id: 101, x_name: 'PAY/2026/0001', x_partner_id: [1, 'บริษัท ลูกค้า ทดสอบ จำกัด'], x_date: '2026-12-13', x_residual_currency: -1070, x_amount_currency: -1070 },
-              { id: 102, x_name: 'INV/2026/0001', x_partner_id: [1, 'บริษัท ลูกค้า ทดสอบ จำกัด'], x_date: '2026-12-13', x_residual_currency: 1070, x_amount_currency: 1070 },
+              {
+                id: 101,
+                x_name: 'PAY/2026/0001',
+                x_partner_id: [1, 'บริษัท ลูกค้า ทดสอบ จำกัด'],
+                x_account_id: [12, '1120 AR'],
+                x_currency_id: [1, 'THB'],
+                x_company_currency_id: [1, 'THB'],
+                x_company_id: [1, 'บริษัท เน็กซ่า จำกัด'],
+                x_date: '2026-12-13',
+                x_residual_currency: -1070,
+                x_amount_currency: -1070,
+              },
+              {
+                id: 102,
+                x_name: 'INV/2026/0001',
+                x_partner_id: [1, 'บริษัท ลูกค้า ทดสอบ จำกัด'],
+                x_account_id: [12, '1120 AR'],
+                x_currency_id: [1, 'THB'],
+                x_company_currency_id: [1, 'THB'],
+                x_company_id: [1, 'บริษัท เน็กซ่า จำกัด'],
+                x_date: '2026-12-13',
+                x_residual_currency: 1070,
+                x_amount_currency: 1070,
+              },
             ];
         return fulfillJson(200, { records: lines });
       }
       if (path.endsWith('/button')) {
         state.reconciled = true;
         return fulfillJson(200, { ok: true });
+      }
+    }
+
+    if (path.startsWith('/model/x_journal/')) {
+      if (path.endsWith('/search_read')) {
+        return fulfillJson(200, {
+          records: [
+            { id: 301, x_code: 'BNK', x_name: 'Bank', x_default_account_id: [11, '1110 Cash and Bank'] },
+            { id: 302, x_code: 'CSH', x_name: 'Cash', x_default_account_id: [10, '1100 Petty Cash'] },
+          ],
+        });
       }
     }
 
@@ -430,5 +470,86 @@ test.describe('Staff Flow (#17) — Thai UI, Full Flow & Role States', () => {
     await page.getByPlaceholder('ค้นหารายการ...').fill('SO');
     await expect(page.getByText('ไม่สามารถโหลดรายการได้')).toBeVisible();
     await expect(page.getByRole('button', { name: 'ลองใหม่' })).toBeVisible();
+  });
+
+  test('imports bank statement CSV with journal selector and reconciles GL move line', async ({ page }) => {
+    const state = createDefaultState();
+    let bankLines: Array<{ id: number; x_date: string; x_name: string; x_ref: string; x_amount: number; x_is_reconciled: boolean; x_move_line_id?: number }> = [];
+    const calls: Array<{ path: string; body: unknown }> = [];
+
+    await setupStaffMocks(page, state);
+    await page.route('**/api/model/x_bank_statement/**', async (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\/api/, '');
+      const body = route.request().postDataJSON() as { values?: { x_line_ids?: Array<{ values: { x_date: string; x_name: string; x_ref: string; x_amount: number } }> } };
+      calls.push({ path, body });
+      if (path.endsWith('/create')) {
+        const lines = body?.values?.x_line_ids ?? [];
+        bankLines = lines.map((l, idx) => ({
+          id: 500 + idx,
+          x_date: l.values.x_date,
+          x_name: l.values.x_name,
+          x_ref: l.values.x_ref,
+          x_amount: l.values.x_amount,
+          x_is_reconciled: false,
+        }));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ids: [88] }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+    });
+
+    await page.route('**/api/model/x_bank_statement_line/**', async (route) => {
+      const path = new URL(route.request().url()).pathname.replace(/^\/api/, '');
+      const body = route.request().postDataJSON() as { domain?: Array<[string, string, unknown]>; ids?: number[]; values?: { x_is_reconciled?: boolean; x_move_line_id?: number } };
+      calls.push({ path, body });
+      if (path.endsWith('/search_read')) {
+        const isLinkedQuery = (body?.domain ?? []).some((d) => d[0] === 'x_move_line_id');
+        const records = isLinkedQuery
+          ? bankLines.filter((l) => l.x_move_line_id).map((l) => ({ x_move_line_id: l.x_move_line_id }))
+          : bankLines.filter((l) => !l.x_is_reconciled);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ records }) });
+      }
+      if (path.endsWith('/write')) {
+        const ids = body?.ids ?? [];
+        bankLines = bankLines.map((l) => (ids.includes(l.id) ? { ...l, ...body.values } : l));
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+    });
+
+    await page.on('request', (req) => {
+      if (req.url().includes('/api/model/x_move/create') || req.url().includes('/api/model/x_move/button') || req.url().includes('/api/model/x_move_line/button')) {
+        calls.push({ path: new URL(req.url()).pathname.replace(/^\/api/, ''), body: req.postDataJSON() });
+      }
+    });
+
+    await loginAsStaff(page, '/app/reconciliation');
+    await page.getByRole('button', { name: /Bank Statements|รายการเดินบัญชี/i }).click();
+
+    await expect(page.getByText('Import Bank Statement (CSV)')).toBeVisible();
+    const csvInput = page.locator('textarea').first();
+    await csvInput.fill([
+      'Date,Description,Reference,Amount',
+      '10/07/2026,Customer deposit 1,INV/2026/0001,"฿1,070.00"',
+      '11/07/2026,Duplicate deposit 2,DUP/1,1070.00',
+      '31/02/2026,Bad date row,BAD/1,500.00',
+    ].join('\n'));
+
+    await expect(page.getByText('Skipped 1 invalid CSV row(s):')).toBeVisible();
+    await expect(page.getByText('Parsed: 2 lines')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Import Statement' }).click();
+    await expect(page.getByText('Customer deposit 1')).toBeVisible();
+    await expect(page.getByText('Duplicate deposit 2')).toBeVisible();
+
+    // Only one line gets the Match: INV/2026/0001 suggestion (no duplicate suggestion)
+    await expect(page.getByText('Match: INV/2026/0001')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Match & Reconcile' })).toHaveCount(1);
+
+    await page.getByRole('button', { name: 'Match & Reconcile' }).click();
+
+    await expect.poll(() => calls.some((c) => c.path === '/model/x_move/create')).toBe(true);
+    await expect.poll(() => calls.some((c) => c.path === '/model/x_move/button' && (c.body as { action?: string })?.action === 'th_accounting.move_post')).toBe(true);
+    await expect.poll(() => calls.some((c) => c.path === '/model/x_move_line/button' && (c.body as { action?: string })?.action === 'th_accounting.reconcile')).toBe(true);
+    await expect.poll(() => calls.some((c) => c.path === '/model/x_bank_statement_line/write')).toBe(true);
   });
 });
