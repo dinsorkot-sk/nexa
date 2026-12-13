@@ -26,16 +26,16 @@ export const PLAN_LIMITS: Record<TenantPlan, PlanLimits> = {
 
 /**
  * Registry of dynamically provisioned SaaS tenants.
- * Persisted to `<dataDir>/platform-tenants.json` when `dataDir` is configured,
- * or kept in memory when `NEXA_DATA_DIR=:memory:`.
+ * Persisted to `<registryDir>/platform-tenants.json` when `registryDir` is configured
+ * (defaulting to `NEXA_DATA_DIR`, overridable via `NEXA_REGISTRY_DIR`), or kept in memory when null.
  */
 export class PlatformTenantRegistry {
   private readonly filePath: string | null;
   private readonly tenants = new Map<string, PlatformTenant>();
   private writeQueue: Promise<void> = Promise.resolve();
 
-  constructor(dataDir: string | null) {
-    this.filePath = dataDir ? join(dataDir, 'platform-tenants.json') : null;
+  constructor(registryDir: string | null) {
+    this.filePath = registryDir ? join(registryDir, 'platform-tenants.json') : null;
     if (this.filePath && existsSync(this.filePath)) {
       const raw = readFileSync(this.filePath, 'utf8').trim();
       if (raw) {
