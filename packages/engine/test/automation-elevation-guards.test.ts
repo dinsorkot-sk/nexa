@@ -17,6 +17,7 @@ const models: ModelDef[] = [
   // fixtures for the shared master data an elevation must never reach
   { name: 'res.partner', origin: 'module', fields: { name: { type: 'char' } } },
   { name: 'res.currency.rate', origin: 'module', fields: { name: { type: 'char' } } },
+  { name: 'mail.activity.type', origin: 'module', fields: { name: { type: 'char', required: true } } },
 ];
 
 let mgr: PgliteTenantManager;
@@ -82,7 +83,7 @@ describe('automation elevation guards', () => {
   it('refuses ir.*, reference and shared master data at define time, with a specific error', async () => {
     const rules = new AutomationRuleService(root);
     const base = { key: 'g.bad', model: 'el.order', trigger: 'on_write' as const, action: 'g.noop', runAs: 'system' as const };
-    for (const model of ['ir.rule', 'res.lang', 'res.currency.rate', 'res.partner']) {
+    for (const model of ['ir.rule', 'res.lang', 'res.currency.rate', 'res.partner', 'mail.activity.type']) {
       await expect(rules.define({ ...base, elevatedModels: [model] }))
         .rejects.toThrow(new RegExp(`^Model '${model.replace(/\./g, '\\.')}' cannot be elevated: it is protected, reference or shared master data$`));
     }
@@ -98,10 +99,11 @@ describe('automation elevation guards', () => {
   });
 
   it('refuses elevation at run time, even if an elevated env is built around a protected or shared model', async () => {
-    const elevated = (alice as EnvImpl).withElevatedModels(new Set(['ir.rule', 'res.currency.rate', 'res.partner']));
+    const elevated = (alice as EnvImpl).withElevatedModels(new Set(['ir.rule', 'res.currency.rate', 'res.partner', 'mail.activity.type']));
     await expect(elevated.model('res.partner').create({ name: 'Ghost' })).rejects.toThrow(AccessError);
     await expect(elevated.model('res.partner').create({ name: 'Ghost' })).rejects.toThrow(/You are not allowed to create 'res.partner' records/);
     await expect(elevated.model('res.currency.rate').create({ name: 'USD' })).rejects.toThrow(/You are not allowed to create 'res.currency.rate' records/);
+    await expect(elevated.model('mail.activity.type').create({ name: 'Ghost type' })).rejects.toThrow(/You are not allowed to create 'mail.activity.type' records/);
     await expect(elevated.model('ir.rule').create({ name: 'x' })).rejects.toThrow(/You are not allowed to create 'ir.rule' records/);
   });
 });
