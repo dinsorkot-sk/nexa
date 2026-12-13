@@ -20,7 +20,7 @@ Nexa ERP is a multi-tenant, metadata-driven ERP platform built for growing busin
 
 - **No-Code Studio & AI Copilot:** Create custom models (`x_*`), typed fields, computed expressions (`NX-Expr`), workflow buttons, menus, and views via `/studio/models`, `/studio/views`, or natural language in `/studio/copilot`.
 - **Multi-View Dynamic Workspace:** Explore any model in **List**, **Kanban**, **Pivot**, **Graph**, or **Form** views, with `Ctrl+K` / `Cmd+K` Command Palette, Chatter Activities, and Attachment previews.
-- **Thai SME Starter Packs:** Idempotent data-only packs (`th_accounting`, `th_sales`, `th_crm`, `th_purchasing`, `th_inventory`) supporting 7% VAT, full tax invoices (13-digit Tax ID & branch), credit/debit notes, withholding tax (WHT), and payment reconciliation.
+- **Thai SME Starter Packs:** Idempotent data-only packs (`th_accounting`, `th_product`, `th_inventory`, `th_sales`, `th_purchasing`, `th_crm`) supporting 7% VAT, full tax invoices (13-digit Tax ID & branch), credit/debit notes, withholding tax (WHT), and payment reconciliation.
 - **Multi-Tenant SaaS & Self-Hosting:** Runs on embedded **PGlite** (zero-config per tenant) or **PostgreSQL 17**, with a Platform Tenant Control Plane (`/platform/tenants`) and offline-verifiable **Ed25519 (`NX1.*`)** commercial licensing.
 - **Security & Bilingual UI:** Role/record ACLs, TOTP 2FA/MFA, scoped API keys, token-scoped external Portal (`/portal`), and built-in **English / Thai (`EN`/`TH`)** i18n.
 
@@ -71,7 +71,7 @@ pnpm build
 
 Nexa ERP uses an **Open Core** model:
 - **Core Platform** (`packages/core`, `packages/engine`, `packages/shared`, base runtime): [Apache-2.0](LICENSE)
-- **Commercial Modules** (Official Thai Starter Packs `apps/api/packs/th_*.json`, AI Studio Copilot, Tenant Control Plane, Pack Export): [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)
+- **Commercial Modules** (Official Thai Starter Packs `apps/api/packs/th-*.json`, AI Studio Copilot, Tenant Control Plane, Pack Export): [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md)
 
 ---
 
@@ -85,7 +85,7 @@ Nexa ERP uses an **Open Core** model:
 
 - **No-Code Studio & AI Copilot:** สร้าง Custom Model (`x_*`), ฟิลด์, สูตรคำนวณ (`NX-Expr`), ปุ่มอนุมัติ และเมนูผ่าน `/studio/models`, `/studio/views` หรือพิมพ์สั่งภาษาธรรมชาติใน `/studio/copilot`
 - **Workspace 5 มุมมอง:** ใช้งานข้อมูลได้ทั้งแบบ **List**, **Kanban**, **Pivot**, **Graph** และ **Form** พร้อมปุ่มค้นหาด่วน `Ctrl+K` / `Cmd+K`, Chatter Activities และพรีวิวไฟล์แนบ
-- **Thai Starter Packs:** แพ็กเกจมาตรฐาน (`th_accounting`, `th_sales`, `th_crm`, `th_purchasing`, `th_inventory`) รองรับ VAT 7%, ใบกำกับภาษีเต็มรูป, ใบลดหนี้/เพิ่มหนี้, หัก ณ ที่จ่าย (WHT) และหน้ากระทบยอดรับชำระ (`/app/reconciliation`)
+- **Thai Starter Packs:** แพ็กเกจมาตรฐาน (`th_accounting`, `th_product`, `th_inventory`, `th_sales`, `th_purchasing`, `th_crm`) รองรับ VAT 7%, ใบกำกับภาษีเต็มรูป, ใบลดหนี้/เพิ่มหนี้, หัก ณ ที่จ่าย (WHT) และหน้ากระทบยอดรับชำระ (`/app/reconciliation`)
 - **พร้อมใช้ทั้ง SaaS และ Self-Host:** รองรับ **PGlite** (แยกฐานข้อมูลต่อ tenant อัตโนมัติ) และ **PostgreSQL 17** พร้อมระบบ **Ed25519 License Key (`NX1.*`)** ที่ตรวจสิทธิ์แบบ Offline ได้ 100%
 - **ความปลอดภัยและหลายภาษา (i18n):** ควบคุมสิทธิ์ระดับ Model/Record, เปิด 2FA (TOTP MFA), ออก API Key, แชร์ลิงก์ Customer Portal (`/portal`) และสลับภาษา **ไทย / อังกฤษ (`TH`/`EN`)** ได้ทันที
 
