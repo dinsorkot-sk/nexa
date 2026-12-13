@@ -8,6 +8,8 @@ export interface EngineConfig {
   pgUrl: string | null;
   /** null = in-memory databases (tests); PGlite only */
   dataDir: string | null;
+  /** directory for platform-tenants.json; defaults to dataDir, or null when in-memory */
+  registryDir: string | null;
   tenants: ReadonlySet<string>;
   modules: string[];
   devAuth: boolean;
@@ -23,6 +25,9 @@ const list = (v: string | undefined, fallback: string): string[] =>
 
 export function loadEngineConfig(env: NodeJS.ProcessEnv = process.env): EngineConfig {
   const dir = env.NEXA_DATA_DIR ?? './data';
+  const dataDir = dir === ':memory:' ? null : resolve(dir);
+  const rawRegistryDir = env.NEXA_REGISTRY_DIR?.trim();
+  const registryDir = rawRegistryDir ? (rawRegistryDir === ':memory:' ? null : resolve(rawRegistryDir)) : dataDir;
   const db = env.NEXA_DB?.trim() || 'pglite';
   if (db !== 'pglite' && db !== 'postgres') throw new Error(`NEXA_DB must be 'pglite' or 'postgres', got '${db}'`);
   let pgUrl: string | null = null;
@@ -41,7 +46,8 @@ export function loadEngineConfig(env: NodeJS.ProcessEnv = process.env): EngineCo
   return {
     db,
     pgUrl,
-    dataDir: dir === ':memory:' ? null : resolve(dir),
+    dataDir,
+    registryDir,
     tenants: new Set(list(env.NEXA_TENANTS, 'dev')),
     modules: list(env.NEXA_MODULES, 'base'),
     devAuth: env.NEXA_DEV_AUTH === '1' && env.NODE_ENV !== 'production',
