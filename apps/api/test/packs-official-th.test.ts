@@ -360,4 +360,51 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     expect(savedOrder?.x_amount_tax).toBeCloseTo(69.3, 2);
     expect(savedOrder?.x_amount_total).toBeCloseTo(2059.3, 2);
   });
+
+  it('restricts x_standard_price to th_inventory role groups and keeps re-apply idempotent (#64)', async () => {
+    const su = handle.env({ uid: 1 });
+    expect(handle.registry.get('x_product_template').fields.get('x_standard_price')?.groups).toEqual([
+      'th_inventory.user',
+      'th_inventory.manager',
+      'base.group_system',
+    ]);
+    const [tmplId] = (await su.model('x_product_template').create({
+      x_name: 'Cost Restricted Product',
+      x_type: 'product',
+      x_list_price: 200,
+      x_standard_price: 120,
+      x_company_id: mainCompanyId,
+    })).ids as [number];
+
+    const [baseUserGroup] = (await su.model('res.groups').search([['code', '=', 'base.group_user']], { limit: 1 })).ids;
+    const [invUserGroup] = (await su.model('res.groups').search([['code', '=', 'th_inventory.user']], { limit: 1 })).ids;
+    const [plainUid] = (await su.model('res.users').create({
+      name: 'Plain User',
+      login: `plain64-${Date.now()}@test`,
+      company_id: mainCompanyId,
+      company_ids: [mainCompanyId],
+      group_ids: [baseUserGroup!],
+    })).ids as [number];
+    const [invUid] = (await su.model('res.users').create({
+      name: 'Inventory User',
+      login: `inv64-${Date.now()}@test`,
+      company_id: mainCompanyId,
+      company_ids: [mainCompanyId],
+      group_ids: [invUserGroup!],
+    })).ids as [number];
+
+    const plainEnv = handle.env({ uid: plainUid, companyIds: [mainCompanyId] });
+    const invEnv = handle.env({ uid: invUid, companyIds: [mainCompanyId] });
+    const [plainRow] = await plainEnv.model('x_product_template').browse([tmplId]).read(['x_name', 'x_list_price']);
+    expect(plainRow?.x_name).toBe('Cost Restricted Product');
+    await expect(plainEnv.model('x_product_template').browse([tmplId]).read(['x_standard_price'])).rejects.toThrow(/x_standard_price/);
+    const [invRow] = await invEnv.model('x_product_template').browse([tmplId]).read(['x_standard_price']);
+    expect(invRow?.x_standard_price).toBe(120);
+
+    const freshEnv = async () => handle.env({ uid: 1 });
+    for (const name of ['th_product', 'th_inventory'] as const) {
+      const res = await packs.apply(handle, freshEnv, await packs.load(name), { company: mainCompanyId });
+      expect(res.created).toEqual({ models: 0, fields: 0, records: 0, menus: 0, views: 0 });
+    }
+  });
 });
