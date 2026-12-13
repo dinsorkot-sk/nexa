@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -290,6 +290,8 @@
     { "field": { "model": "x_move", "name": "x_origin_move_id", "type": "many2one", "comodel": "x_move", "label": "Original Invoice", "ondelete": "restrict" } },
     { "field": { "model": "x_move", "name": "x_cn_reason", "type": "selection", "label": "Credit Note Reason", "selection": [["price_goods", "Goods price reduced"], ["price_service", "Service price reduced"], ["goods_return", "Goods returned"], ["service_cancel", "Service contract terminated"], ["other_dg", "Other cause set by the Director-General"]] } },
     { "field": { "model": "x_move", "name": "x_cn_reason_text", "type": "text", "label": "Credit Note Reason Detail" } },
+    { "field": { "model": "x_move", "name": "x_cancel_requested", "type": "boolean", "label": "Cancel Posted Invoice by Credit Note", "writeGroups": ["th_accounting.manager", "base.group_system"], "default": false } },
+    { "field": { "model": "x_move", "name": "x_cancel_reason", "type": "text", "label": "Cancellation Reason", "writeGroups": ["th_accounting.manager", "base.group_system"] } },
     { "field": { "model": "x_move", "name": "x_credit_note_ids", "type": "one2many", "comodel": "x_move", "inverseName": "x_origin_move_id", "label": "Credit Notes", "copy": false } },
     { "field": { "model": "x_move", "name": "x_cn_base_total", "type": "float", "label": "Base Lines Total", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_base').sum('x_amount_currency'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_cn_vat_total", "type": "float", "label": "VAT Lines Total", "store": true, "computeExpr": "float_round(x_line_ids.filtered('x_is_vat').sum('x_amount_currency'), 0.01)" } },
@@ -415,12 +417,16 @@
 
     { "record": { "id": "access_account_user", "model": "ir.model.access", "values": { "name": "x_account user", "model_name": "x_account", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_account_manager", "model": "ir.model.access", "values": { "name": "x_account manager", "model_name": "x_account", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_account_system", "model": "ir.model.access", "values": { "name": "x_account system", "model_name": "x_account", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_user", "model": "ir.model.access", "values": { "name": "x_move user", "model_name": "x_move", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_move manager", "model_name": "x_move", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_system", "model": "ir.model.access", "values": { "name": "x_move system", "model_name": "x_move", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_line_user", "model": "ir.model.access", "values": { "name": "x_move_line user", "model_name": "x_move_line", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_move_line_manager", "model": "ir.model.access", "values": { "name": "x_move_line manager", "model_name": "x_move_line", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_move_line_system", "model": "ir.model.access", "values": { "name": "x_move_line system", "model_name": "x_move_line", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_payment_user", "model": "ir.model.access", "values": { "name": "x_payment user", "model_name": "x_payment", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_payment_manager", "model": "ir.model.access", "values": { "name": "x_payment manager", "model_name": "x_payment", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_payment_system", "model": "ir.model.access", "values": { "name": "x_payment system", "model_name": "x_payment", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_full_user", "model": "ir.model.access", "values": { "name": "x_move_full user", "model_name": "x_move_full", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_move_link_user", "model": "ir.model.access", "values": { "name": "x_move_link user", "model_name": "x_move_link", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_journal_user", "model": "ir.model.access", "values": { "name": "x_journal user", "model_name": "x_journal", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
@@ -863,6 +869,37 @@
           "filter_pre_domain": { "$jsonText": [["x_state", "=", "draft"]] },
           "filter_domain": { "$jsonText": [["x_move_type", "=", "out_refund"], ["x_state", "=", "posted"]] },
           "action": "th_accounting.credit_note_reconcile"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_cancel_posted_invoice",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_accounting.cancel_posted_invoice",
+          "name": "Create and post a full credit note for a posted invoice",
+          "model_name": "x_move",
+          "type": "script",
+          "code": "(function () {\n  var idOf = function (v) { return Array.isArray(v) ? v[0] : (v && typeof v === 'object' ? v.id : v); };\n  var invoices = env.model('x_move').search([['id', 'in', records.ids], ['x_move_type', '=', 'out_invoice'], ['x_state', '=', 'posted'], ['x_cancel_requested', '=', true]], { fields: ['x_name','x_partner_id','x_company_id','x_currency_id','x_company_currency_id','x_journal_id','x_date','x_vat_rate','x_cancel_reason','x_credit_note_ids'] });\n  invoices.forEach(function (invoice) {\n    var existing = env.model('x_move').search([['x_origin_move_id', '=', invoice.id], ['x_move_type', '=', 'out_refund'], ['x_state', 'in', ['draft','posted']]], { limit: 1 });\n    if (existing.length) { env.model('x_move').write([invoice.id], { x_cancel_requested: false }); return; }\n    var reason = String(invoice.x_cancel_reason || '').trim();\n    if (!reason) raise('[CN-CANCEL-NO-REASON] A cancellation reason is required before creating a full credit note. / ต้องระบุเหตุผลการยกเลิกก่อนสร้างใบลดหนี้เต็มจำนวน');\n    var lines = env.model('x_move_line').search([['x_move_id', '=', invoice.id], ['x_role', 'in', ['base','vat','receivable']]], { fields: ['x_role','x_name','x_account_id','x_partner_id','x_currency_id','x_company_currency_id','x_company_id','x_amount_currency','x_debit','x_credit'] });\n    var cnLines = lines.map(function (line) {\n      var role = String(line.x_role);\n      var debit = Number(line.x_debit || 0);\n      var credit = Number(line.x_credit || 0);\n      if (role === 'receivable') return { op: 'create', values: { x_name: 'Cancelled: ' + (invoice.x_name || ''), x_role: role, x_account_id: idOf(line.x_account_id), x_partner_id: idOf(line.x_partner_id), x_debit: 0, x_credit: Math.abs(debit), x_currency_id: idOf(line.x_currency_id), x_company_currency_id: idOf(line.x_company_currency_id), x_company_id: idOf(line.x_company_id), x_amount_currency: -Math.abs(debit) } };\n      return { op: 'create', values: { x_name: 'Cancelled: ' + (invoice.x_name || ''), x_role: role, x_account_id: idOf(line.x_account_id), x_partner_id: idOf(line.x_partner_id), x_debit: Math.abs(credit), x_credit: 0, x_currency_id: idOf(line.x_currency_id), x_company_currency_id: idOf(line.x_company_currency_id), x_company_id: idOf(line.x_company_id), x_amount_currency: -Math.abs(credit) } };\n    });\n    if (!cnLines.length) raise('[CN-CANCEL-NO-LINES] The posted invoice has no base, VAT or receivable lines. / ใบกำกับภาษีที่ผ่านรายการยังไม่มีรายการราคาก่อนภาษี ภาษีมูลค่าเพิ่ม หรือลูกหนี้');\n    var cids = env.model('x_move').create({ x_move_type: 'out_refund', x_state: 'draft', x_company_id: idOf(invoice.x_company_id), x_journal_id: idOf(invoice.x_journal_id), x_currency_id: idOf(invoice.x_currency_id), x_company_currency_id: idOf(invoice.x_company_currency_id), x_partner_id: idOf(invoice.x_partner_id), x_date: invoice.x_date, x_vat_rate: invoice.x_vat_rate, x_ref: 'Cancel ' + (invoice.x_name || ''), x_origin_move_id: invoice.id, x_cn_reason: 'other_dg', x_cn_reason_text: reason, x_line_ids: cnLines });\n    call_action('th_accounting.move_post', { ids: [cids[0]] });\n    env.model('x_move').write([invoice.id], { x_cancel_requested: false });\n  });\n  return null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_cancel_posted_invoice",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_move\",\"x_move_line\",\"x_account\",\"x_journal\"]",
+          "key": "th_accounting.cancel_posted_invoice",
+          "name": "Cancel a posted invoice only through a full credit note",
+          "model_name": "x_move",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_cancel_requested",
+          "filter_domain": { "$jsonText": [["x_move_type", "=", "out_invoice"], ["x_state", "=", "posted"], ["x_cancel_requested", "=", true]] },
+          "action": "th_accounting.cancel_posted_invoice"
         }
       }
     },

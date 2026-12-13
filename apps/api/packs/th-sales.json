@@ -1,6 +1,6 @@
 {
   "name": "th_sales",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
@@ -68,6 +68,46 @@
             }
           ]
         }
+      }
+    },
+    {
+      "model": {
+        "name": "x_sales_team",
+        "description": "Sales Team"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sales_team",
+        "name": "x_name",
+        "type": "char",
+        "label": "Team Name",
+        "required": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sales_team",
+        "name": "x_manager_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Team Manager"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sales_team",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "recName": {
+        "model": "x_sales_team",
+        "field": "x_name"
       }
     },
     {
@@ -344,6 +384,16 @@
         "comodel": "res.users",
         "label": "Salesperson",
         "defaultExpr": "user.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_team_id",
+        "type": "many2one",
+        "comodel": "x_sales_team",
+        "label": "Sales Team",
+        "checkCompany": true
       }
     },
     {
@@ -1271,7 +1321,7 @@
         "id": "rule_order_manager",
         "model": "ir.rule",
         "values": {
-          "name": "All sales orders",
+          "name": "Sales manager own team",
           "model_name": "x_sale_order",
           "group_ids": [
             {
@@ -1285,13 +1335,9 @@
           ],
           "domain_force": {
             "$jsonText": [
-              [
-                "x_company_id",
-                "in",
-                {
-                  "$ctx": "company_ids"
-                }
-              ]
+              "|",
+              ["x_team_id.x_manager_id", "=", { "$ctx": "uid" }],
+              ["x_user_id", "=", { "$ctx": "uid" }]
             ]
           }
         }
@@ -2488,6 +2534,50 @@
       }
     },
     {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_user_id",
+        "type": "many2one",
+        "comodel": "res.users",
+        "label": "Salesperson",
+        "store": true,
+        "computeExpr": "x_order_id.x_user_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_team_id",
+        "type": "many2one",
+        "comodel": "x_sales_team",
+        "label": "Sales Team",
+        "store": true,
+        "computeExpr": "x_order_id.x_team_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_move_id",
+        "writeGroups": ["base.group_system"],
+        "type": "many2one",
+        "comodel": "x_move",
+        "label": "Accounting Entry",
+        "readonly": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
+        "name": "x_payment_state",
+        "writeGroups": ["base.group_system"],
+        "type": "char",
+        "label": "Payment Status",
+        "readonly": true,
+        "computeExpr": "x_move_id.x_payment_state or 'not_paid'"
+      }
+    },
+    {
       "recName": {
         "model": "x_sale_invoice",
         "field": "x_name"
@@ -2885,6 +2975,96 @@
     },
     {
       "record": {
+        "id": "acl_sales_team_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sales_team sales user",
+          "model_name": "x_sales_team",
+          "group_id": { "$ref": "group_sales_user" },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_sales_team_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sales_team sales manager",
+          "model_name": "x_sales_team",
+          "group_id": { "$ref": "group_sales_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_sales_team_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_sales_team system",
+          "model_name": "x_sales_team",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_invoice_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.invoice.manager",
+          "model_name": "x_sale_invoice",
+          "group_id": { "$ref": "group_sales_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_invoice_line_manager",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.invoice_line.manager",
+          "model_name": "x_sale_invoice_line",
+          "group_id": { "$ref": "group_sales_manager" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "acl_invoice_accounting",
+        "model": "ir.model.access",
+        "values": {
+          "name": "th_sales.invoice.accounting",
+          "model_name": "x_sale_invoice",
+          "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } },
+          "perm_read": true,
+          "perm_write": false,
+          "perm_create": false,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
         "id": "acl_delivery_user",
         "model": "ir.model.access",
         "values": {
@@ -2948,6 +3128,54 @@
           "perm_write": true,
           "perm_create": true,
           "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_own",
+        "model": "ir.rule",
+        "values": {
+          "name": "Own sales invoices",
+          "model_name": "x_sale_invoice",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
+          "domain_force": { "$jsonText": ["|", ["x_user_id", "=", { "$ctx": "uid" }], ["x_order_id.x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_manager_team",
+        "model": "ir.rule",
+        "values": {
+          "name": "Sales manager own team invoices",
+          "model_name": "x_sale_invoice",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
+          "domain_force": { "$jsonText": ["|", ["x_team_id.x_manager_id", "=", { "$ctx": "uid" }], ["x_order_id.x_user_id", "=", { "$ctx": "uid" }], ["x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_line_own",
+        "model": "ir.rule",
+        "values": {
+          "name": "Own sales invoice lines",
+          "model_name": "x_sale_invoice_line",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_user" }] }],
+          "domain_force": { "$jsonText": ["|", ["x_invoice_id.x_user_id", "=", { "$ctx": "uid" }], ["x_invoice_id.x_order_id.x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_invoice_line_manager_team",
+        "model": "ir.rule",
+        "values": {
+          "name": "Sales manager own team invoice lines",
+          "model_name": "x_sale_invoice_line",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_sales_manager" }] }],
+          "domain_force": { "$jsonText": ["|", ["x_invoice_id.x_team_id.x_manager_id", "=", { "$ctx": "uid" }], ["x_invoice_id.x_order_id.x_user_id", "=", { "$ctx": "uid" }], ["x_invoice_id.x_user_id", "=", { "$ctx": "uid" }]] }
         }
       }
     },
@@ -3085,7 +3313,7 @@
           "name": "Post Delivery: Stock, COGS and Delivered Qty",
           "model_name": "x_sale_delivery",
           "type": "script",
-          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_picking_id', 'x_company_id', 'x_gl_move_id', 'x_date'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_gl_move_id) continue;\n  let cogs = 0;\n  if (r.x_picking_id) {\n    const [pk] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n    if (pk && pk.x_state !== 'done') {\n      env.model('x_stock_picking').write([r.x_picking_id], { x_validate_requested: true });\n      const [pk2] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n      if (!pk2 || pk2.x_state !== 'done') raise('Stock transfer was not validated. / ไม่สามารถตรวจสอบใบโอนสต็อกได้');\n    }\n    const [posted] = env.model('x_move').search([['x_stock_picking_id', '=', r.x_picking_id]], { fields: ['id'], limit: 1 });\n    if (posted) continue;\n    const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.x_picking_id]], { fields: ['x_value'] });\n    for (const m of moves) cogs += Number(m.x_value || 0);\n  }\n  cogs = Math.round(cogs * 100) / 100;\n  if (cogs > 0) {\n    const [acCogs] = env.model('x_account').search([['x_code', '=', '5100'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n    if (!acCogs || !acInv || !jr || !currencyId) raise('Cannot post COGS: account 5100/1130, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีต้นทุนขายได้: ไม่พบบัญชี 5100/1130 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n    const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date || today, x_ref: 'COGS ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id, x_stock_picking_id: r.x_picking_id || false })[0];\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acCogs.id, x_name: 'Cost of Goods Sold', x_debit: cogs, x_credit: 0, x_amount_currency: cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (COGS relief)', x_debit: 0, x_credit: cogs, x_amount_currency: -cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n    env.model('x_sale_delivery').write([r.id], { x_gl_move_id: moveId });\n  }\n}"
+          "code": "const rows = env.model('x_sale_delivery').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_picking_id', 'x_company_id', 'x_gl_move_id', 'x_date'] });\nconst today = new Date().toISOString().slice(0, 10);\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_gl_move_id) continue;\n  let cogs = 0;\n  if (r.x_picking_id) {\n    const [pk] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n    if (pk && pk.x_state !== 'done') {\n      env.model('x_stock_picking').write([r.x_picking_id], { x_validate_requested: true });\n      const [pk2] = env.model('x_stock_picking').search([['id', '=', r.x_picking_id]], { fields: ['x_state'], limit: 1 });\n      if (!pk2 || pk2.x_state !== 'done') raise('Stock transfer was not validated. / ไม่สามารถตรวจสอบใบโอนสต็อกได้');\n    }\n    const [posted] = env.model('x_move').search([['x_stock_picking_id', '=', r.x_picking_id]], { fields: ['id'], limit: 1 });\n    if (posted) continue;\n    const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.x_picking_id]], { fields: ['x_value'] });\n    for (const m of moves) cogs += Number(m.x_value || 0);\n  }\n  cogs = Math.round(cogs * 100) / 100;\n  if (cogs > 0) {\n    const [acCogs] = env.model('x_account').search([['x_code', '=', '5100'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [acInv] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [jr] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 });\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n                        const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n    if (!acCogs || !acInv || !jr || !currencyId) raise('Cannot post COGS: account 5100/1130, MISC journal or company currency is missing. / ไม่สามารถลงบัญชีต้นทุนขายได้: ไม่พบบัญชี 5100/1130 สมุดรายวัน MISC หรือสกุลเงินของบริษัท');\n    const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: r.x_date || today, x_ref: 'COGS ' + r.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id, x_stock_picking_id: r.x_picking_id || false })[0];\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acCogs.id, x_name: 'Cost of Goods Sold', x_debit: cogs, x_credit: 0, x_amount_currency: cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: acInv.id, x_name: 'Inventory (COGS relief)', x_debit: 0, x_credit: cogs, x_amount_currency: -cogs, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n    env.model('x_sale_delivery').write([r.id], { x_gl_move_id: moveId });\n  }\n}"
         }
       }
     },
@@ -3544,6 +3772,12 @@
               "attrs": {
                 "name": "x_state"
               }
+            },
+            {
+              "tag": "field",
+              "attrs": {
+                "name": "x_payment_state"
+              }
             }
           ]
         }
@@ -3591,6 +3825,12 @@
                       "tag": "field",
                       "attrs": {
                         "name": "x_state"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_payment_state"
                       }
                     },
                     {

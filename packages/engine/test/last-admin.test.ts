@@ -71,6 +71,23 @@ describe('last Settings administrator protection', () => {
     expect((await admin.read(['active']))[0].active).toBe(true);
   });
 
+  it('protects system-created admins and refuses an ordinary user granting itself Settings access', async () => {
+    const ordinaryId = (await env.model('res.users').create({
+      name: 'Ordinary user', login: 'ordinary-self-admin', company_id: companyId,
+      company_ids: [companyId],
+    })).ids[0];
+    const ordinary = (await manager.open('last-admin')).env({ uid: ordinaryId, companyIds: [companyId] });
+    await expect(ordinary.model('res.users').browse(ordinaryId).write({ group_ids: [systemGroupId] })).rejects.toThrow(/not allowed/i);
+
+    const systemUser = (await env.model('res.users').create({
+      name: 'System-created admin', login: 'system-created-admin', company_id: companyId,
+      company_ids: [companyId], group_ids: [systemGroupId],
+    })).ids[0];
+    await env.model('res.users').browse(systemUser).write({ active: false });
+    await expect(env.model('res.users').browse(adminId).write({ active: false }))
+      .rejects.toThrow(/last active Settings administrator/);
+  });
+
   it('allows one administrator to be disabled while another remains', async () => {
     [secondAdminId] = (await env.model('res.users').create({
       name: 'Admin two', login: 'admin-two', company_id: companyId, group_ids: [systemGroupId],
