@@ -54,12 +54,14 @@ const auth = useAuthStore();
 const toast = useToast();
 const { formatMoney, formatDate, formatNumber } = useFormatters();
 const { t } = useI18n();
+const { canViewPaymentDetails, salesScope } = useStaffRole();
 
 const actionXmlId = computed(() => String(route.params.actionXmlId || ''));
 
 const loading = ref(true);
 const recordsLoading = ref(false);
 const errorMessage = ref<string | null>(null);
+const permissionDenied = ref(false);
 
 const actionMeta = ref<ActionResponse | null>(null);
 const modelName = computed(() => actionMeta.value?.model || '');
@@ -147,7 +149,7 @@ function extractListFields(node: ViewNode | undefined, out: string[] = []): stri
 }
 
 const filterOptions = computed(() => [
-  { label: 'All Records', value: 'all' as const },
+  { label: t('staff.allRecords'), value: 'all' as const },
   ...savedFilters.value.map((f) => ({
     label: f.name,
     value: f.id,
@@ -253,7 +255,12 @@ async function fetchRecords(): Promise<void> {
     totalCount.value = countRes.count;
     await resolveMany2OneLabels(searchRes.records);
   } catch (err: unknown) {
-    errorMessage.value = err instanceof Error ? err.message : 'Unable to load records.';
+    if (isPermissionDeniedError(err)) {
+      permissionDenied.value = true;
+      errorMessage.value = null;
+    } else {
+      errorMessage.value = err instanceof Error ? err.message : 'Unable to load records.';
+    }
   } finally {
     recordsLoading.value = false;
   }
@@ -263,9 +270,14 @@ async function initializeWorkspace(): Promise<void> {
   if (!actionXmlId.value) return;
   loading.value = true;
   errorMessage.value = null;
+  permissionDenied.value = false;
   try {
     const action = await api.get<ActionResponse>(`/ui/action/${actionXmlId.value}`);
     actionMeta.value = action;
+    if (action.context?.nx_page === 'reconciliation') {
+      await navigateTo('/app/reconciliation', { replace: true });
+      return;
+    }
     if (!action.model) {
       errorMessage.value = `Action '${action.name}' does not target a model.`;
       return;
@@ -288,7 +300,12 @@ async function initializeWorkspace(): Promise<void> {
 
     await fetchRecords();
   } catch (err: unknown) {
-    errorMessage.value = err instanceof Error ? err.message : 'Failed to initialize workspace.';
+    if (isPermissionDeniedError(err)) {
+      permissionDenied.value = true;
+      errorMessage.value = null;
+    } else {
+      errorMessage.value = err instanceof Error ? err.message : 'Failed to initialize workspace.';
+    }
   } finally {
     loading.value = false;
   }
@@ -320,9 +337,24 @@ const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => {
 
 function selectionLabel(field: string, value: unknown): string {
   const key = String(value ?? '');
+  if (field === 'x_payment_state' && ['not_paid', 'in_payment', 'partial', 'paid', 'reversed'].includes(key)) {
+    return t(`staff.paymentState.${key}` as Parameters<typeof t>[0]);
+  }
   const found = fieldsMeta.value[field]?.selection?.find(([k]) => k === key);
   return found ? found[1] : key || '-';
 }
+
+const isSalesModel = computed(() =>
+  modelName.value === 'x_sale_order' || modelName.value === 'x_sale_invoice',
+);
+
+const scopeBadgeLabel = computed(() => {
+  if (!isSalesModel.value) return null;
+  if (salesScope.value === 'own') return t('staff.scopeOwnSales');
+  if (salesScope.value === 'team') return t('staff.scopeTeamSales');
+  if (salesScope.value === 'all') return t('staff.scopeAllSales');
+  return null;
+});
 
 function stateBadgeColor(value: unknown): 'neutral' | 'primary' | 'success' | 'warning' | 'error' | 'info' {
   const val = String(value ?? '').toLowerCase();
@@ -491,49 +523,64 @@ const showingRange = computed(() => {
 <template>
   <div class="flex flex-col gap-4 p-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         <h1 class="text-2xl font-semibold tracking-tight">
           {{ actionMeta?.name || actionXmlId }}
         </h1>
         <UBadge
-          v-if="!loading"
+          v-if="!loading && !permissionDenied"
           :label="`${totalCount}`"
           color="neutral"
           variant="subtle"
           size="sm"
         />
+        <UBadge
+          v-if="!loading && !permissionDenied && scopeBadgeLabel"
+          :label="scopeBadgeLabel"
+          color="info"
+          variant="subtle"
+          size="xs"
+        />
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <UButton
-          label="Import"
+          :label="t('staff.import')"
           icon="i-lucide-upload"
           color="neutral"
           variant="outline"
           size="sm"
-          :disabled="!modelName"
+          :disabled="!modelName || permissionDenied"
           @click="importModalOpen = true"
         />
         <UButton
-          label="Export"
+          :label="t('staff.export')"
           icon="i-lucide-download"
           color="neutral"
           variant="outline"
           size="sm"
           :loading="exporting"
-          :disabled="!modelName || totalCount === 0"
+          :disabled="!modelName || totalCount === 0 || permissionDenied"
           @click="handleExport"
         />
         <UButton
-          label="New Record"
+          :label="t('staff.newRecord')"
           icon="i-lucide-plus"
           color="primary"
           size="sm"
           :to="`/app/${actionXmlId}/new`"
-          :disabled="!modelName"
+          :disabled="!modelName || permissionDenied"
         />
       </div>
     </div>
+
+    <UAlert
+      v-if="!loading && !permissionDenied && modelName === 'x_sale_invoice' && !canViewPaymentDetails"
+      color="info"
+      variant="subtle"
+      icon="i-lucide-info"
+      :description="t('staff.paymentStatusOnlyNotice')"
+    />
 
     <UDashboardToolbar>
       <template #left>
@@ -541,7 +588,7 @@ const showingRange = computed(() => {
           <UInput
             v-model="searchQuery"
             icon="i-lucide-search"
-            placeholder="Search records..."
+            :placeholder="t('staff.searchPlaceholder')"
             size="sm"
             class="w-full sm:w-64"
           />
@@ -583,29 +630,45 @@ const showingRange = computed(() => {
             />
           </div>
           <UButton
-            label="Save Filter"
+            :label="t('staff.saveFilter')"
             icon="i-lucide-bookmark-plus"
             color="neutral"
             variant="ghost"
             size="sm"
-            :disabled="!modelName"
+            :disabled="!modelName || permissionDenied"
             @click="saveFilterOpen = true"
           />
         </div>
       </template>
     </UDashboardToolbar>
 
+    <UEmpty
+      v-if="permissionDenied"
+      icon="i-lucide-shield-alert"
+      :title="t('staff.permissionDeniedTitle')"
+      :description="t('staff.permissionDeniedDesc')"
+    >
+      <template #actions>
+        <UButton
+          :label="t('staff.backToWorkspace')"
+          icon="i-lucide-arrow-left"
+          color="primary"
+          to="/app"
+        />
+      </template>
+    </UEmpty>
+
     <UAlert
-      v-if="errorMessage"
+      v-else-if="errorMessage"
       color="error"
       variant="subtle"
       icon="i-lucide-alert-circle"
-      title="Unable to load records"
+      :title="t('staff.loadErrorTitle')"
       :description="errorMessage"
     >
       <template #actions>
         <UButton
-          label="Retry"
+          :label="t('staff.retry')"
           color="error"
           variant="outline"
           size="xs"
@@ -644,23 +707,23 @@ const showingRange = computed(() => {
     <UEmpty
       v-else-if="!loading && !recordsLoading && records.length === 0"
       icon="i-lucide-inbox"
-      title="No records found"
+      :title="t('staff.emptyTitle')"
       :description="
         narrowed
-          ? 'No records match your active search or filter.'
-          : 'Create your first record to get started.'
+          ? t('staff.emptyFilteredDesc')
+          : t('staff.emptyDefaultDesc')
       "
     >
       <template #actions>
         <UButton
           v-if="narrowed"
-          label="Clear Filters"
+          :label="t('staff.clearFilters')"
           color="neutral"
           variant="outline"
           @click="clearFilters"
         />
         <UButton
-          label="New Record"
+          :label="t('staff.newRecord')"
           icon="i-lucide-plus"
           color="primary"
           :to="`/app/${actionXmlId}/new`"
@@ -710,7 +773,7 @@ const showingRange = computed(() => {
                 size="xs"
               />
               <UButton
-                label="Open"
+                :label="t('common.open')"
                 :to="`/app/${actionXmlId}/${row.original.id}`"
                 trailing-icon="i-lucide-arrow-right"
                 color="primary"
