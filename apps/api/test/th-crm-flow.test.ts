@@ -397,6 +397,20 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     await expect(crmUserA.model('x_crm_lead').browse(leadId!).write({ x_quotation_id: foreignOrderId }))
       .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
 
+    // Accepted limitation (#73): the rule is record-wide, so once a lead links another user's quotation a CRM-only
+    // user cannot edit any of its fields until the engine offers a write check that runs only when x_quotation_id changes.
+    const [quotedLeadId] = (await su.model('x_crm_lead').create({
+      x_name: 'Lead quoted by another seller',
+      x_partner_id: partnerId,
+      x_stage_id: stageNewId,
+      x_user_id: false,
+      x_company_id: companyA,
+      x_quotation_id: foreignOrderId,
+    })).ids;
+    await expect(crmUserA.model('x_crm_lead').browse(quotedLeadId!).write({ x_name: 'Renamed by CRM-only user' }))
+      .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
+    await crmSalesUserA.model('x_crm_lead').browse(quotedLeadId!).write({ x_name: 'Renamed by Sales user' });
+
     // 60-L1: valid_quotation_link rejects mismatched customer on x_quotation_id
     const [otherPartnerId] = (await su.model('res.partner').create({ name: 'Other Customer' })).ids;
     const [otherPartnerOrderId] = (await crmSalesUserA.model('x_sale_order').create({
