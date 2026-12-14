@@ -4,6 +4,7 @@ import { isColumn } from '../orm/registry.js';
 import { companyValueTableName } from '../schema/sync.js';
 import { isProtectedModel } from '../security/records.js';
 import { compileDateLock, type DateLock, type DateLockRow, type PeriodLock } from './datelock.js';
+import { compileFieldLock, type FieldLock, type FieldLockRow } from './fieldlock.js';
 
 /** What one state of a lifecycle locks. */
 export interface StateLock {
@@ -39,6 +40,7 @@ export interface ModelEntry {
   policy?: ModelPolicy;
   readonly parents: ParentLink[];
   readonly dateLocks: DateLock[];
+  readonly fieldLocks: FieldLock[];
   /** An active policy row exists but is unusable: every write / create / unlink of the model is refused. */
   broken?: string;
 }
@@ -90,7 +92,7 @@ export class PolicyIndex {
   get(model: string): ModelEntry | undefined { return this.models.get(model); }
   entry(model: string): ModelEntry {
     let e = this.models.get(model);
-    if (!e) this.models.set(model, (e = { parents: [], dateLocks: [] }));
+    if (!e) this.models.set(model, (e = { parents: [], dateLocks: [], fieldLocks: [] }));
     return e;
   }
 }
@@ -250,6 +252,7 @@ export function buildIndex(
   rows: readonly LifecycleRow[],
   warn: (message: string) => void = (m) => console.warn(`[nexa] ${m}`),
   dateLockRows: readonly DateLockRow[] = [],
+  fieldLockRows: readonly FieldLockRow[] = [],
 ): PolicyIndex {
   const index = new PolicyIndex();
   for (const row of rows) {
@@ -300,6 +303,17 @@ export function buildIndex(
       warn(message);
       index.entry(row.model).broken ??= message;
     }
+  }
+  for (const row of fieldLockRows) {
+    const problems: string[] = [];
+    const lock = compileFieldLock(registry, row, false, problems);
+    if (problems.length || !lock) {
+      const message = `Field lock policy for '${row.model}.${row.field}' is unusable (${problems.join('; ') || 'invalid'}); fix or remove the ir.field.lock record`;
+      warn(message);
+      index.entry(row.model).broken ??= message;
+      continue;
+    }
+    index.entry(row.model).fieldLocks.push(lock);
   }
   const refer = (master: string, r: Referrer): void => {
     const list = index.referrers.get(master);
@@ -431,7 +445,8 @@ interface Entry {
   fingerprint?: string;
   tableOk: boolean;
   dateLockTableOk: boolean;
-  /** transactions that changed ir.lifecycle / ir.date.lock and have not ended yet */
+  fieldLockTableOk: boolean;
+  /** transactions that changed ir.lifecycle / ir.date.lock / ir.field.lock and have not ended yet */
   pending: number;
   epoch: number;
   /** outermost transactions that already compared the fingerprint */
@@ -452,7 +467,7 @@ export function currentPolicyIndex(env: EnvImpl): PolicyIndex | undefined {
 function entryFor(env: EnvImpl): Entry {
   const key = env.registry.models;
   let e = cache.get(key);
-  if (!e) cache.set(key, (e = { tableOk: false, dateLockTableOk: false, pending: 0, epoch: 0, checked: new WeakSet() }));
+  if (!e) cache.set(key, (e = { tableOk: false, dateLockTableOk: false, fieldLockTableOk: false, pending: 0, epoch: 0, checked: new WeakSet() }));
   return e;
 }
 
@@ -472,6 +487,14 @@ function loadDateLockRows(env: EnvImpl): Promise<DateLockRow[]> {
   });
 }
 
+function loadFieldLockRows(env: EnvImpl): Promise<FieldLockRow[]> {
+  return env.db.query<FieldLockRow>({
+    text: `SELECT id, model, field, related_model, related_field, domain, bypass_groups, message, active
+      FROM ir_field_lock WHERE active IS TRUE ORDER BY id`,
+    params: [],
+  });
+}
+
 async function tableExists(env: EnvImpl, e: Entry): Promise<boolean> {
   if (e.tableOk) return true;
   const [row] = await env.db.query<{ ok: boolean }>({ text: `SELECT to_regclass('ir_lifecycle') IS NOT NULL AS ok`, params: [] });
@@ -486,18 +509,27 @@ async function dateLockTableExists(env: EnvImpl, e: Entry): Promise<boolean> {
   return !!row?.ok;
 }
 
+async function fieldLockTableExists(env: EnvImpl, e: Entry): Promise<boolean> {
+  if (e.fieldLockTableOk) return true;
+  const [row] = await env.db.query<{ ok: boolean }>({ text: `SELECT to_regclass('ir_field_lock') IS NOT NULL AS ok`, params: [] });
+  if (row?.ok) e.fieldLockTableOk = true;
+  return !!row?.ok;
+}
+
 export async function policyIndex(env: EnvImpl): Promise<PolicyIndex> {
   if (!env.registry.models.has('ir.lifecycle')) return EMPTY;
   const e = entryFor(env);
   if (e.pending > 0) {
     if (!(await tableExists(env, e))) return EMPTY;
     const dl = (await dateLockTableExists(env, e)) ? await loadDateLockRows(env) : [];
-    return buildIndex(env.registry, await loadRows(env), undefined, dl);
+    const fl = (await fieldLockTableExists(env, e)) ? await loadFieldLockRows(env) : [];
+    return buildIndex(env.registry, await loadRows(env), undefined, dl, fl);
   }
   const root = currentTransactionRoot();
   if (e.index && root && e.checked.has(root)) return e.index;
   if (!(await tableExists(env, e))) return EMPTY;
   const hasDateLocks = await dateLockTableExists(env, e);
+  const hasFieldLocks = await fieldLockTableExists(env, e);
   const [fp] = await env.db.query<{ fp: string }>({
     text: `SELECT count(*)::text || ':' || coalesce(max(id), 0)::text || ':' || coalesce(max(write_date)::text, '') || ':' || coalesce(sum(xmin::text::bigint), 0)::text AS fp FROM ir_lifecycle`,
     params: [],
@@ -508,14 +540,21 @@ export async function policyIndex(env: EnvImpl): Promise<PolicyIndex> {
       params: [],
     })
     : [{ fp: '' }];
-  const fingerprint = `${fp?.fp ?? ''}|${dlFp?.fp ?? ''}`;
+  const [flFp] = hasFieldLocks
+    ? await env.db.query<{ fp: string }>({
+      text: `SELECT count(*)::text || ':' || coalesce(max(id), 0)::text || ':' || coalesce(max(write_date)::text, '') || ':' || coalesce(sum(xmin::text::bigint), 0)::text AS fp FROM ir_field_lock`,
+      params: [],
+    })
+    : [{ fp: '' }];
+  const fingerprint = `${fp?.fp ?? ''}|${dlFp?.fp ?? ''}|${flFp?.fp ?? ''}`;
   if (e.index && e.fingerprint === fingerprint) {
     if (root) e.checked.add(root);
     return e.index;
   }
   const epoch = e.epoch;
   const dl = hasDateLocks ? await loadDateLockRows(env) : [];
-  const index = buildIndex(env.registry, await loadRows(env), undefined, dl);
+  const fl = hasFieldLocks ? await loadFieldLockRows(env) : [];
+  const index = buildIndex(env.registry, await loadRows(env), undefined, dl, fl);
   if (e.pending === 0 && e.epoch === epoch) {
     e.index = index;
     e.fingerprint = fingerprint;

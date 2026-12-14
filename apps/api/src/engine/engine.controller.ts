@@ -286,7 +286,10 @@ function studioViewModel(registry: Registry, model: string): ResolvedModel {
 }
 
 async function validateStudioView(req: StudioViewRequest, meta: ResolvedModel, env: EnvImpl): Promise<void> {
-  const tags = new Set(['field', 'group', 'notebook', 'page', 'separator', 'label', 'filter', 'button', req.type]);
+  const tags = new Set([
+    'field', 'group', 'notebook', 'page', 'separator', 'label', 'filter', 'button', req.type,
+    ...(req.type === 'form' ? ['header', 'sheet'] : []),
+  ]);
   const records = new RecordsetImpl(env, req.model, []);
   const visit = async (node: ViewNode): Promise<void> => {
     if (!tags.has(node.tag)) throw new ValidationError(`Unsupported Studio view element '${node.tag}'`);
