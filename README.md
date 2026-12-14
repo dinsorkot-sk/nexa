@@ -2,7 +2,7 @@
 
 **Metadata-driven No-Code/Low-Code ERP & Thai SME Accounting Platform**
 
-[English](#english) · [ภาษาไทย](#ภาษาไทย) · [User Manual (`/docs`)](apps/web/app/pages/docs/index.vue) · [Commercial License](LICENSE-COMMERCIAL.md)
+[English](#english) · [ภาษาไทย](#ภาษาไทย) · [User Manual (`/docs`)](apps/web/app/pages/docs/index.vue) · [Build Your Own Module](docs/build-your-own-module.md) · [Commercial License](LICENSE-COMMERCIAL.md)
 
 [![Core License](https://img.shields.io/badge/core%20license-Apache--2.0-blue.svg)](LICENSE)
 [![Commercial Modules](https://img.shields.io/badge/commercial-Thai%20Packs%20%26%20AI-cobalt.svg)](LICENSE-COMMERCIAL.md)
@@ -18,7 +18,7 @@ Nexa ERP is a multi-tenant, metadata-driven ERP platform built for growing busin
 
 ### Key Capabilities
 
-- **No-Code Studio & AI Copilot:** Create custom models (`x_*`), typed fields, computed expressions (`NX-Expr`), workflow buttons, menus, and views via `/studio/models`, `/studio/views`, or natural language in `/studio/copilot`.
+- **No-Code Studio & AI Copilot:** Create custom models (`x_*`), typed fields, computed expressions (`NX-Expr`), workflow buttons, menus, and views via `/studio/models`, `/studio/views`, or natural language in `/studio/copilot`. See [Build Your Own Module](docs/build-your-own-module.md) for Studio, Starter Packs, and `ModuleManifest` development.
 - **Multi-View Dynamic Workspace:** Explore any model in **List**, **Kanban**, **Pivot**, **Graph**, or **Form** views, with `Ctrl+K` / `Cmd+K` Command Palette, Chatter Activities, and Attachment previews.
 - **Thai SME Starter Packs:** Idempotent data-only packs (`th_accounting`, `th_product`, `th_inventory`, `th_sales`, `th_purchasing`, `th_crm`) supporting 7% VAT, full tax invoices (13-digit Tax ID & branch), credit/debit notes, withholding tax (WHT), and payment reconciliation.
 - **Multi-Tenant SaaS & Self-Hosting:** Runs on embedded **PGlite** (zero-config per tenant) or **PostgreSQL 17**, with a Platform Tenant Control Plane (`/platform/tenants`) and offline-verifiable **Ed25519 (`NX1.*`)** commercial licensing.

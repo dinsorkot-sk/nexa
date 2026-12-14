@@ -82,6 +82,24 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
   - *Unique keys.* Database unique indexes cover the whole table, so an archived record keeps
     occupying its unique key. A pack that adds a unique field to an archivable model must tell the
     user that the value may belong to an archived record.
+- **Portal links support bounded `writableFields` and `actionKey` actions (issues #54, #58).** A Settings
+  administrator issuing a single-record portal link (`POST /api/portal/links`) may optionally declare
+  `writableFields` (up to 10 field names) and an `actionKey` (`ir.actions.server.key`), enabling an
+  unauthenticated recipient to perform one bounded action via `POST /api/portal/act`.
+  - *Issue-time validation.* Every field in `writableFields` must be a portable scalar type (`char`,
+    `text`, `integer`, `float`, `monetary`, `boolean`, `date`, `datetime`, `selection`) on the target
+    model, and must not be `readonly`, group-gated, computed, related, delegated, `create_uid` /
+    `write_uid`, or a lifecycle `state_field` declared by `ir.lifecycle`. `actionKey` must exist in
+    `ir.actions.server` with `model_name` matching the link's model.
+  - *Runtime enforcement and single-use consumption.* `POST /api/portal/act` rejects missing, malformed,
+    expired, revoked, or already-used tokens, read-only links (neither `writableFields` nor
+    `actionKey`), and missing or inaccessible records with `404` (`Portal link unavailable`). Writes are
+    restricted to scalar values on declared `writableFields` (`401` for undeclared fields, `422` for
+    non-scalar values). Inside the same database transaction as the write and server action, the token
+    is atomically marked consumed (`revoked_at = now()`); if the transaction rolls back (for example on
+    a business validation check), the token remains valid for retry, and once committed, any subsequent
+    `portal/act` or `portal/read` returns `404`. Internal engine or database errors are never leaked to
+    the portal caller.
 - **Engine stays business-neutral.** These are generic mechanisms. Pack-specific workflows and
   business rules remain in pack data and bounded scripts as described by ADR 0005; no Thai or other
   business workflow is added to `packages/engine`.
@@ -99,5 +117,9 @@ after record creation, safe pack prerequisites, and generic concurrency and exte
 - A pack that opts a model in to archiving must give the flag field `default: true` and must patch
   every script that reads that model by id to pass `activeTest: false`; otherwise archived records
   look missing to the script.
+- Portal links that grant `writableFields` or `actionKey` are single-use for `portal/act`; workflows
+  that require multiple portal round-trips must issue a new link per step, and server actions exposed
+  via `actionKey` should enforce their own preconditions (such as requiring a signature or checking
+  record state).
 - The PGlite automation-elevation suite is also included in the real PostgreSQL parity set.
 
