@@ -693,6 +693,21 @@
         }
       }
     },
+    {
+      "record": {
+        "id": "field_lock_partner_vat",
+        "model": "ir.field.lock",
+        "values": {
+          "model": "res.partner",
+          "field": "vat",
+          "related_model": "x_move",
+          "related_field": "x_partner_id",
+          "domain": [["x_state", "=", "posted"], ["x_move_type", "in", ["out_invoice", "out_refund", "out_debit", "in_invoice", "in_refund"]]],
+          "bypass_groups": ["th_accounting.manager", "base.group_system"],
+          "message": "Partner Tax ID cannot be modified after a posted tax document exists"
+        }
+      }
+    },
 
     {
       "record": {

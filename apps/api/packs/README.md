@@ -48,6 +48,11 @@ version older than that (or applied the pack before versions were recorded) is r
 guards `th_sales` (and `th_inventory` / `th_purchasing`), not `th_product`; applying `th_product` on
 an old 1.1/1.2 dev tenant duplicates the UoM/tax seeds, so **recreate dev tenants** when upgrading.
 
+Tenants created with the removed pre-generic-engine business modules (`uom`, `product`, `account_core`,
+`sales_core`) are **unsupported** for migration to starter packs: their models are not loaded at
+startup and `POST /api/packs/<name>/apply` refuses them with "create a new tenant". Recreate those
+tenants fresh instead of migrating.
+
 ## Menus, actions and views (steps `menu` and `view`)
 
 `menu` makes an entry of the tenant's menu and, with `model`, the window action it opens (`pack_<name>.action_<id>`): `name`, `parent` (a menu id of this pack or an external id), `sequence`, `groups` (empty: everybody) and, new, `viewTypes` (default list and form), `domain` (JSON terms the action applies) and `context`. The context accepts only `defaults` (an object of field values for new records), `lang` and `nx_*` keys that a screen reads (for example `nx_page` to pick a special page); anything else is refused. `domain`, `context` and `viewTypes` need a `model`, and each is limited in size. `GET ui/action/<id>` returns them.

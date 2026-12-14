@@ -1,6 +1,6 @@
 {
   "name": "th_sales",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
@@ -2584,6 +2584,25 @@
       }
     },
     {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_invoice_ids",
+        "type": "one2many",
+        "label": "Invoices",
+        "comodel": "x_sale_invoice",
+        "inverseName": "x_order_id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_order",
+        "name": "x_has_posted_invoice",
+        "type": "boolean",
+        "label": "Has Posted Invoice",
+        "computeExpr": "'posted' in x_invoice_ids.mapped('x_state')"
+      }
+    },
+    {
       "model": {
         "name": "x_sale_invoice_line",
         "description": "Sales Invoice Line"
@@ -2861,7 +2880,8 @@
           "already": "skip",
           "checks": [
             { "expr": "x_delivery_id.x_state != 'done'", "message": "Cannot cancel: the delivery is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบส่งของเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" },
-            { "expr": "x_delivery_id.x_picking_id.x_state != 'done'", "message": "Cannot cancel: the stock transfer is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบโอนสต็อกเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" }
+            { "expr": "x_delivery_id.x_picking_id.x_state != 'done'", "message": "Cannot cancel: the stock transfer is already done. Create a return instead. / ไม่สามารถยกเลิกได้: ใบโอนสต็อกเสร็จสิ้นแล้ว กรุณาสร้างใบรับคืนแทน" },
+            { "expr": "not ('posted' in x_invoice_ids.mapped('x_state'))", "message": "Cannot cancel: a posted invoice already exists for this sales order. / ไม่สามารถยกเลิกได้: มีใบแจ้งหนี้ที่ผ่านรายการแล้วสำหรับใบสั่งขายนี้" }
           ],
           "effects": []
         }
@@ -2968,6 +2988,27 @@
             "draft"
           ],
           "to": "posted",
+          "already": "skip",
+          "checks": [
+            { "expr": "x_order_id.x_state != 'cancel'", "message": "Cannot post the invoice: the sales order is cancelled. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: ใบสั่งขายถูกยกเลิกแล้ว" },
+            { "expr": "not x_order_id.x_has_posted_invoice", "message": "Cannot post the invoice: another invoice of this sales order is already posted. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: มีใบแจ้งหนี้อื่นของใบสั่งขายนี้ผ่านรายการแล้ว" }
+          ],
+          "effects": []
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "transition_invoice_cancel",
+        "model": "ir.transition",
+        "values": {
+          "model": "x_sale_invoice",
+          "key": "cancel",
+          "name": "Cancel Draft Invoice",
+          "from": [
+            "draft"
+          ],
+          "to": "cancel",
           "already": "skip",
           "effects": []
         }
@@ -3511,7 +3552,7 @@
           "name": "Create Invoice",
           "model_name": "x_sale_order",
           "type": "script",
-          "code": "const idOf = (v) => Array.isArray(v) ? v[0] : v;\nconst rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id', 'x_currency_id', 'x_pricelist_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  if (r.x_invoice_id) raise('Invoice already created');\n  // Same fallback as th_sales.line_sync: order currency, else pricelist currency, else company currency.\n  let currencyId = idOf(r.x_currency_id) || null;\n  if (!currencyId && r.x_pricelist_id) {\n    const [pl] = env.model('x_pricelist').search([['id', '=', idOf(r.x_pricelist_id)]], { fields: ['x_currency_id'], activeTest: false });\n    currencyId = pl ? idOf(pl.x_currency_id) || null : null;\n  }\n  if (!currencyId && r.x_company_id) {\n    const [co] = env.model('res.company').search([['id', '=', idOf(r.x_company_id)]], { fields: ['currency_id'] });\n    currencyId = co ? idOf(co.currency_id) || null : null;\n  }\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_tax_price_include'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_currency_id: currencyId || false, x_state: 'draft' });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_price_include: l.x_tax_price_include || false, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
+          "code": "const idOf = (v) => Array.isArray(v) ? v[0] : v;\nconst rows = env.model('x_sale_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_invoice_id', 'x_partner_id', 'x_company_id', 'x_currency_id', 'x_pricelist_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'sale') raise('Confirm the sales order before creating an invoice');\n  // Invoices are found by order, not through the x_invoice_id link; only cancelled ones allow a new invoice.\n  const open = env.model('x_sale_invoice').search([['x_order_id', '=', r.id], ['x_state', '!=', 'cancel']], { fields: ['id'], limit: 1 });\n  if (open.length) raise('Invoice already created');\n  // Same fallback as th_sales.line_sync: order currency, else pricelist currency, else company currency.\n  let currencyId = idOf(r.x_currency_id) || null;\n  if (!currencyId && r.x_pricelist_id) {\n    const [pl] = env.model('x_pricelist').search([['id', '=', idOf(r.x_pricelist_id)]], { fields: ['x_currency_id'], activeTest: false });\n    currencyId = pl ? idOf(pl.x_currency_id) || null : null;\n  }\n  if (!currencyId && r.x_company_id) {\n    const [co] = env.model('res.company').search([['id', '=', idOf(r.x_company_id)]], { fields: ['currency_id'] });\n    currencyId = co ? idOf(co.currency_id) || null : null;\n  }\n  const lines = env.model('x_sale_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_product_id', 'x_name', 'x_qty', 'x_price_unit', 'x_discount', 'x_tax_rate', 'x_tax_price_include'] });\n  const iids = env.model('x_sale_invoice').create({ x_name: 'INV/' + r.x_name, x_order_id: r.id, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_currency_id: currencyId || false, x_state: 'draft' });\n  const iid = iids[0];\n  for (const l of lines) {\n    env.model('x_sale_invoice_line').create({ x_invoice_id: iid, x_order_line_id: l.id, x_product_id: l.x_product_id || false, x_name: l.x_name, x_qty: l.x_qty, x_price_unit: l.x_price_unit, x_discount: l.x_discount, x_tax_rate: l.x_tax_rate, x_price_include: l.x_tax_price_include || false, x_company_id: r.x_company_id });\n  }\n  env.model('x_sale_order').write([r.id], { x_invoice_id: iid });\n}"
         }
       }
     },
@@ -3525,6 +3566,19 @@
           "model_name": "x_sale_invoice",
           "type": "transition",
           "transition": "post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_invoice_cancel",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_sales.invoice_cancel",
+          "name": "Cancel Invoice",
+          "model_name": "x_sale_invoice",
+          "type": "transition",
+          "transition": "cancel"
         }
       }
     },
@@ -3547,7 +3601,7 @@
           "name": "Create Invoice",
           "model_name": "x_sale_order",
           "action": "th_sales.create_invoice",
-          "guard": "x_state == 'sale' and not x_invoice_id"
+          "guard": "x_state == 'sale' and not ('draft' in x_invoice_ids.mapped('x_state')) and not ('posted' in x_invoice_ids.mapped('x_state'))"
         }
       }
     },
@@ -3571,6 +3625,18 @@
           "name": "Post Invoice",
           "model_name": "x_sale_invoice",
           "action": "th_sales.invoice_post",
+          "guard": "x_state == 'draft'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_invoice_cancel",
+        "model": "ir.button",
+        "values": {
+          "name": "Cancel Invoice",
+          "model_name": "x_sale_invoice",
+          "action": "th_sales.invoice_cancel",
           "guard": "x_state == 'draft'"
         }
       }
