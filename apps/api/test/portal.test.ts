@@ -148,6 +148,8 @@ describe('single-record portal links', () => {
     const readOnly = await share();
     expect(readOnly.status).toBe(201);
     expect((await post('portal/act', { values: { email: 'x@example.test' } }, readOnly.body.token as string)).status).toBe(404);
+    expect((await post('portal/act', { values: { email: 'x@example.test' } }, 'nxp1.alpha.not-a-valid-token')).status).toBe(404);
+    expect((await post('portal/act', { values: { email: 'x@example.test' } })).status).toBe(404);
 
     // Reject relational/non-portable writableFields and mismatched actionKey at issue time
     expect((await share({ writableFields: ['company_id'] })).status).toBe(422);
@@ -161,6 +163,44 @@ describe('single-record portal links', () => {
     const ok = await post('portal/act', { values: { email: 'updated@example.test' } }, token);
     expect(ok.status).toBe(200);
     expect((ok.body.values as Record<string, unknown>).email).toBe('updated@example.test');
+
+    // Single-use: reusing the token for act or read must return 404
+    const reuse = await post('portal/act', { values: { email: 'again@example.test' } }, token);
+    expect(reuse.status).toBe(404);
+    expect((await publicRead(token)).status).toBe(404);
+  });
+
+  it('returns 404 on deleted record and never leaks internal errors on portal/act', async () => {
+    const root = (await engine.tenant('alpha')).env({ uid: 1 });
+    const [tempPartnerId] = (await root.model('res.partner').create({
+      name: 'Temp Portal Contact', email: 'temp@example.test',
+    })).ids;
+    const issued = await share({ recordId: tempPartnerId, writableFields: ['email'] });
+    expect(issued.status).toBe(201);
+    const token = issued.body.token as string;
+
+    await root.model('res.partner').browse(tempPartnerId!).unlink();
+    const deletedAct = await post('portal/act', { values: { email: 'gone@example.test' } }, token);
+    expect(deletedAct.status).toBe(404);
+    expect(JSON.stringify(deletedAct.body)).not.toContain('res.partner');
+
+    // Internal/script errors during portal/act must not leak internal messages
+    await root.model('ir.actions.server').create({
+      key: 'test.portal_boom',
+      name: 'Portal Boom',
+      model_name: 'res.partner',
+      type: 'script',
+      code: "throw new Error('SECRET_INTERNAL_SQL_LEAK');",
+    });
+    const boomLink = await share({ actionKey: 'test.portal_boom' });
+    expect(boomLink.status).toBe(201);
+    const boomToken = boomLink.body.token as string;
+    const boomAct = await post('portal/act', {}, boomToken);
+    expect(boomAct.status).toBe(500);
+    expect(JSON.stringify(boomAct.body)).not.toContain('SECRET_INTERNAL_SQL_LEAK');
+
+    // Rolled-back act must not consume the token
+    expect((await publicRead(boomToken)).status).toBe(200);
   });
 
   it('migrates an existing old-schema nx_portal_token table on read and issue', async () => {

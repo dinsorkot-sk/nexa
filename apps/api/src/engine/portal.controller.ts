@@ -1,7 +1,9 @@
 import {
-  Body, Controller, Header, Headers, HttpCode, Inject, NotFoundException, Post, UnauthorizedException,
+  Body, Controller, Header, Headers, HttpCode, HttpException, Inject, InternalServerErrorException, NotFoundException, Post, UnauthorizedException,
 } from '@nestjs/common';
-import { AccessError, MailThreadService, MissingRecordError, ServerActionService, ValidationError, userSecurity } from '@nexa/engine';
+import {
+  AccessError, MailThreadService, MissingRecordError, ServerActionService, UserError, ValidationError, userSecurity,
+} from '@nexa/engine';
 import { z } from 'zod';
 import { AuthService } from './auth.service';
 import { EngineService } from './engine.service';
@@ -111,15 +113,38 @@ export class PortalController {
     }
     const env = await this.engine.env(tenant, link.issuerUid);
     return env.transaction(async (tx) => {
-      await this.document(tenant, link.issuerUid, link);
-      if (Object.keys(writeValues).length > 0) {
-        await tx.model(link.model).browse(link.recordId).write(writeValues);
+      try {
+        await this.document(tenant, link.issuerUid, link);
+      } catch (error) {
+        if (error instanceof AccessError || error instanceof MissingRecordError || error instanceof ValidationError) {
+          throw new NotFoundException('Portal link unavailable');
+        }
+        throw error;
       }
-      if (link.actionKey) {
-        await new ServerActionService(tx).run(link.actionKey, { model: link.model, ids: [link.recordId] });
+      try {
+        if (!(await store.consume(link.id))) {
+          throw new NotFoundException('Portal link unavailable');
+        }
+        if (Object.keys(writeValues).length > 0) {
+          await tx.model(link.model).browse(link.recordId).write(writeValues);
+        }
+        if (link.actionKey) {
+          await new ServerActionService(tx).run(link.actionKey, { model: link.model, ids: [link.recordId] });
+        }
+        const { values, messages } = await this.document(tenant, link.issuerUid, link);
+        return { model: link.model, id: link.recordId, values, messages };
+      } catch (error) {
+        if (error instanceof HttpException) {
+          throw error;
+        }
+        if (error instanceof UserError && !/^Server action '[^']+' failed/.test(error.message)) {
+          throw error;
+        }
+        if (error instanceof AccessError || error instanceof MissingRecordError) {
+          throw new NotFoundException('Portal link unavailable');
+        }
+        throw new InternalServerErrorException('Portal action failed');
       }
-      const { values, messages } = await this.document(tenant, link.issuerUid, link);
-      return { model: link.model, id: link.recordId, values, messages };
     });
   }
 
