@@ -1,6 +1,6 @@
 {
   "name": "th_purchasing",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "freshFrom": "1.3.0",
   "title": "Thailand Purchasing",
   "description": "Thai SME purchasing management: purchase orders, order lines, VAT 7% totals, PO sequences, role-based access, and receipt/bill bridges to inventory, GR/IR and price variance.",
