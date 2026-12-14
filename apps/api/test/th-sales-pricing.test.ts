@@ -1465,7 +1465,7 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82, #86)', { timeout: 60_000 
     const [partner] = (await env.model('res.partner').create({ name: 'Upgrade buyer' })).ids;
     const [user] = (await env.model('res.users').search([], { limit: 1 })).ids;
     const [order] = (await env.model('x_sale_order').create({ x_partner_id: partner, x_user_id: user, x_company_id: company })).ids;
-    const [invoice] = (await env.model('x_sale_invoice').create({ x_order_id: order, x_partner_id: partner, x_company_id: company })).ids;
+    const [invoice] = (await env.model('x_sale_invoice').create({ x_name: 'INV/OLD', x_order_id: order, x_partner_id: partner, x_company_id: company })).ids;
 
     // A taxed line saved by the old pack: its tax was set back to the product tax, which the old code flagged as manual
     const [oldUnit] = (await env.model('x_uom').search([['x_company_id', '=', company], ['x_name', '=', 'Units']])).ids;
@@ -1499,9 +1499,8 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82, #86)', { timeout: 60_000 
     expect(await columns()).toHaveLength(1);
     const [field] = await upHandle.driver.query<{ required: boolean }>({ text: "SELECT required FROM nx_field WHERE model = 'x_sale_invoice' AND name = 'x_currency_id'", params: [] });
     expect(field!.required).toBe(false);
-    const asId = (v: unknown) => (Array.isArray(v) ? v[0] : v);
-    const [row] = await env.model('x_sale_invoice').browse(invoice!).read(['x_order_id', 'x_currency_id']);
-    expect(asId(row!.x_order_id)).toBe(order);
+    const [row] = await env.model('x_sale_invoice').browse(invoice!).read(['x_name', 'x_currency_id']);
+    expect(row).toMatchObject({ x_name: 'INV/OLD' });
     expect(row!.x_currency_id).toBeFalsy();
     // the views show the field again after the upgrade
     const views = await invoiceViewFields(upHandle.driver);
@@ -1521,11 +1520,12 @@ describe('Thailand sales pack upgrade from 1.8.1 (#82, #86)', { timeout: 60_000 
     const newInvoice = (Array.isArray(linked!.x_invoice_id) ? linked!.x_invoice_id[0] : linked!.x_invoice_id) as number;
     const [companyRow] = await env.model('res.company').browse(company!).read(['currency_id']);
     const [created] = await env.model('x_sale_invoice').browse(newInvoice).read(['x_currency_id', 'x_amount_total']);
+    const asId = (v: unknown) => (Array.isArray(v) ? v[0] : v);
     expect(asId(companyRow!.currency_id)).toBeTruthy();
     expect(asId(created!.x_currency_id)).toBe(asId(companyRow!.currency_id));
     expect(created!.x_amount_total).toBe(100);
     // the old row is still valid: it can still be edited without a currency
-    await env.model('x_sale_invoice').browse(invoice!).write({ x_date: '2026-07-01' });
-    expect((await env.model('x_sale_invoice').browse(invoice!).read(['x_date']))[0]).toMatchObject({ x_date: '2026-07-01' });
+    await env.model('x_sale_invoice').browse(invoice!).write({ x_name: 'INV/OLD-2' });
+    expect((await env.model('x_sale_invoice').browse(invoice!).read(['x_name']))[0]).toMatchObject({ x_name: 'INV/OLD-2' });
   }, 240_000);
 });

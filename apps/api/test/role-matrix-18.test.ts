@@ -72,7 +72,7 @@ describe('Issue #18 role matrix', { timeout: 300_000 }, () => {
       x_currency_id: currencyId, x_company_id: companyId,
     })).ids;
     [saleInvoiceId] = (await su.model('x_sale_invoice').create({
-      x_order_id: orderId, x_partner_id: partnerId,
+      x_name: 'INV-18-1', x_order_id: orderId, x_partner_id: partnerId,
       x_currency_id: currencyId, x_company_id: companyId,
     })).ids;
 
