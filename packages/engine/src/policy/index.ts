@@ -10,6 +10,10 @@ export {
   DateLockError, checkDateLockRecords, compileDateLock, dateLockAccess, dateLockModels,
   type DateLock, type DateLockOp, type DateLockRow,
 } from './datelock.js';
+export {
+  FieldLockError, checkFieldLockRecords, checkFieldLocks, compileFieldLock, fieldLockAccess, fieldLockModels,
+  type FieldLock, type FieldLockRow,
+} from './fieldlock.js';
 export { LifecycleError, policyGuards } from './guards.js';
 export {
   PolicyIndex, buildIndex, compileLifecycle, policyIndex,

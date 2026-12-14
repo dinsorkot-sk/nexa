@@ -4,7 +4,7 @@ import {
   checkDefaults, checkSequenceRanges, checkSequences,
 } from '../services/config.js';
 import { checkAccessRecords, checkRuleRecords } from '../security/records.js';
-import { checkLifecycleRecords, dateLockAccess, dateLockModels } from '../policy/index.js';
+import { checkLifecycleRecords, dateLockAccess, dateLockModels, fieldLockAccess, fieldLockModels } from '../policy/index.js';
 import { transitionModels, transitionAccess } from '../policy/transition.js';
 import { matchModels, matchAccess } from '../policy/matching.js';
 import { webhookModels, webhookAccess } from '../services/webhook.js';
@@ -21,6 +21,7 @@ export const configModels: ModelDef[] = [
   ...transitionModels,
   ...matchModels,
   ...dateLockModels,
+  ...fieldLockModels,
   ...webhookModels,
   {
     name: 'ir.sequence', origin: 'module', module: 'base', order: 'code asc, id asc', description: 'Sequence',
@@ -235,6 +236,7 @@ export const configAccess: AccessRule[] = [
   ...transitionAccess,
   ...matchAccess,
   ...dateLockAccess,
+  ...fieldLockAccess,
   ...webhookAccess,
   { model: 'ir.sequence', group: SYSTEM, perms: all },
   { model: 'ir.sequence.date_range', group: SYSTEM, perms: all },
