@@ -964,8 +964,14 @@ export class RecordsetImpl implements Recordset {
       for (const [k, v] of Object.entries(res)) {
         const output = this.field(k);
         if (expressionHandler) {
-          if (output.readonly || isComputed(output)) throw new ValidationError(`Onchange cannot update read-only field '${this.model}.${k}'`);
-          await this.checkFieldWrite([k]);
+          if (isComputed(output)) {
+            // Computed fields are read-only on save, but onchange may return preview values for readable fields.
+            const hidden = await hiddenFields(this.env, this.model);
+            if (hidden.has(k)) throw new AccessError(`Field '${this.model}.${k}' is restricted`);
+          } else {
+            if (output.readonly) throw new ValidationError(`Onchange cannot update read-only field '${this.model}.${k}'`);
+            await this.checkFieldWrite([k]);
+          }
         }
         if (Object.is(draft[k], v)) continue;
         draft[k] = patch[k] = v;

@@ -189,6 +189,12 @@ const sections: ManualSection[] = [
         route: '/studio/marketplace',
         routeLabel: 'เปิด Marketplace',
       },
+      {
+        title: 'สร้างโมดูลและ Starter Pack ของคุณเอง (Developer Guide)',
+        detail: 'เรียนรู้วิธีสร้างโมดูลทั้งแบบ No-Code Studio, Data-Only Starter Pack (apps/api/packs/*.json) และ TypeScript ModuleManifest (expressionHelpers, callableMethods, run_as, lifecycle, portal)',
+        route: '/docs/build-module',
+        routeLabel: 'อ่านคู่มือสร้างโมดูล',
+      },
     ],
   },
   {
@@ -296,6 +302,13 @@ async function copyCommand(code: string) {
               to="/app"
               icon="i-lucide-layout-dashboard"
               color="primary"
+            />
+            <UButton
+              label="Build a Module"
+              to="/docs/build-module"
+              icon="i-lucide-blocks"
+              color="neutral"
+              variant="outline"
             />
             <UButton
               :label="t('docs.createWorkspace')"
