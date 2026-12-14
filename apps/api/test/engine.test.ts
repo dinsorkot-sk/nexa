@@ -242,6 +242,22 @@ describe('no-code Studio', () => {
       status: 422, body: { error: { message: 'Quantity must be positive' } },
     });
     expect(await read()).toEqual({ status: 200, body: { records: [{ id, x_qty: 4, x_double: 8 }] } });
+    expect((await post('/api/studio/expressions', admin, {
+      model,
+      onchange: { x_qty: '[["x_note", "qty=" + record.x_qty], ["x_double", record.x_qty * 2]]' },
+    })).status).toBe(200);
+    expect(await post(`/api/model/${model}/onchange`, admin, { field: 'x_qty', values: { x_qty: 5 } })).toEqual({
+      status: 200, body: { value: { x_note: 'qty=5', x_double: 10 } },
+    });
+    expect(await read()).toEqual({ status: 200, body: { records: [{ id, x_qty: 4, x_double: 8 }] } });
+    expect((await post('/api/studio/field', admin, { model, name: 'x_locked', type: 'char', readonly: true })).status).toBe(200);
+    expect((await post('/api/studio/expressions', admin, {
+      model,
+      onchange: { x_note: '[["x_locked", record.x_note]]' },
+    })).status).toBe(200);
+    expect(await post(`/api/model/${model}/onchange`, admin, { field: 'x_note', values: { x_note: 'abc' } })).toMatchObject({
+      status: 422, body: { error: { message: `Onchange cannot update read-only field '${model}.x_locked'` } },
+    });
     expect((await post('/api/studio/field', admin, {
       model, name: 'x_invalid', type: 'integer', defaultExpr: '2 +',
     })).status).toBe(422);
