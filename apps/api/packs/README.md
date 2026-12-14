@@ -73,6 +73,7 @@ an old 1.1/1.2 dev tenant duplicates the UoM/tax seeds, so **recreate dev tenant
     { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
+    { "update": { "model": "x_order", "domain": [["x_company_id", "=", false]], "values": { "x_company_id": { "$param": "company" } } } }, // data backfill: every matching record (archived included); no match is a no-op
     { "menu":   { "id": "orders", "name": "Orders", "model": "x_order", "sequence": 20, "groups": ["my_sales.seller"] } },  // nx_menu row, plus a window action when model is given
     { "view":   { "id": "order_list", "model": "x_order", "type": "list", "arch": { "tag": "list", "children": [] } } }
   ]

@@ -195,7 +195,9 @@ const step = z.union([
   z.strictObject({ record: recordStep }),
   z.strictObject({ menu: menuStep }),
   z.strictObject({ view: viewStep }),
-  z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown(), values: z.record(z.string(), z.unknown()) }) }),
+  // `target` updates one record; `domain` instead updates every matching record (archived ones included), for data
+  // backfills on upgrade. A domain update that matches nothing is a no-op.
+  z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown().optional(), domain: z.array(z.unknown()).max(20).optional(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
 const requiredPack = z.union([
   z.string().regex(PACK_NAME),
@@ -652,6 +654,16 @@ export class PacksService {
         } else {
           const e = await current();
           const outcome = await e.transaction(async (tx) => {
+            if (s.update.domain) {
+              const domain = await resolve(tx, s.update.domain, `${where} domain`) as Domain;
+              const values = await resolve(tx, s.update.values, where) as Record<string, unknown>;
+              const model = tx.withContext({ activeTest: false }).model(s.update.model);
+              const rows = await model.searchRead(domain, Object.keys(values));
+              const stale = rows.filter((row) => !Object.entries(values).every(([k, v]) => Object.hasOwn(row, k) && sameJson(row[k], v)));
+              if (!stale.length) return 'unchanged';
+              await model.browse(stale.map((row) => Number(row.id))).write(values);
+              return 'updated';
+            }
             const target = await resolve(tx, s.update.target, `${where} target`);
             if (typeof target !== 'number') throw new ValidationError(`${where}: update target must resolve to a record id`);
             const values = await resolve(tx, s.update.values, where) as Record<string, unknown>;
@@ -829,7 +841,10 @@ export class PacksService {
           plannedRecords.add(key);
         } else if ('update' in step) {
           const meta = packModel(registry, step.update.model, where);
-          if (typeof await resolve(step.update.target, `${where} target`) !== 'number') throw new ValidationError('Update target must resolve to a record id');
+          if (step.update.domain) {
+            if (step.update.target !== undefined) throw new ValidationError(`${where}: an update has either a target or a domain, not both`);
+            assertDomain(registry, step.update.model, await resolve(step.update.domain, `${where} domain`) as unknown[], where);
+          } else if (typeof await resolve(step.update.target, `${where} target`) !== 'number') throw new ValidationError('Update target must resolve to a record id');
           checkReplayValues(registry, meta, await resolve(step.update.values, where) as Record<string, unknown>);
           if (step.update.model === 'res.groups' && typeof step.update.values.code === 'string') availableGroups.add(step.update.values.code);
         } else if ('menu' in step) {

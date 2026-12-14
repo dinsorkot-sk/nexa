@@ -205,7 +205,9 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     });
     const [doneAct] = await crmUserA.model('x_crm_activity').browse(actId!).read(['x_state', 'x_done_date']);
     expect(doneAct?.x_state).toBe('done');
-    expect(doneAct?.x_done_date).toBeTruthy();
+    // the `set` effect evaluates the NX-Expr `today` to a date (not the literal string 'today')
+    expect(String(doneAct?.x_done_date)).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(String(doneAct?.x_done_date)).not.toBe('today');
 
     await expect(crmUserA.model('x_crm_activity').browse(actId!).write({ x_summary: 'Tampered' }))
       .rejects.toThrow(/lock|frozen|read-only/i);
@@ -387,13 +389,13 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
       x_company_id: companyA,
     })).ids;
 
-    // 60-L1: CRM-only user cannot write x_quotation_id directly (writeGroups)
+    // 60-L1: CRM-only user cannot write x_quotation_id directly (rule_lead_quotation_crm record rule)
     const [foreignOrderId] = (await salesOtherUserA.model('x_sale_order').create({
       x_partner_id: partnerId,
       x_company_id: companyA,
     })).ids;
     await expect(crmUserA.model('x_crm_lead').browse(leadId!).write({ x_quotation_id: foreignOrderId }))
-      .rejects.toThrow(/read-only for you/i);
+      .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
 
     // 60-L1: valid_quotation_link rejects mismatched customer on x_quotation_id
     const [otherPartnerId] = (await su.model('res.partner').create({ name: 'Other Customer' })).ids;
@@ -421,14 +423,16 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
       action: 'th_crm.create_quotation',
     })).rejects.toThrow(/This operation is not allowed for record/i);
 
-    // 60-L3: x_crm_activity.x_company_id is required when explicitly cleared
-    await expect(crmUserA.model('x_crm_activity').create({
+    // 60-L3: x_crm_activity.x_company_id is required when explicitly cleared (company_required constraint;
+    // the field definition stays optional so upgraded tenants keep applying the pack)
+    await expect(su.model('x_crm_activity').create({
       x_lead_id: leadId,
       x_summary: 'No company activity',
       x_activity_type: 'todo',
       x_date_deadline: '2026-12-15',
+      x_user_id: false,
       x_company_id: false,
-    })).rejects.toThrow(/Field 'Company' is required/);
+    })).rejects.toThrow(/Activity company is required/);
 
     // 60-L4: deleting a lead with only planned activities cascades cleanly
     const [plannedActId] = (await crmUserA.model('x_crm_activity').create({
