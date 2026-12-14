@@ -54,6 +54,7 @@ beforeAll(async () => {
   })).ids;
   await writeModuleSecurity(tenant.driver, 'base', [
     ...configAccess,
+    // ir.button.group_ids links require read on res.groups (many2many link visibility), independent of the importer's code lookup
     { model: 'res.groups', group: 'base.group_system', perms: { read: true, write: false, create: false, unlink: false } },
     { model: 'cfga.order', group: 'base.group_user', perms: all },
   ], configRules);
@@ -348,5 +349,19 @@ describe('ir.actions.server records', () => {
     expect(await importServiceConfigRecords(admin)).toBeGreaterThanOrEqual(1);
     const [imported] = await admin.model('ir.button').searchRead([['model_name', '=', 'cfga.order'], ['action', '=', 'cfga.svc_grouped']], ['group_ids']);
     expect(imported?.group_ids).toEqual([systemGroupId]);
+
+    // An unresolvable group code must not import an empty/narrowed set (which would reopen the button)
+    await admin.model('ir.actions.server').create({
+      key: 'cfga.svc_ghost', type: 'update_record', model_name: 'cfga.order', values_json: JSON.stringify({ note: "'ghost'" }),
+    });
+    await new ButtonService(root).define({ model: 'cfga.order', action: 'cfga.svc_ghost', groups: ['base.group_system', 'cfga.no_such_group'] });
+    await expect(importServiceConfigRecords(admin)).rejects.toThrow(/unknown groups: cfga\.no_such_group/);
+    expect(await admin.model('ir.button').search([['action', '=', 'cfga.svc_ghost']])).toHaveLength(0);
+    const [ghost] = await tenant.driver.query<{ groups: string[] }>({
+      text: `SELECT groups FROM nx_button WHERE model=$1 AND ref=$2`, params: ['cfga.order', 'cfga.svc_ghost'],
+    });
+    expect(ghost?.groups).toEqual(['base.group_system', 'cfga.no_such_group']);
+    await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.svc_ghost' }))
+      .rejects.toBeInstanceOf(AccessError);
   });
 });

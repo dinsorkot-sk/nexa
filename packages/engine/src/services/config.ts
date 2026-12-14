@@ -571,9 +571,20 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
         AND (CASE WHEN b.kind = 'action' THEN r.action ELSE r.method END) = b.ref) ORDER BY id`, params: [],
     });
     for (const button of buttons) {
-      const groupIds = button.groups?.length
-        ? (await env.model('res.groups').search([['code', 'in', button.groups]])).ids as number[]
-        : [];
+      // Resolve group codes as superuser: the caller may lack read access on res.groups. Never import a
+      // narrowed set — the ir.button constraint re-defines nx_button from group_ids, so a partial match
+      // would silently widen (or fully open) a restricted button.
+      let groupIds: number[] = [];
+      if (button.groups?.length) {
+        const found = await env.sudo().withContext({ activeTest: false }).model('res.groups')
+          .searchRead([['code', 'in', button.groups]], ['code']);
+        const codes = new Set(found.map((g) => g.code as string));
+        const missing = button.groups.filter((code) => !codes.has(code));
+        if (missing.length) {
+          throw new ValidationError(`Button '${button.model}.${button.ref}' refers to unknown groups: ${missing.join(', ')}`);
+        }
+        groupIds = found.map((g) => g.id as number);
+      }
       await env.model('ir.button').create({
         name: button.ref, model_name: button.model, guard: button.guard, lock_records: button.lock_records,
         ...(button.kind === 'action' ? { action: button.ref } : { method: button.ref }),
