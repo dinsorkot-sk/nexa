@@ -577,7 +577,7 @@
     {
       "update": {
         "model": "x_crm_activity",
-        "domain": [["x_company_id", "=", false], ["x_state", "not in", ["done", "cancelled"]]],
+        "domain": [["x_company_id", "=", false], ["x_state", "not in", ["done", "cancelled"]], ["x_lead_id.x_company_id", "=", { "$param": "company" }]],
         "values": { "x_company_id": { "$param": "company" } }
       }
     },
