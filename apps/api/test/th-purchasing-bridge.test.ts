@@ -879,4 +879,23 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     const [vcnDone] = await buyerEnv.model('x_purchase_bill').browse(vcnId).read(['x_state']);
     expect(vcnDone?.x_state).toBe('posted');
   });
+
+  it('rejects a vendor credit request whose return transfer belongs to another company', async () => {
+    const [otherCo] = (await su.model('res.company').create({ name: 'VCN Other Company' })).ids as [number];
+    const [srcLoc] = (await sys().model('x_stock_location').create({ x_name: 'Other WH', x_usage: 'internal', x_company_id: otherCo })).ids as [number];
+    const [dstLoc] = (await sys().model('x_stock_location').create({ x_name: 'Other Vendors', x_usage: 'supplier', x_company_id: otherCo })).ids as [number];
+    const [otherPick] = (await sys().model('x_stock_picking').create({
+      x_name: 'RET/OTHER-CO',
+      x_location_id: srcLoc,
+      x_location_dest_id: dstLoc,
+      x_picking_type: 'return_out',
+      x_company_id: otherCo,
+    })).ids as [number];
+    await expect(invEnv.model('x_purchase_credit_request').create({ x_picking_id: otherPick, x_company_id: companyId }))
+      .rejects.toThrow(/different company/i);
+    // The request's own company must be one the caller may use (record rule)
+    await expect(invEnv.model('x_purchase_credit_request').create({ x_picking_id: otherPick, x_company_id: otherCo }))
+      .rejects.toThrow();
+    expect(await sys().model('x_purchase_bill').search([['x_company_id', '=', otherCo], ['x_bill_type', '=', 'in_refund']])).toHaveLength(0);
+  });
 });
