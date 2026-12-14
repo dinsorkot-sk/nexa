@@ -8,6 +8,8 @@ import { assertStudioTarget, createStudioField, createStudioModel, modelName, st
 
 /** Built-in starter packs shipped with the API (apps/api/packs/*.json). */
 const PACK_DIR = join(__dirname, '..', '..', 'packs');
+/** Business modules removed in the generic-engine merge; tenants with them are unsupported for pack migration. */
+const REMOVED_LEGACY_MODULES = new Set(['uom', 'product', 'account_core', 'sales_core']);
 const PACK_NAME = /^[a-z][a-z0-9_]{0,40}$/;
 const COMPANY_SUFFIX = /_c[0-9]+$/;
 const RECORD_ID = /^[a-z0-9][a-z0-9_]{0,150}$/;
@@ -869,7 +871,17 @@ export class PacksService {
   }
 
   private async checkModules(handle: TenantHandle, pack: StarterPack): Promise<void> {
-    const installed = new Set((await ModuleService.for(handle).list()).filter((m) => m.state !== 'uninstalled').map((m) => m.name));
+    const svc = ModuleService.for(handle);
+    const legacy = svc.warnings
+      .filter((w) => w.kind === 'orphan_module' && w.module && REMOVED_LEGACY_MODULES.has(w.module))
+      .map((w) => w.module!);
+    if (legacy.length) {
+      throw new ValidationError(
+        `ไม่รองรับการติดตั้ง pack '${pack.name}' บน tenant ที่มีโมดูลเก่าที่ถูกถอดออกแล้ว (${legacy.join(', ')}): กรุณาสร้าง tenant ใหม่ / ` +
+        `Tenant has removed legacy modules (${legacy.join(', ')}) and cannot be migrated to starter packs; create a new tenant`,
+      );
+    }
+    const installed = new Set((await svc.list()).filter((m) => m.state !== 'uninstalled').map((m) => m.name));
     const missing = pack.modules.filter((m) => !installed.has(m));
     if (missing.length) throw new ValidationError(`Starter pack '${pack.name}' needs the modules: ${missing.join(', ')}`);
   }

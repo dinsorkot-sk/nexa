@@ -103,6 +103,18 @@ export class PortalTokenStore {
     return rows.length > 0;
   }
 
+  /** Marks a portal token as used inside the active transaction; returns false if already used, revoked, or expired. */
+  async consume(id: number): Promise<boolean> {
+    if (!Number.isSafeInteger(id) || id <= 0) return false;
+    if (!await this.ensureTable(false)) return false;
+    const rows = await this.db.query<{ id: number }>({
+      text: `UPDATE nx_portal_token SET revoked_at = now()
+        WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING id`,
+      params: [id],
+    });
+    return rows.length > 0;
+  }
+
   private async ensureTable(createIfMissing: boolean): Promise<boolean> {
     const known = PortalTokenStore.initialized.get(this.db);
     if (known) {
