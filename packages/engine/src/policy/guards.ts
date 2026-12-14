@@ -9,6 +9,7 @@ import {
   readLockRows, snapshotPeriodScopes,
   type DateLock, type LockSubject,
 } from './datelock.js';
+import { checkFieldLocks } from './fieldlock.js';
 import { takeWriteToken, type TokenGrant } from './token.js';
 
 /*
@@ -642,6 +643,7 @@ export const policyGuards = {
     await checkExistingDates(env, model, ids, periodLocks, vals);
     refusal?.assert(grant);
     await checkExistingDates(env, model, ids, entry.dateLocks.filter((lock) => !lock.period), vals);
+    await checkFieldLocks(env, model, ids, vals, entry.fieldLocks);
     await checkDependents();
     // The proposed values were checked above. Recheck after coercion and rounding
     // when a write may change a conditional lock's inputs.
@@ -653,7 +655,7 @@ export const policyGuards = {
   },
 
   async beforeUnlink(env, model, ids) {
-    if (model === 'ir.lifecycle' || model === 'ir.date.lock') {
+    if (model === 'ir.lifecycle' || model === 'ir.date.lock' || model === 'ir.field.lock') {
       await assertSystem(env);
       markPolicyDirty(env);
       return;
@@ -704,7 +706,7 @@ async function checkPeriodOwnerUnlink(env: EnvImpl, model: string, ids: readonly
 /** Run after unlink automations so their changes are considered before the FK acts. */
 export async function checkPeriodDeleteEffects(env: EnvImpl, model: string, ids: readonly number[]): Promise<PeriodDependents> {
   const dependents = periodDependents();
-  if (model === 'ir.lifecycle' || model === 'ir.date.lock') return dependents;
+  if (model === 'ir.lifecycle' || model === 'ir.date.lock' || model === 'ir.field.lock') return dependents;
   const index = await policyIndex(env);
   const entry = index.get(model);
   if (entry?.broken) throw new LifecycleError(entry.broken);

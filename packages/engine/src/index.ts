@@ -63,3 +63,4 @@ export { registerCallableMethod, isCallableMethod, MAX_ACTION_LINES, type Server
 export { TransitionService, transitionModels, transitionAccess, type TransitionResult } from './policy/transition.js';
 
 export { MatchService, matchModels, matchAccess, type MatchResult } from './policy/matching.js';
+export { FieldLockError } from './policy/fieldlock.js';
