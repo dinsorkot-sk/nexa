@@ -928,6 +928,8 @@
           "model_name": "x_move",
           "trigger": "on_create_or_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "posted"]] },
+          "run_as": "system",
+          "elevated_models": "[\"x_move\",\"x_fiscal_year\"]",
           "action": "th_accounting.move_closed_fiscal_year_check"
         }
       }
