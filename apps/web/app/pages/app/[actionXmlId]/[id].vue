@@ -57,6 +57,7 @@ const { tenant } = useTenantResolver();
 const { formatDate } = useFormatters();
 const { t } = useI18n();
 const { setArchived } = useArchive();
+const { canCancelPostedInvoice, canViewPaymentDetails } = useStaffRole();
 
 const actionXmlId = computed(() => String(route.params.actionXmlId || ''));
 const rawId = computed(() => String(route.params.id || ''));
@@ -73,6 +74,7 @@ const printing = ref(false);
 const buttonRunning = ref<string | null>(null);
 const loadError = ref<string | null>(null);
 const formError = ref<string | null>(null);
+const permissionDenied = ref(false);
 
 const actionMeta = ref<ActionResponse | null>(null);
 const modelName = computed(() => actionMeta.value?.model || '');
@@ -104,6 +106,19 @@ const archiveButton = computed(() => archiveButtonState({
 // Workflow confirmation modal
 const confirmModalOpen = ref(false);
 const pendingButton = ref<ButtonInfo | null>(null);
+
+// Accounting Manager: cancel posted invoice via credit note
+const cancelPostedModalOpen = ref(false);
+const cancelReason = ref('');
+const cancelReasonError = ref<string | null>(null);
+const cancellingPosted = ref(false);
+const showCancelPostedInvoice = computed(() =>
+  !isNew.value
+  && !loading.value
+  && !loadError.value
+  && !permissionDenied.value
+  && isPostedInvoiceCancellable(modelName.value, formValues.value, auth.me.value?.groups),
+);
 
 useSeoMeta({
   title: () => {
@@ -271,6 +286,7 @@ async function loadForm(): Promise<void> {
   loading.value = true;
   loadError.value = null;
   formError.value = null;
+  permissionDenied.value = false;
   o2mCommands.value = {};
   formDirty.value = false;
 
@@ -298,9 +314,19 @@ async function loadForm(): Promise<void> {
         `/model/${action.model}/default_get`,
         { fields: archFieldNames },
       );
+      const contextDefaults = (
+        action.context
+        && typeof action.context.defaults === 'object'
+        && action.context.defaults !== null
+        && !Array.isArray(action.context.defaults)
+      )
+        ? (action.context.defaults as Record<string, unknown>)
+        : {};
       const initial: Record<string, unknown> = {};
       for (const f of archFieldNames) {
-        initial[f] = defRes.values?.[f] ?? (merged[f]?.type === 'boolean' ? false : null);
+        initial[f] = defRes.values?.[f]
+          ?? contextDefaults[f]
+          ?? (merged[f]?.type === 'boolean' ? false : null);
       }
       formValues.value = initial;
       buttons.value = [];
@@ -323,7 +349,12 @@ async function loadForm(): Promise<void> {
       formValues.value = { ...rec };
     }
   } catch (err: unknown) {
-    loadError.value = err instanceof Error ? err.message : 'Unable to load form.';
+    if (isPermissionDeniedError(err)) {
+      permissionDenied.value = true;
+      loadError.value = null;
+    } else {
+      loadError.value = err instanceof Error ? err.message : 'Unable to load form.';
+    }
   } finally {
     loading.value = false;
   }
@@ -397,9 +428,15 @@ function buttonKey(btn: ButtonInfo): string {
   return btn.action || btn.method || btn.name || 'btn';
 }
 
+function buttonDisplayLabel(btn: ButtonInfo | null): string {
+  if (!btn) return '';
+  const key = staffButtonLabelKey(btn.action || btn.method);
+  if (key) return t(key as Parameters<typeof t>[0]);
+  return btn.name || buttonKey(btn);
+}
+
 function isDestructiveButton(btn: ButtonInfo): boolean {
-  const text = `${btn.name || ''} ${btn.action || ''} ${btn.method || ''}`.toLowerCase();
-  return /(post|cancel|reverse|confirm|delete|unlink|lock|close|done|void|reject)/.test(text);
+  return requiresConfirmationButton(btn);
 }
 
 function onButtonClick(btn: ButtonInfo): void {
@@ -414,6 +451,7 @@ function onButtonClick(btn: ButtonInfo): void {
 async function executeButton(btn: ButtonInfo): Promise<void> {
   if (!modelName.value || numericId.value === null) return;
   const key = buttonKey(btn);
+  const label = buttonDisplayLabel(btn);
   buttonRunning.value = key;
   formError.value = null;
   confirmModalOpen.value = false;
@@ -424,12 +462,46 @@ async function executeButton(btn: ButtonInfo): Promise<void> {
       ids: [numericId.value],
       ...(btn.action ? { action: btn.action } : { method: btn.method }),
     });
-    toast.add({ title: `${btn.name || key} completed`, color: 'success' });
+    toast.add({ title: t('staff.actionCompleted', { action: label }), color: 'success' });
     await loadForm();
   } catch (err: unknown) {
     formError.value = err instanceof Error ? err.message : 'Action failed.';
   } finally {
     buttonRunning.value = null;
+  }
+}
+
+function openCancelPostedModal(): void {
+  cancelReason.value = '';
+  cancelReasonError.value = null;
+  cancelPostedModalOpen.value = true;
+}
+
+async function submitCancelPostedInvoice(): Promise<void> {
+  if (!modelName.value || numericId.value === null) return;
+  const trimmed = cancelReason.value.trim();
+  if (!trimmed) {
+    cancelReasonError.value = t('staff.cancelReasonRequired');
+    return;
+  }
+  cancellingPosted.value = true;
+  cancelReasonError.value = null;
+  formError.value = null;
+  try {
+    await api.post(`/model/${modelName.value}/write`, {
+      ids: [numericId.value],
+      values: {
+        x_cancel_reason: trimmed,
+        x_cancel_requested: true,
+      },
+    });
+    cancelPostedModalOpen.value = false;
+    toast.add({ title: t('staff.cancelPostedInvoiceSuccess'), color: 'success' });
+    await loadForm();
+  } catch (err: unknown) {
+    cancelReasonError.value = err instanceof Error ? err.message : 'Unable to cancel posted invoice.';
+  } finally {
+    cancellingPosted.value = false;
   }
 }
 
@@ -487,7 +559,7 @@ async function handlePrintPdf(): Promise<void> {
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <UButton
-          label="Back"
+          :label="t('staff.back')"
           icon="i-lucide-arrow-left"
           color="neutral"
           variant="ghost"
@@ -525,11 +597,11 @@ async function handlePrintPdf(): Promise<void> {
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <template v-if="!isNew && !loading && !loadError">
+        <template v-if="!isNew && !loading && !loadError && !permissionDenied">
           <UButton
             v-for="btn in buttons"
             :key="buttonKey(btn)"
-            :label="btn.name || buttonKey(btn)"
+            :label="buttonDisplayLabel(btn)"
             size="sm"
             color="neutral"
             variant="outline"
@@ -537,6 +609,17 @@ async function handlePrintPdf(): Promise<void> {
             :loading="buttonRunning === buttonKey(btn)"
             :title="buttonState(btn).message"
             @click="onButtonClick(btn)"
+          />
+
+          <UButton
+            v-if="showCancelPostedInvoice"
+            :label="t('staff.cancelPostedInvoiceBtn')"
+            icon="i-lucide-file-x-2"
+            color="error"
+            variant="outline"
+            size="sm"
+            :disabled="buttonRunning !== null || saving"
+            @click="openCancelPostedModal"
           />
 
           <UButton
@@ -553,7 +636,7 @@ async function handlePrintPdf(): Promise<void> {
           />
 
           <UButton
-            label="Print"
+            :label="t('staff.print')"
             icon="i-lucide-printer"
             color="neutral"
             variant="outline"
@@ -564,8 +647,8 @@ async function handlePrintPdf(): Promise<void> {
         </template>
 
         <UButton
-          v-if="!loading && !loadError"
-          :label="isNew ? 'Create' : 'Save'"
+          v-if="!loading && !loadError && !permissionDenied"
+          :label="isNew ? t('staff.create') : t('staff.save')"
           icon="i-lucide-save"
           color="primary"
           size="sm"
@@ -575,17 +658,33 @@ async function handlePrintPdf(): Promise<void> {
       </div>
     </div>
 
+    <UEmpty
+      v-if="permissionDenied"
+      icon="i-lucide-shield-alert"
+      :title="t('staff.permissionDeniedTitle')"
+      :description="t('staff.permissionDeniedDesc')"
+    >
+      <template #actions>
+        <UButton
+          :label="t('staff.backToWorkspace')"
+          icon="i-lucide-arrow-left"
+          color="primary"
+          to="/app"
+        />
+      </template>
+    </UEmpty>
+
     <UAlert
-      v-if="loadError"
+      v-else-if="loadError"
       color="error"
       variant="subtle"
       icon="i-lucide-alert-circle"
-      title="Unable to load record"
+      :title="t('staff.formLoadErrorTitle')"
       :description="loadError"
     >
       <template #actions>
         <UButton
-          label="Retry"
+          :label="t('staff.retry')"
           color="error"
           variant="outline"
           size="xs"
@@ -599,8 +698,16 @@ async function handlePrintPdf(): Promise<void> {
       color="error"
       variant="subtle"
       icon="i-lucide-alert-triangle"
-      title="Validation or action error"
+      :title="t('staff.validationErrorTitle')"
       :description="formError"
+    />
+
+    <UAlert
+      v-if="!loading && !loadError && !permissionDenied && modelName === 'x_sale_invoice' && !canViewPaymentDetails"
+      color="info"
+      variant="subtle"
+      icon="i-lucide-info"
+      :description="t('staff.paymentStatusOnlyNotice')"
     />
 
     <UAlert
@@ -614,11 +721,11 @@ async function handlePrintPdf(): Promise<void> {
 
     <UCard v-if="loading">
       <div class="flex items-center justify-center py-12 text-sm text-muted">
-        Loading form...
+        {{ t('staff.loadingForm') }}
       </div>
     </UCard>
 
-    <template v-else-if="!loadError">
+    <template v-else-if="!loadError && !permissionDenied">
       <UCard>
         <div class="flex flex-col gap-6">
           <div v-for="section in mainSections" :key="section.id" class="flex flex-col gap-3">
@@ -647,7 +754,7 @@ async function handlePrintPdf(): Promise<void> {
                   :field-name="item.name"
                   :field-meta="fieldsMeta[item.name]!"
                   :model-value="formValues[item.name]"
-                  :disabled="Boolean(item.readonly) || item.name === archiveField"
+                  :disabled="Boolean(item.readonly) || item.name === archiveField || (item.name === 'x_cancel_requested' && !canCancelPostedInvoice)"
                   :node-groups="item.groups"
                   @change="handleFieldChange"
                 />
@@ -732,22 +839,63 @@ async function handlePrintPdf(): Promise<void> {
 
     <UModal
       v-model:open="confirmModalOpen"
-      :title="`Confirm ${pendingButton?.name || 'Action'}`"
-      description="This workflow transition may be irreversible. Do you want to continue?"
+      :title="t('staff.confirmActionTitle', { action: buttonDisplayLabel(pendingButton) })"
+      :description="t('staff.confirmActionDesc')"
     >
       <template #footer>
         <div class="flex justify-end gap-2 w-full">
           <UButton
-            label="Cancel"
+            :label="t('common.cancel')"
             color="neutral"
             variant="ghost"
             @click="confirmModalOpen = false"
           />
           <UButton
-            :label="pendingButton?.name || 'Confirm'"
+            :label="buttonDisplayLabel(pendingButton) || t('reconciliation.confirmBtn')"
             color="primary"
             :loading="buttonRunning !== null"
             @click="pendingButton && executeButton(pendingButton)"
+          />
+        </div>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="cancelPostedModalOpen"
+      :title="t('staff.cancelPostedInvoiceTitle')"
+      :description="t('staff.cancelPostedInvoiceDesc')"
+    >
+      <template #body>
+        <div class="flex flex-col gap-3">
+          <UAlert
+            v-if="cancelReasonError"
+            color="error"
+            variant="subtle"
+            :description="cancelReasonError"
+          />
+          <UFormField :label="t('staff.cancelReasonLabel')" required>
+            <UTextarea
+              v-model="cancelReason"
+              :placeholder="t('staff.cancelReasonPlaceholder')"
+              :rows="3"
+              class="w-full"
+            />
+          </UFormField>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <UButton
+            :label="t('common.cancel')"
+            color="neutral"
+            variant="ghost"
+            @click="cancelPostedModalOpen = false"
+          />
+          <UButton
+            :label="t('staff.cancelPostedInvoiceConfirm')"
+            color="error"
+            :loading="cancellingPosted"
+            @click="submitCancelPostedInvoice"
           />
         </div>
       </template>
