@@ -15,8 +15,14 @@ const models: ModelDef[] = [{ name: 'expr.partner', origin: 'module', fields: { 
     lines: { type: 'one2many', comodel: 'expr.line', inverseName: 'item_id' },
     partner_name: { type: 'char', computeExpr: "record.partner_id.name or 'n/a'" },
     line_total: { type: 'integer', computeExpr: "record.lines.sum('amount')" },
+    readonly_code: { type: 'char', readonly: true },
+    trigger_readonly: { type: 'char' },
   },
-  onchange: { name: "[['note', record.name + '!']]" },
+  onchange: {
+    name: "[['note', record.name + '!']]",
+    amount: "[['doubled', amount * 2]]",
+    trigger_readonly: "[['readonly_code', trigger_readonly]]",
+  },
   constraints: [{ name: 'nonnegative', expression: 'amount >= 0', fields: ['name'], message: 'amount must be nonnegative' }],
 }];
 
@@ -44,6 +50,11 @@ describe('ORM NX-Expr hooks', () => {
     const defaults = await env.withContext({ default_name: 'From context' }).model('expr.item').defaultGet(['name']);
     expect(defaults.name).toBe('From context');
     expect(await env.model('expr.item').onchange({ name: 'Draft' }, 'name')).toEqual({ note: 'Draft!' });
+    expect(await env.model('expr.item').onchange({ amount: 7 }, 'amount')).toEqual({ doubled: 14 });
+    const [existingId] = (await env.model('expr.item').create({ name: 'Saved', amount: 3 })).ids;
+    expect(await env.model('expr.item').browse(existingId).onchange({ amount: 9 }, 'amount')).toEqual({ doubled: 18 });
+    expect((await env.model('expr.item').browse(existingId).read(['doubled']))[0].doubled).toBe(6);
+    await expect(env.model('expr.item').onchange({ trigger_readonly: 'x' }, 'trigger_readonly')).rejects.toThrow(/Onchange cannot update read-only field/);
     await expect(env.model('expr.item').create({ amount: -1 })).rejects.toThrow('amount must be nonnegative');
   });
 
