@@ -338,4 +338,52 @@ describe('Studio view filters and buttons', () => {
       });
     }
   }, 30_000);
+
+  it('allows header and sheet layout tags in form views and rejects them in non-form views', async () => {
+    const target = 'x_layout_ticket';
+    const key = 'studio_test.layout_close';
+    await ok('studio/model', { name: target });
+    await ok('studio/field', { model: target, name: 'x_state', type: 'char' });
+    await ok('model/ir.actions.server/create', {
+      values: { key, model_name: target, type: 'update_record', values_json: JSON.stringify({ x_state: "'closed'" }) },
+    });
+    await ok('model/ir.button/create', { values: { model_name: target, action: key } });
+
+    const arch = {
+      tag: 'form',
+      children: [
+        { tag: 'header', children: [{ tag: 'button', attrs: { name: key, string: 'Close' } }, field] },
+        {
+          tag: 'sheet',
+          children: [
+            { tag: 'group', attrs: { string: 'Details' }, children: [field] },
+            { tag: 'notebook', children: [{ tag: 'page', attrs: { string: 'Notes' }, children: [field] }] },
+          ],
+        },
+      ],
+    };
+
+    await ok('studio/view', { model: target, name: 'x_layout_ticket_form', type: 'form', arch });
+    expect(await ok(`ui/view/${target}/form`)).toMatchObject({
+      xmlId: 'studio.x_layout_ticket_form',
+      type: 'form',
+      arch: {
+        tag: 'form',
+        children: [
+          { tag: 'header', children: [{ tag: 'button', attrs: { name: key, string: 'Close', type: 'action' } }, field] },
+          { tag: 'sheet', children: arch.children[1]!.children },
+        ],
+      },
+    });
+
+    for (const tag of ['header', 'sheet'] as const) {
+      expect(await request('studio/view', {
+        model: target, name: `x_layout_ticket_${tag}_list`, type: 'list',
+        arch: { tag: 'list', children: [{ tag, children: [field] }] },
+      })).toMatchObject({
+        status: 422,
+        body: { error: { type: 'validation', message: `Unsupported Studio view element '${tag}'` } },
+      });
+    }
+  }, 30_000);
 });
