@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ConfigParameterService, ServerActionService, TransitionService, type Env } from '@nexa/engine';
+import { ConfigParameterService, ServerActionService, type Env } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/engine/auth.service';
@@ -375,7 +375,8 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     const first = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
     // a live draft still blocks a second invoice
     await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
-    await new TransitionService(salesEnv).run('x_sale_invoice', [first], 'cancel');
+    await actions.run('th_sales.invoice_cancel', { model: 'x_sale_invoice', ids: [first] });
+    expect((await salesEnv.model('x_sale_invoice').browse(first).read(['x_state']))[0]?.x_state).toBe('cancel');
     await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
     const second = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
     expect(second).not.toBe(first);
@@ -386,6 +387,42 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     expect(oneId(posted?.x_order_id)).toBe(soId);
     // once posted, the order cannot be invoiced again
     await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+  });
+
+  it('finds invoices by order even when the x_invoice_id link is cleared by hand', async () => {
+    const [soId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-UNLINKED',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: prodId, x_name: 'Thai Silk Scarf', x_qty: 1, x_uom_id: uomId, x_tax_id: taxId, x_price_unit: 1000, x_company_id: companyId },
+      }],
+    })).ids;
+    const actions = new ServerActionService(salesEnv);
+    const clearLink = () => su.model('x_sale_order').browse(soId!).write({ x_invoice_id: false });
+    await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [soId!] });
+    await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
+    const draft = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
+
+    // a draft invoice still blocks a new one after the link is cleared
+    await clearLink();
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+
+    // a second invoice for the same order cannot be posted once one is posted
+    const [extra] = (await su.model('x_sale_invoice').create({ x_order_id: soId, x_partner_id: partnerId, x_currency_id: thbId, x_company_id: companyId })).ids;
+    await actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [draft] });
+    await expect(actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [extra!] })).rejects.toThrow(/already posted/i);
+    expect((await su.model('x_sale_invoice').browse(extra!).read(['x_state']))[0]?.x_state).toBe('draft');
+
+    // a posted invoice blocks a new invoice and the order cancel, even without the link
+    await clearLink();
+    await actions.run('th_sales.invoice_cancel', { model: 'x_sale_invoice', ids: [extra!] });
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+    await expect(actions.run('th_sales.cancel', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/posted invoice already exists/i);
+    expect((await salesEnv.model('x_sale_order').browse(soId!).read(['x_state']))[0]?.x_state).toBe('sale');
   });
 
   it('denies sales order and invoice access to a user without th_sales group or from another company', async () => {
