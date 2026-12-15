@@ -11,6 +11,7 @@ import { columnType } from '../schema/sync.js';
 import { isColumn, translationLanguage, type ResolvedField } from './registry.js';
 import { assertRecordRuleCount, checkModelAccess, checkRecordRules, combine, hiddenFields, isElevatedModel, readRuleResolver, ruleDomain, userSecurity } from '../security/access.js';
 import { assertAdminRemains, beginAdminStateChange } from '../security/last-admin.js';
+import { assertGroupsUnreferenced } from '../security/group-refs.js';
 import { extractDependencies, type ExprValue } from '../expr/index.js';
 import { expressionRecord } from './compute.js';
 import { SideEffectRefusedError, evaluateEnvExpression, fieldDigits, roundNamedPrecision } from './expr-helpers.js';
@@ -705,6 +706,7 @@ export class RecordsetImpl implements Recordset {
       if (this.hasParentPath()) await this.lockHierarchy();
       await recordGuards()?.beforeUnlink(this.env, this.model, this.ids);
       await recordHooks()?.beforeUnlink(this.env, this.model, this.ids);
+      await assertGroupsUnreferenced(this.env.db, this.env.registry, this.model, this.ids);
       const periodDependents = await checkPeriodDeleteEffects(this.env, this.model, this.ids);
       const { todo } = await cascadeAffected(this.env, this.model, this.ids);
       const oldPaths = this.hasParentPath() ? (await this.env.db.query<{ parent_path: string | null }>({
