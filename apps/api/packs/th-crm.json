@@ -1,6 +1,6 @@
 {
   "name": "th_crm",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "freshFrom": "1.0.0",
   "title": "Thailand CRM",
   "description": "CRM pipeline stages, leads and opportunities, lead scoring, activities, expected revenue, win/loss actions, and quotation creation.",
@@ -61,6 +61,15 @@
         "name": "x_is_won",
         "type": "boolean",
         "label": "Is Won Stage",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_stage",
+        "name": "x_is_lost",
+        "type": "boolean",
+        "label": "Is Lost Stage",
         "default": false
       }
     },
@@ -259,6 +268,46 @@
       }
     },
     {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_company_num",
+        "type": "integer",
+        "label": "Company ID",
+        "store": true,
+        "computeExpr": "x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_partner_num",
+        "type": "integer",
+        "label": "Customer ID",
+        "store": true,
+        "computeExpr": "x_partner_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_quotation_company_num",
+        "type": "integer",
+        "label": "Quotation Company ID",
+        "store": true,
+        "computeExpr": "x_quotation_id.x_company_id.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_crm_lead",
+        "name": "x_quotation_partner_num",
+        "type": "integer",
+        "label": "Quotation Customer ID",
+        "store": true,
+        "computeExpr": "x_quotation_id.x_partner_id.id"
+      }
+    },
+    {
       "expressions": {
         "model": "x_crm_lead",
         "constraints": [
@@ -273,6 +322,12 @@
             "expression": "(x_probability or 0) >= 0 and (x_probability or 0) <= 100",
             "fields": ["x_probability"],
             "message": "Probability must be between 0 and 100"
+          },
+          {
+            "name": "valid_quotation_link",
+            "expression": "(!x_quotation_company_num or !x_company_num or x_company_num == x_quotation_company_num) and (!x_quotation_partner_num or !x_partner_num or x_partner_num == x_quotation_partner_num)",
+            "fields": ["x_company_num", "x_partner_num", "x_quotation_company_num", "x_quotation_partner_num"],
+            "message": "Quotation must match the lead company and customer"
           }
         ]
       }
@@ -416,6 +471,12 @@
             "expression": "!x_lead_company_num or !x_company_num or x_company_num == x_lead_company_num",
             "fields": ["x_company_num", "x_lead_company_num"],
             "message": "Activity company must match lead company"
+          },
+          {
+            "name": "company_required",
+            "expression": "x_state == 'done' or x_state == 'cancelled' or (x_company_num or 0) > 0",
+            "fields": ["x_company_num", "x_state"],
+            "message": "Activity company is required"
           }
         ]
       }
@@ -444,6 +505,7 @@
           "x_name": "New",
           "x_sequence": 1,
           "x_is_won": false,
+          "x_is_lost": false,
           "x_fold": false
         },
         "noupdate": true
@@ -457,6 +519,7 @@
           "x_name": "Qualified",
           "x_sequence": 2,
           "x_is_won": false,
+          "x_is_lost": false,
           "x_fold": false
         },
         "noupdate": true
@@ -470,6 +533,7 @@
           "x_name": "Proposition",
           "x_sequence": 3,
           "x_is_won": false,
+          "x_is_lost": false,
           "x_fold": false
         },
         "noupdate": true
@@ -483,6 +547,7 @@
           "x_name": "Won",
           "x_sequence": 4,
           "x_is_won": true,
+          "x_is_lost": false,
           "x_fold": false
         },
         "noupdate": true
@@ -496,9 +561,38 @@
           "x_name": "Lost",
           "x_sequence": 5,
           "x_is_won": false,
+          "x_is_lost": true,
           "x_fold": true
         },
         "noupdate": true
+      }
+    },
+    {
+      "update": {
+        "model": "x_crm_stage",
+        "domain": [["x_name", "=", "Lost"], ["x_is_won", "=", false], ["x_is_lost", "=", false]],
+        "values": { "x_is_lost": true }
+      }
+    },
+    {
+      "update": {
+        "model": "x_crm_stage",
+        "domain": [["id", "=", { "$refOptional": "stage_lost" }], ["x_is_won", "=", false], ["x_is_lost", "=", false]],
+        "values": { "x_is_lost": true }
+      }
+    },
+    {
+      "update": {
+        "model": "x_crm_activity",
+        "domain": [["x_company_id", "=", false], ["x_state", "not in", ["done", "cancelled"]], ["x_lead_id.x_company_id", "=", { "$param": "company" }]],
+        "values": { "x_company_id": { "$param": "company" } }
+      }
+    },
+    {
+      "update": {
+        "model": "ir.actions.server",
+        "domain": [["key", "in", ["th_crm.activity_set_done_date", "th_crm.activity_done_transition"]]],
+        "values": { "automation_only": true }
       }
     },
     {
@@ -574,6 +668,38 @@
     },
     {
       "record": {
+        "id": "rule_lead_quotation_crm",
+        "model": "ir.rule",
+        "values": {
+          "name": "CRM users link only their own quotations",
+          "model_name": "x_crm_lead",
+          "group_ids": [{ "op": "set", "ids": [{ "$ref": "group_crm_user" }] }],
+          "perm_read": false,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false,
+          "domain_force": { "$jsonText": ["|", ["x_quotation_id", "=", false], ["x_quotation_id.x_user_id", "=", { "$ctx": "uid" }]] }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_lead_quotation_sales",
+        "model": "ir.rule",
+        "values": {
+          "name": "Sales users and administrators link quotations",
+          "model_name": "x_crm_lead",
+          "group_ids": [{ "op": "set", "ids": [{ "$search": { "model": "res.groups", "domain": [["code", "=", "th_sales.user"]] } }, { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }] }],
+          "perm_read": false,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false,
+          "domain_force": { "$jsonText": [["id", "!=", 0]] }
+        }
+      }
+    },
+    {
+      "record": {
         "id": "access_activity_user",
         "model": "ir.model.access",
         "values": {
@@ -621,6 +747,7 @@
           "model": "x_crm_activity",
           "state_field": "x_state",
           "initial_state": "planned",
+          "transition_only": ["x_done_date"],
           "locks": [
             {
               "states": ["done", "cancelled"],
@@ -642,7 +769,9 @@
           "from": ["planned"],
           "to": "done",
           "already": "skip",
-          "effects": []
+          "effects": [
+            { "type": "set", "values": { "x_done_date": "today" } }
+          ]
         }
       }
     },
@@ -683,7 +812,7 @@
           "name": "Mark Lost",
           "model_name": "x_crm_lead",
           "type": "script",
-          "code": "const [lost] = env.model('x_crm_stage').search([['x_name', '=', 'Lost']], { limit: 1 }); if (lost) env.model('x_crm_lead').write(records.ids, { x_stage_id: lost.id, x_probability: 0 });"
+          "code": "const [lost] = env.model('x_crm_stage').search([['x_is_lost', '=', true]], { limit: 1 }); if (!lost) raise('No CRM stage is marked as lost (Is Lost Stage); mark one before using Mark Lost'); env.model('x_crm_lead').write(records.ids, { x_stage_id: lost.id, x_probability: 0 });"
         }
       }
     },
@@ -695,7 +824,7 @@
           "name": "Mark Won",
           "model_name": "x_crm_lead",
           "action": "th_crm.mark_won",
-          "guard": "x_stage_id.x_name != 'Won'"
+          "guard": "!x_stage_id.x_is_won"
         }
       }
     },
@@ -707,7 +836,7 @@
           "name": "Mark Lost",
           "model_name": "x_crm_lead",
           "action": "th_crm.mark_lost",
-          "guard": "x_stage_id.x_name != 'Lost'"
+          "guard": "!x_stage_id.x_is_lost"
         }
       }
     },
@@ -745,7 +874,7 @@
           "name": "Create Quotation",
           "model_name": "x_crm_lead",
           "type": "script",
-          "code": "const rows = env.model('x_crm_lead').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_partner_id', 'x_company_id', 'x_stage_id', 'x_quotation_id'] });\nconst [lost] = env.model('x_crm_stage').search([['x_name', '=', 'Lost']], { limit: 1 });\nfor (const r of rows) {\n  if (!r.x_partner_id) raise('Select a customer before creating a quotation');\n  if (r.x_quotation_id) raise('Quotation already created');\n  if (lost && r.x_stage_id === lost.id) raise('Cannot create a quotation from a lost opportunity');\n  let currencyId = false;\n  if (r.x_company_id) {\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    if (comp && comp.currency_id) currencyId = comp.currency_id;\n  }\n  const qids = env.model('x_sale_order').create({ x_partner_id: r.x_partner_id, x_company_id: r.x_company_id || false, ...(currencyId ? { x_currency_id: currencyId } : {}), x_note: r.x_name, x_state: 'draft' });\n  env.model('x_crm_lead').write([r.id], { x_quotation_id: qids[0], x_type: 'opportunity' });\n}"
+          "code": "try {\n  env.model('x_sale_order').search([], { limit: 1 });\n} catch (e) {\n  if (/not allowed to read 'x_sale_order' records/.test(String((e && e.message) || e))) raise('You need Sales access to create a quotation');\n  throw e;\n}\nconst rows = env.model('x_crm_lead').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_partner_id', 'x_company_id', 'x_stage_id', 'x_quotation_id'] });\nconst lostStages = env.model('x_crm_stage').search([['x_is_lost', '=', true]], { fields: ['id'] });\nconst lostIds = new Set(lostStages.map((s) => s.id));\nfor (const r of rows) {\n  if (!r.x_partner_id) raise('Select a customer before creating a quotation');\n  if (r.x_quotation_id) raise('Quotation already created');\n  if (lostIds.has(r.x_stage_id)) raise('Cannot create a quotation from a lost opportunity');\n  let currencyId = false;\n  if (r.x_company_id) {\n    const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n    if (comp && comp.currency_id) currencyId = comp.currency_id;\n  }\n  const qids = env.model('x_sale_order').create({ x_partner_id: r.x_partner_id, x_company_id: r.x_company_id || false, ...(currencyId ? { x_currency_id: currencyId } : {}), x_note: r.x_name, x_state: 'draft' });\n  env.model('x_crm_lead').write([r.id], { x_quotation_id: qids[0], x_type: 'opportunity' });\n}"
         }
       }
     },
@@ -757,33 +886,7 @@
           "name": "Create Quotation",
           "model_name": "x_crm_lead",
           "action": "th_crm.create_quotation",
-          "guard": "!x_quotation_id and x_stage_id.x_name != 'Lost'"
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "action_activity_set_done_date",
-        "model": "ir.actions.server",
-        "values": {
-          "key": "th_crm.activity_set_done_date",
-          "name": "Set Activity Done Date",
-          "model_name": "x_crm_activity",
-          "type": "script",
-          "code": "const d = new Date().toISOString().slice(0, 10); env.model('x_crm_activity').write(records.ids, { x_done_date: d });"
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "action_activity_done_transition",
-        "model": "ir.actions.server",
-        "values": {
-          "key": "th_crm.activity_done_transition",
-          "name": "Mark Activity Done Transition",
-          "model_name": "x_crm_activity",
-          "type": "transition",
-          "transition": "mark_done"
+          "guard": "!x_quotation_id and !x_stage_id.x_is_lost"
         }
       }
     },
@@ -795,8 +898,8 @@
           "key": "th_crm.activity_mark_done",
           "name": "Mark Done",
           "model_name": "x_crm_activity",
-          "type": "multi",
-          "child_keys": "th_crm.activity_set_done_date,th_crm.activity_done_transition"
+          "type": "transition",
+          "transition": "mark_done"
         }
       }
     },
