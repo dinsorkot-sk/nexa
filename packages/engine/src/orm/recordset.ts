@@ -1998,7 +1998,10 @@ const WRITE_DATE_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-
 
 function lockClause(opts: LockOptions): string {
   if (opts.skipLocked && opts.nowait) throw new ValidationError('skipLocked and nowait cannot be combined');
-  return `FOR UPDATE OF t${opts.skipLocked ? ' SKIP LOCKED' : opts.nowait ? ' NOWAIT' : ''}`;
+  // NO KEY UPDATE (what a plain UPDATE takes): serializes lockers, writers and deletes, but does not conflict with the
+  // KEY SHARE lock an insert takes on a row it references. With FOR UPDATE, two transactions that each inserted a child
+  // of one parent (e.g. two credit notes of one invoice) and then locked the parent deadlocked (#105).
+  return `FOR NO KEY UPDATE OF t${opts.skipLocked ? ' SKIP LOCKED' : opts.nowait ? ' NOWAIT' : ''}`;
 }
 
 function normalize(f: ResolvedField, v: unknown, lang?: string): unknown {

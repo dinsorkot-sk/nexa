@@ -163,9 +163,9 @@ export interface SafeScriptBridge {
   call(actionId: string, args: ExprValue | undefined, limits: { maxRows: number }, signal?: AbortSignal): Promise<{ value: ExprValue; rowsConsumed: number }> | { value: ExprValue; rowsConsumed: number };
   raise(message: string): never;
   log(message: string): void;
-  /** Lock records FOR UPDATE (write access required); returns locked ids. Charged one row per id. */
+  /** Lock records FOR NO KEY UPDATE (write access required); returns locked ids. Charged one row per id. */
   lock?(model: string, ids: ExprValue, options?: ExprValue, signal?: AbortSignal): Promise<ExprValue> | ExprValue;
-  /** Claim writable records FOR UPDATE SKIP LOCKED (queue pattern); bounded like search. */
+  /** Claim writable records FOR NO KEY UPDATE SKIP LOCKED (queue pattern); bounded like search. */
   claim?(model: string, domain?: ExprValue, options?: ExprValue, signal?: AbortSignal): Promise<ExprValue> | ExprValue;
 }
 
