@@ -226,13 +226,13 @@ export interface Env {
 }
 
 /**
- * Row locking (SELECT ... FOR UPDATE). Locks last until the enclosing transaction ends, so callers
+ * Row locking (SELECT ... FOR NO KEY UPDATE: blocks lockers, writers and deletes, not inserts referencing the row). Locks last until the enclosing transaction ends, so callers
  * must run inside `env.transaction()`. Only records the caller may write (ACL + write rules) are locked.
  */
 export interface LockOptions {
-  /** Skip rows locked by another transaction instead of waiting (FOR UPDATE SKIP LOCKED). */
+  /** Skip rows locked by another transaction instead of waiting (SKIP LOCKED). */
   skipLocked?: boolean;
-  /** Fail immediately when a row is locked by another transaction (FOR UPDATE NOWAIT). */
+  /** Fail immediately when a row is locked by another transaction (NOWAIT). */
   nowait?: boolean;
 }
 
@@ -273,11 +273,11 @@ export interface Recordset {
   read(fields?: string[], options?: { withRowVersion?: boolean }): Promise<Record<string, unknown>[]>;
   create(vals: Record<string, unknown> | Record<string, unknown>[]): Promise<Recordset>;
   write(vals: Record<string, unknown>, opts?: WriteOptions): Promise<void>;
-  /** Lock these records FOR UPDATE (write access required); returns the ids actually locked. */
+  /** Lock these records FOR NO KEY UPDATE (write access required); returns the ids actually locked. */
   lock(opts?: LockOptions): Promise<number[]>;
   /**
    * Queue/claim pattern: search writable records matching domain and lock them; by default
-   * already-locked rows are skipped (FOR UPDATE SKIP LOCKED).
+   * already-locked rows are skipped (SKIP LOCKED).
    */
   searchLocked(domain: Domain, opts: SearchLockedOptions): Promise<Recordset>;
   unlink(): Promise<void>;

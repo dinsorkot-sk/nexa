@@ -215,6 +215,10 @@ export const configModels: ModelDef[] = [
       perm_write: { type: 'boolean', default: true, string: 'Write' },
       perm_create: { type: 'boolean', default: true, string: 'Create' },
       perm_unlink: { type: 'boolean', default: true, string: 'Delete' },
+      field_names: {
+        type: 'json', string: 'Written Fields',
+        help: 'Optional list of fields of the model: the rule then applies to write / create only when one of them is in the written values (read and delete must be off)',
+      },
       active: { type: 'boolean', default: true },
     },
     constraints: [{ name: 'ir_rule_valid', check: checkRuleRecords }],

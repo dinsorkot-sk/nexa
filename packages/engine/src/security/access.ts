@@ -10,6 +10,8 @@ import { isElevationBlocked } from './records.js';
  *     one of the user's groups grants it. No matching row = denied.
  *  2. Record rules (nx_rule): global rules (no groups) are ANDed; rules of the user's groups are
  *     ORed together; the result is ANDed with the globals. Rules of other groups are ignored.
+ *     Field-scoped rules (ir.rule.field_names) apply to write / create only when a named field is written and
+ *     form their own block (scoped globals ANDed, scoped group rules ORed) ANDed on top: they only restrict.
  *  3. Field groups (FieldDef.groups): fields restricted to groups the user lacks.
  *
  * Rule domains are JSON domains whose values may be placeholders `{ "$ctx": name }` with name one
@@ -24,7 +26,8 @@ export interface UserSecurity {
   allowedCompanyIds: number[];
   acl: Map<string, Promise<Record<AccessOperation, boolean>>>;
   /** all record rules of the tenant, loaded once per env family */
-  ruleRows: { model: string; groups: string[]; domain: Domain | string; perms: Record<AccessOperation, boolean> }[];
+  /** `fields`: null for a record-wide rule, else the rule applies to write / create only when one of them is written */
+  ruleRows: { model: string; groups: string[]; domain: Domain | string; perms: Record<AccessOperation, boolean>; fields: string[] | null }[];
   rules: Map<string, Domain | null>;
 }
 
@@ -111,30 +114,48 @@ export async function checkModelAccess(env: EnvImpl, model: string, op: AccessOp
 }
 
 async function loadRules(env: EnvImpl): Promise<UserSecurity['ruleRows']> {
-  const rows = await env.db.query<{ model: string; groups: string[]; domain: Domain | string } & Record<string, boolean>>({
-    text: `SELECT model, groups, domain, perm_read, perm_write, perm_create, perm_unlink FROM nx_rule ORDER BY id`, params: [],
+  const rows = await env.db.query<{ model: string; groups: string[]; domain: Domain | string; fields: string[] | null } & Record<string, boolean>>({
+    text: `SELECT model, groups, domain, perm_read, perm_write, perm_create, perm_unlink, fields FROM nx_rule ORDER BY id`, params: [],
   });
   return rows.map((r) => ({
     model: r.model, groups: r.groups, domain: r.domain,
     perms: { read: r.perm_read, write: r.perm_write, create: r.perm_create, unlink: r.perm_unlink },
+    fields: r.fields?.length ? r.fields : null,
   }));
 }
 
 // Shared across all matching JSON and expression rules on one model/operation cache miss.
 const RULE_DOMAIN_TIMEOUT_MS = 500;
 
-/** Combined record-rule domain for `op` on `model`, or null when no rule applies (sync, after load). */
-export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperation): Domain | null {
-  const key = `${model}:${op}`;
+/**
+ * Combined record-rule domain for `op` on `model`, or null when no rule applies (sync, after load).
+ *
+ * `written` names the fields a write / create call writes. A field-scoped rule (`fields` set) is skipped only when
+ * `written` is given for a write / create check and names none of its fields. Without `written` (lock, x2many
+ * commands, other callers) and for read / unlink every rule applies, so an unknown write fails closed.
+ * Result: (record-wide globals) AND (OR of record-wide group rules) AND (applicable scoped globals) AND
+ * (OR of applicable scoped group rules). Scoped rules are an additional constraint and can never widen access.
+ */
+export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperation, written?: readonly string[]): Domain | null {
+  const scoped = written !== undefined && (op === 'write' || op === 'create');
+  const hit = (r: UserSecurity['ruleRows'][number]): boolean => !scoped || !r.fields || r.fields.some((f) => written.includes(f));
+  const matched = scoped
+    ? sec.ruleRows.filter((r) => r.model === model && r.perms[op] && r.fields).flatMap((r) => r.fields!).filter((f) => written.includes(f))
+    : null;
+  const key = matched ? `${model}:${op}:${[...new Set(matched)].sort().join(',')}` : `${model}:${op}`;
   if (sec.rules.has(key)) return sec.rules.get(key)!;
   const deadline = performance.now() + RULE_DOMAIN_TIMEOUT_MS;
   const checkDeadline = (): void => {
     if (performance.now() >= deadline) throw new AccessError('Record rules failed closed: combined time quota exceeded');
   };
+  // Record-wide rules combine as usual; field-scoped rules form a separate block ANDed on top, so a scoped rule can
+  // only restrict further and never widens the record-wide group OR.
   const globals: Domain[] = [];
   const grouped: Domain[] = [];
+  const scopedGlobals: Domain[] = [];
+  const scopedGrouped: Domain[] = [];
   for (const r of sec.ruleRows) {
-    if (r.model !== model || !r.perms[op]) continue;
+    if (r.model !== model || !r.perms[op] || !hit(r)) continue;
     if (r.groups.length && !r.groups.some((g) => sec.groups.has(g))) continue;
     let d: Domain;
     try {
@@ -142,11 +163,12 @@ export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperat
     } finally {
       checkDeadline();
     }
-    if (!r.groups.length) globals.push(d);
-    else grouped.push(d);
+    if (r.fields) (r.groups.length ? scopedGrouped : scopedGlobals).push(d);
+    else (r.groups.length ? grouped : globals).push(d);
   }
-  const parts = [...globals];
+  const parts = [...globals, ...scopedGlobals];
   if (grouped.length) parts.push(combine('|', grouped));
+  if (scopedGrouped.length) parts.push(combine('|', scopedGrouped));
   const result = parts.length ? combine('&', parts) : null;
   checkDeadline();
   sec.rules.set(key, result);
@@ -154,9 +176,9 @@ export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperat
 }
 
 /** Combined record-rule domain for `op` on `model`, or null when no rule applies. */
-export async function ruleDomain(env: EnvImpl, model: string, op: AccessOperation): Promise<Domain | null> {
+export async function ruleDomain(env: EnvImpl, model: string, op: AccessOperation, written?: readonly string[]): Promise<Domain | null> {
   if (env.su) return null;
-  return ruleDomainFor(await userSecurity(env), model, op);
+  return ruleDomainFor(await userSecurity(env), model, op, written);
 }
 
 /** Read-rule lookup for the domain compiler (applied to every traversed comodel), or undefined for superuser. */
@@ -170,13 +192,15 @@ export async function readRuleResolver(env: EnvImpl): Promise<((model: string) =
 }
 
 /** Throw AccessError unless every record in `ids` passes the record rules for `op`. */
-export async function checkRecordRules(env: EnvImpl, model: string, ids: readonly number[], op: AccessOperation): Promise<void> {
+export async function checkRecordRules(
+  env: EnvImpl, model: string, ids: readonly number[], op: AccessOperation, written?: readonly string[],
+): Promise<void> {
   if (env.su || ids.length === 0) return;
   if (env.registry.get(model).def.transient) {
     const own = await env.sudo().withContext({ activeTest: false }).model(model).searchCount([['id', 'in', [...ids]], ['create_uid', '=', env.uid]]);
     if (own !== new Set(ids).size) throw new AccessError(`Transient records of '${model}' belong to another user`);
   }
-  const rule = await ruleDomain(env, model, op);
+  const rule = await ruleDomain(env, model, op, written);
   if (!rule) return;
   // Rules are company-independent. Validate as a rule before the sudo search below.
   compileDomain(env.registry, env.registry.get(model), rule, [], 't', undefined, 'en_US');

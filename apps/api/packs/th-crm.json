@@ -1,6 +1,6 @@
 {
   "name": "th_crm",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "freshFrom": "1.0.0",
   "title": "Thailand CRM",
   "description": "CRM pipeline stages, leads and opportunities, lead scoring, activities, expected revenue, win/loss actions, and quotation creation.",
@@ -678,7 +678,8 @@
           "perm_write": true,
           "perm_create": true,
           "perm_unlink": false,
-          "domain_force": { "$jsonText": ["|", ["x_quotation_id", "=", false], ["x_quotation_id.x_user_id", "=", { "$ctx": "uid" }]] }
+          "domain_force": { "$jsonText": ["|", ["x_quotation_id", "=", false], ["x_quotation_id.x_user_id", "=", { "$ctx": "uid" }]] },
+          "field_names": ["x_quotation_id"]
         }
       }
     },
@@ -694,7 +695,8 @@
           "perm_write": true,
           "perm_create": true,
           "perm_unlink": false,
-          "domain_force": { "$jsonText": [["id", "!=", 0]] }
+          "domain_force": { "$jsonText": [["id", "!=", 0]] },
+          "field_names": ["x_quotation_id"]
         }
       }
     },

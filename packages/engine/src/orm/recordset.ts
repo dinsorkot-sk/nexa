@@ -504,6 +504,8 @@ export class RecordsetImpl implements Recordset {
         await this.lockHierarchy();
       }
       const ids: number[] = [];
+      // every field a new record receives (explicit values and defaults) selects field-scoped create rules
+      const written = new Set<string>();
       const archivedLinks = await this.prefetchArchivedLinks(list);
       for (const v of list) {
         if ([...(this.meta.companyDependentFields?.keys() ?? [])].some((name) => Object.hasOwn(this.env.context, 'default_' + name))) {
@@ -514,6 +516,7 @@ export class RecordsetImpl implements Recordset {
         await this.checkFieldWrite([...this.meta.fields.keys()].filter((name) =>
           !(name in v) && Object.hasOwn(this.env.context, 'default_' + name)), true);
         const defaulted = await this.withDefaults(v);
+        for (const k of [...Object.keys(v), ...Object.keys(defaulted)]) written.add(k);
         await recordGuards()?.beforeCreate(this.env, this.model, [v], [defaulted]);
         const values = await roundNamedPrecision(this.env, this.meta.fields, await this.roundMonetaryValues(await this.delegateValues(defaulted, true)));
         await this.validateReferences(values, true, archivedLinks);
@@ -537,7 +540,7 @@ export class RecordsetImpl implements Recordset {
       }
       this.env.cache.invalidate();
       if (this.hasParentPath()) for (const id of ids) await this.repathSubtree(id);
-      await checkRecordRules(this.env, this.model, ids, 'create');
+      await checkRecordRules(this.env, this.model, ids, 'create', [...written]);
       const created = new RecordsetImpl(this.env, this.model, ids);
       // initial values of stored computed fields on the new records + anything depending on them
       const own: Todo = new Map([[this.model, new Map(
@@ -570,7 +573,7 @@ export class RecordsetImpl implements Recordset {
     await this.checkAccess('write');
     if (this.ids.length === 0) return;
     await this.checkFieldWrite(Object.keys(vals));
-    await checkRecordRules(this.env, this.model, this.ids, 'write');
+    await checkRecordRules(this.env, this.model, this.ids, 'write', Object.keys(vals));
     // after the record rules, so a record the user cannot see never reveals a locked value (L1)
     const kept = await this.checkLockedFields(vals);
     if (!kept) return;
@@ -596,13 +599,13 @@ export class RecordsetImpl implements Recordset {
       if (changesCompanyValues) {
         if (this.hasParentPath() && !('parent_id' in vals)) await this.lockHierarchy();
         const params: unknown[] = [[...this.ids]];
-        const rule = await this.writeRuleSql(params);
+        const rule = await this.writeRuleSql(params, Object.keys(vals));
         const rows = await sqlCall(() => this.env.db.query({
           text: `SELECT t.id FROM "${this.table}" t WHERE t.id = ANY($1)${rule ? ` AND (${rule})` : ''} ORDER BY t.id FOR UPDATE OF t`, params,
         }));
         if (rows.length !== this.ids.length) throw new AccessError('Some records are unavailable for company-dependent write');
         this.env.cache.invalidate(this.model, this.ids);
-        await checkRecordRules(this.env, this.model, this.ids, 'write');
+        await checkRecordRules(this.env, this.model, this.ids, 'write', Object.keys(vals));
       }
       await this.checkWriteDates(opts);
       const periodDependents = await checkRecordBeforeWrite(this.env, this.model, this.ids, vals, periodIndex);
@@ -641,7 +644,7 @@ export class RecordsetImpl implements Recordset {
       for (const id of this.ids) for (const [fname, cmds] of x2many) await this.applyCommands(id, this.field(fname), cmds);
       if (this.hasParentPath() && 'parent_id' in vals) for (const id of this.ids) await this.repathSubtree(id);
       // the new values must keep the records inside the user's rules (e.g. no moving to another company)
-      await checkRecordRules(this.env, this.model, this.ids, 'write');
+      await checkRecordRules(this.env, this.model, this.ids, 'write', [...changed]);
       this.env.cache.invalidate();
       mergeTodo(todo, await this.affectedWithInverse(changed, x2many));
       const done = await recompute(this.env, todo);
@@ -731,10 +734,11 @@ export class RecordsetImpl implements Recordset {
     // keep the global lock order (hierarchy advisory lock before row locks): a later parent move in this
     // transaction would otherwise wait on the advisory lock while holding rows another mover needs
     if (this.hasParentPath()) await this.lockHierarchy();
-    // check first without locking, so rows the caller may not write are never locked
-    await checkRecordRules(this.env, this.model, this.ids, 'write');
+    // check first without locking, so rows the caller may not write are never locked. A lock writes no field, so
+    // rules limited to written fields do not apply (the later write checks them with its own values).
+    await checkRecordRules(this.env, this.model, this.ids, 'write', []);
     const params: unknown[] = [[...this.ids]];
-    const rule = await this.writeRuleSql(params);
+    const rule = await this.writeRuleSql(params, []);
     const rows = await sqlCall(() => this.env.db.query<{ id: number }>({
       text: `SELECT t.id FROM "${this.table}" t WHERE t.id = ANY($1)${rule ? ` AND (${rule})` : ''} ORDER BY t.id ${clause}`,
       params,
@@ -753,7 +757,7 @@ export class RecordsetImpl implements Recordset {
     if (this.hasParentPath()) await this.lockHierarchy();
     const params: unknown[] = [];
     const where = await this.whereClause(this.activeDomain(domain), params);
-    const rule = await this.writeRuleSql(params);
+    const rule = await this.writeRuleSql(params, []);
     const rows = await sqlCall(() => this.env.db.query<{ id: number }>({
       text: `SELECT t.id FROM "${this.table}" t WHERE (${where})${rule ? ` AND (${rule})` : ''} `
         + `ORDER BY ${compileOrder(this.meta, opts.order, 't', this.env.context.lang)} LIMIT ${limit} ${clause}`,
@@ -763,8 +767,8 @@ export class RecordsetImpl implements Recordset {
   }
 
   /** Compiled write record rule (null for superuser / no rule), appended to params. */
-  private async writeRuleSql(params: unknown[]): Promise<string | null> {
-    const rule = await ruleDomain(this.env, this.model, 'write');
+  private async writeRuleSql(params: unknown[], written?: readonly string[]): Promise<string | null> {
+    const rule = await ruleDomain(this.env, this.model, 'write', written);
     if (!rule) return null;
     await this.checkDelegatedDomainAccess(this.meta, rule);
     return compileDomain(this.env.registry, this.meta, rule, params, 't', undefined, 'en_US');
@@ -2000,7 +2004,10 @@ const WRITE_DATE_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-
 
 function lockClause(opts: LockOptions): string {
   if (opts.skipLocked && opts.nowait) throw new ValidationError('skipLocked and nowait cannot be combined');
-  return `FOR UPDATE OF t${opts.skipLocked ? ' SKIP LOCKED' : opts.nowait ? ' NOWAIT' : ''}`;
+  // NO KEY UPDATE (what a plain UPDATE takes): serializes lockers, writers and deletes, but does not conflict with the
+  // KEY SHARE lock an insert takes on a row it references. With FOR UPDATE, two transactions that each inserted a child
+  // of one parent (e.g. two credit notes of one invoice) and then locked the parent deadlocked (#105).
+  return `FOR NO KEY UPDATE OF t${opts.skipLocked ? ' SKIP LOCKED' : opts.nowait ? ' NOWAIT' : ''}`;
 }
 
 function normalize(f: ResolvedField, v: unknown, lang?: string): unknown {
