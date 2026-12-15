@@ -134,17 +134,17 @@ describe('hierarchy locking', () => {
 });
 
 describe('row locks', () => {
-  it('locks writable records FOR UPDATE inside a transaction', async () => {
+  it('locks writable records FOR NO KEY UPDATE inside a transaction', async () => {
     const J = root.model('cc.job');
     const [x, y] = (await J.create([{ name: 'x', state: 'open' }, { name: 'y', state: 'open' }])).ids;
     const { env, log } = spyEnv(alice);
     const locked = await env.transaction(async (tx) => tx.lock('cc.job', [x!, y!]));
     expect(locked).toEqual([x, y]);
-    expect(log.some((q) => /FOR UPDATE OF t$/.test(q))).toBe(true);
+    expect(log.some((q) => /FOR NO KEY UPDATE OF t$/.test(q))).toBe(true);
     await env.transaction(async (tx) => tx.model('cc.job').browse(x!).lock({ nowait: true }));
-    expect(log.some((q) => q.endsWith('FOR UPDATE OF t NOWAIT'))).toBe(true);
+    expect(log.some((q) => q.endsWith('FOR NO KEY UPDATE OF t NOWAIT'))).toBe(true);
     await env.transaction(async (tx) => tx.model('cc.job').browse(x!).lock({ skipLocked: true }));
-    expect(log.some((q) => q.endsWith('FOR UPDATE OF t SKIP LOCKED'))).toBe(true);
+    expect(log.some((q) => q.endsWith('FOR NO KEY UPDATE OF t SKIP LOCKED'))).toBe(true);
     await expect(env.transaction(async (tx) => tx.model('cc.job').browse(x!).lock({ skipLocked: true, nowait: true }))).rejects.toThrow(ValidationError);
   });
 
@@ -157,12 +157,12 @@ describe('row locks', () => {
     const [frozen] = (await root.model('cc.job').create({ name: 'f', state: 'frozen' })).ids;
     const { env, log } = spyEnv(alice);
     await expect(env.transaction(async (tx) => tx.lock('cc.job', frozen!))).rejects.toThrow(AccessError);
-    expect(log.some((q) => q.includes('FOR UPDATE'))).toBe(false);
+    expect(log.some((q) => /FOR (NO KEY )?UPDATE/.test(q))).toBe(false);
     // superuser bypasses rules
     expect(await root.transaction(async (tx) => tx.lock('cc.job', frozen!))).toEqual([frozen]);
   });
 
-  it('claims queue items with FOR UPDATE SKIP LOCKED, filtered by read and write rules', async () => {
+  it('claims queue items with FOR NO KEY UPDATE SKIP LOCKED, filtered by read and write rules', async () => {
     await root.model('cc.job').create([{ name: 'q1', state: 'queued' }, { name: 'q2', state: 'queued' }, { name: 'q3', state: 'queued' }]);
     const [frozenQueued] = (await root.model('cc.job').create({ name: 'qf', state: 'frozen', note: 'queue' })).ids;
     const { env, log } = spyEnv(alice);
@@ -174,7 +174,7 @@ describe('row locks', () => {
     expect(claimed).toHaveLength(2);
     expect(claimed).not.toContain(frozenQueued);
     const q = log.find((x) => x.includes('SKIP LOCKED'))!;
-    expect(q).toMatch(/LIMIT 2 FOR UPDATE OF t SKIP LOCKED$/);
+    expect(q).toMatch(/LIMIT 2 FOR NO KEY UPDATE OF t SKIP LOCKED$/);
     // next claim sees only the remaining queued row (sequential simulation of a second worker)
     const rest = await alice.transaction(async (tx) => [...(await tx.model('cc.job').searchLocked([['state', '=', 'queued']], { limit: 10 })).ids]);
     expect(rest).toHaveLength(1);
@@ -262,7 +262,7 @@ describe('review follow-ups', () => {
     const { env, log } = spyEnv(root);
     await env.model('cc.node').browse(k!).write({ parent_id: p }, { checkWriteDate: { [k!]: row!.write_date as Date } });
     const advisory = log.findIndex((q) => q.includes('nx.parent_path'));
-    const rowLock = log.findIndex((q) => q.includes('FOR UPDATE'));
+    const rowLock = log.findIndex((q) => /FOR (NO KEY )?UPDATE/.test(q));
     expect(advisory).toBeGreaterThanOrEqual(0);
     expect(advisory).toBeLessThan(rowLock);
     for (const run of [
@@ -271,7 +271,7 @@ describe('review follow-ups', () => {
     ]) {
       log.length = 0;
       await env.transaction(async (tx) => { await run(tx); });
-      expect(log.findIndex((q) => q.includes('nx.parent_path'))).toBeLessThan(log.findIndex((q) => q.includes('FOR UPDATE')));
+      expect(log.findIndex((q) => q.includes('nx.parent_path'))).toBeLessThan(log.findIndex((q) => /FOR (NO KEY )?UPDATE/.test(q)));
       expect(log.findIndex((q) => q.includes('nx.parent_path'))).toBeGreaterThanOrEqual(0);
     }
   });
