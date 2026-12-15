@@ -272,6 +272,17 @@ describe('ir.rule records', () => {
     await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: 'owner_id', domain_force: '[]', perm_read: false, perm_unlink: false }))
       .rejects.toThrow(/written fields/);
 
+    // a broad scoped group rule cannot widen another record-wide group rule ('own orders' of salesGroup on secr.order)
+    const broad = await admin.model('ir.rule').create({
+      name: 'broad scoped', model_name: 'secr.order', group_ids: [salesGroup], perm_read: false, perm_unlink: false,
+      domain_force: '[]', field_names: ['name'],
+    });
+    const [b1] = (await root.model('secr.order').search([['name', '=', 'B1']])).ids as [number];
+    await expect(env(aliceUid).model('secr.order').browse([b1]).write({ name: 'widened' })).rejects.toThrow(/Record rules forbid write/);
+    await expect(env(aliceUid).model('secr.order').create({ name: 'bob order', owner_id: bobUid, company_id: companyA }))
+      .rejects.toThrow(/Record rules forbid create/);
+    await broad.unlink();
+
     // clearing field_names makes the rule record-wide again
     await rule.write({ field_names: null });
     await expect(env(aliceUid).model('secr.lead').browse([bobLead]).write({ name: 'again' })).rejects.toThrow(/Record rules forbid write/);

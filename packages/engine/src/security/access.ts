@@ -10,6 +10,8 @@ import { isElevationBlocked } from './records.js';
  *     one of the user's groups grants it. No matching row = denied.
  *  2. Record rules (nx_rule): global rules (no groups) are ANDed; rules of the user's groups are
  *     ORed together; the result is ANDed with the globals. Rules of other groups are ignored.
+ *     Field-scoped rules (ir.rule.field_names) apply to write / create only when a named field is written and
+ *     form their own block (scoped globals ANDed, scoped group rules ORed) ANDed on top: they only restrict.
  *  3. Field groups (FieldDef.groups): fields restricted to groups the user lacks.
  *
  * Rule domains are JSON domains whose values may be placeholders `{ "$ctx": name }` with name one
@@ -131,6 +133,8 @@ const RULE_DOMAIN_TIMEOUT_MS = 500;
  * `written` names the fields a write / create call writes. A field-scoped rule (`fields` set) is skipped only when
  * `written` is given for a write / create check and names none of its fields. Without `written` (lock, x2many
  * commands, other callers) and for read / unlink every rule applies, so an unknown write fails closed.
+ * Result: (record-wide globals) AND (OR of record-wide group rules) AND (applicable scoped globals) AND
+ * (OR of applicable scoped group rules). Scoped rules are an additional constraint and can never widen access.
  */
 export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperation, written?: readonly string[]): Domain | null {
   const scoped = written !== undefined && (op === 'write' || op === 'create');
@@ -144,8 +148,12 @@ export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperat
   const checkDeadline = (): void => {
     if (performance.now() >= deadline) throw new AccessError('Record rules failed closed: combined time quota exceeded');
   };
+  // Record-wide rules combine as usual; field-scoped rules form a separate block ANDed on top, so a scoped rule can
+  // only restrict further and never widens the record-wide group OR.
   const globals: Domain[] = [];
   const grouped: Domain[] = [];
+  const scopedGlobals: Domain[] = [];
+  const scopedGrouped: Domain[] = [];
   for (const r of sec.ruleRows) {
     if (r.model !== model || !r.perms[op] || !hit(r)) continue;
     if (r.groups.length && !r.groups.some((g) => sec.groups.has(g))) continue;
@@ -155,11 +163,12 @@ export function ruleDomainFor(sec: UserSecurity, model: string, op: AccessOperat
     } finally {
       checkDeadline();
     }
-    if (!r.groups.length) globals.push(d);
-    else grouped.push(d);
+    if (r.fields) (r.groups.length ? scopedGrouped : scopedGlobals).push(d);
+    else (r.groups.length ? grouped : globals).push(d);
   }
-  const parts = [...globals];
+  const parts = [...globals, ...scopedGlobals];
   if (grouped.length) parts.push(combine('|', grouped));
+  if (scopedGrouped.length) parts.push(combine('|', scopedGrouped));
   const result = parts.length ? combine('&', parts) : null;
   checkDeadline();
   sec.rules.set(key, result);
