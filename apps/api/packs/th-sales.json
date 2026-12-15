@@ -1,6 +1,6 @@
 {
   "name": "th_sales",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
@@ -2464,6 +2464,17 @@
     {
       "field": {
         "model": "x_sale_invoice",
+        "name": "x_number",
+        "type": "char",
+        "label": "Invoice Number",
+        "help": "Unique number from the no-gap sequence th_sales.invoice, assigned when the invoice is posted. Empty on drafts, cancelled drafts and invoices posted before th_sales 1.13.0.",
+        "readonly": true,
+        "unique": true
+      }
+    },
+    {
+      "field": {
+        "model": "x_sale_invoice",
         "name": "x_order_id",
         "lockAfterCreate": true,
         "type": "many2one",
@@ -2965,12 +2976,28 @@
     },
     {
       "record": {
+        "id": "seq_sale_invoice",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Sales Invoices",
+          "code": "th_sales.invoice",
+          "prefix": "SINV/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "lifecycle_sale_invoice",
         "model": "ir.lifecycle",
         "values": {
           "model": "x_sale_invoice",
           "state_field": "x_state",
           "initial_state": "draft",
+          "engine_fields": ["x_number"],
           "locks": [
             {
               "states": [
@@ -3004,7 +3031,14 @@
             { "expr": "x_order_id.x_state != 'cancel'", "message": "Cannot post the invoice: the sales order is cancelled. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: ใบสั่งขายถูกยกเลิกแล้ว" },
             { "expr": "not x_order_id.x_has_posted_invoice", "message": "Cannot post the invoice: another invoice of this sales order is already posted. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: มีใบแจ้งหนี้อื่นของใบสั่งขายนี้ผ่านรายการแล้ว" }
           ],
-          "effects": []
+          "effects": [
+            {
+              "type": "sequence",
+              "field": "x_number",
+              "code": "'th_sales.invoice'",
+              "date": "x_date"
+            }
+          ]
         }
       }
     },
@@ -3817,6 +3851,12 @@
             {
               "tag": "field",
               "attrs": {
+                "name": "x_number"
+              }
+            },
+            {
+              "tag": "field",
+              "attrs": {
                 "name": "x_order_id"
               }
             },
@@ -3878,6 +3918,12 @@
                       "tag": "field",
                       "attrs": {
                         "name": "x_name"
+                      }
+                    },
+                    {
+                      "tag": "field",
+                      "attrs": {
+                        "name": "x_number"
                       }
                     },
                     {
