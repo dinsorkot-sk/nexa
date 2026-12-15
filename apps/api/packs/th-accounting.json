@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -38,6 +38,24 @@
             {
               "op": "set",
               "ids": [{ "$ref": "group_user" }]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "group_stock_posting",
+        "model": "res.groups",
+        "values": {
+          "name": "Accounting / Stock Posting",
+          "code": "th_accounting.stock_posting",
+          "implied_ids": [
+            {
+              "op": "set",
+              "ids": [
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_user"]] } }
+              ]
             }
           ]
         }
@@ -438,6 +456,10 @@
     { "record": { "id": "access_bank_statement_manager", "model": "ir.model.access", "values": { "name": "x_bank_statement manager", "model_name": "x_bank_statement", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_bank_statement_line_user", "model": "ir.model.access", "values": { "name": "x_bank_statement_line user", "model_name": "x_bank_statement_line", "group_id": { "$ref": "group_user" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": false } } },
     { "record": { "id": "access_bank_statement_line_manager", "model": "ir.model.access", "values": { "name": "x_bank_statement_line manager", "model_name": "x_bank_statement_line", "group_id": { "$ref": "group_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
+    { "record": { "id": "access_account_stock_posting", "model": "ir.model.access", "values": { "name": "x_account stock posting", "model_name": "x_account", "group_id": { "$ref": "group_stock_posting" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_journal_stock_posting", "model": "ir.model.access", "values": { "name": "x_journal stock posting", "model_name": "x_journal", "group_id": { "$ref": "group_stock_posting" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_move_stock_posting", "model": "ir.model.access", "values": { "name": "x_move stock posting", "model_name": "x_move", "group_id": { "$ref": "group_stock_posting" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_move_line_stock_posting", "model": "ir.model.access", "values": { "name": "x_move_line stock posting", "model_name": "x_move_line", "group_id": { "$ref": "group_stock_posting" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
 
     { "record": { "id": "rule_account_company", "model": "ir.rule", "values": { "name": "x_account company", "model_name": "x_account", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
     { "record": { "id": "rule_move_company", "model": "ir.rule", "values": { "name": "x_move company", "model_name": "x_move", "domain_force": { "$jsonText": [["x_company_id", "in", { "$ctx": "company_ids" }]] } } } },
