@@ -635,9 +635,9 @@
         "id": "seq_picking_in_shared",
         "model": "ir.sequence",
         "values": {
-          "name": "Transfer Numbers: Receipts and Customer Returns (WH/IN, shared fallback)",
+          "name": "Transfer Numbers: Receipts and Customer Returns (IN, shared fallback)",
           "code": "th_inventory.picking_in",
-          "prefix": "WH/IN/%(year)s/",
+          "prefix": "IN/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -650,9 +650,9 @@
         "id": "seq_picking_out_shared",
         "model": "ir.sequence",
         "values": {
-          "name": "Transfer Numbers: Deliveries and Vendor Returns (WH/OUT, shared fallback)",
+          "name": "Transfer Numbers: Deliveries and Vendor Returns (OUT, shared fallback)",
           "code": "th_inventory.picking_out",
-          "prefix": "WH/OUT/%(year)s/",
+          "prefix": "OUT/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -665,9 +665,9 @@
         "id": "seq_picking_int_shared",
         "model": "ir.sequence",
         "values": {
-          "name": "Transfer Numbers: Internal Transfers (WH/INT, shared fallback)",
+          "name": "Transfer Numbers: Internal Transfers (INT, shared fallback)",
           "code": "th_inventory.picking_int",
-          "prefix": "WH/INT/%(year)s/",
+          "prefix": "INT/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -680,9 +680,9 @@
         "id": "seq_picking_adj_shared",
         "model": "ir.sequence",
         "values": {
-          "name": "Transfer Numbers: Inventory Adjustments (WH/ADJ, shared fallback)",
+          "name": "Transfer Numbers: Inventory Adjustments (ADJ, shared fallback)",
           "code": "th_inventory.picking_adj",
-          "prefix": "WH/ADJ/%(year)s/",
+          "prefix": "ADJ/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -696,9 +696,9 @@
         "model": "ir.sequence",
         "perCompany": true,
         "values": {
-          "name": "Transfer Numbers: Receipts and Customer Returns (WH/IN)",
+          "name": "Transfer Numbers: Receipts and Customer Returns (IN)",
           "code": "th_inventory.picking_in",
-          "prefix": "WH/IN/%(year)s/",
+          "prefix": "IN/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -713,9 +713,9 @@
         "model": "ir.sequence",
         "perCompany": true,
         "values": {
-          "name": "Transfer Numbers: Deliveries and Vendor Returns (WH/OUT)",
+          "name": "Transfer Numbers: Deliveries and Vendor Returns (OUT)",
           "code": "th_inventory.picking_out",
-          "prefix": "WH/OUT/%(year)s/",
+          "prefix": "OUT/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -730,9 +730,9 @@
         "model": "ir.sequence",
         "perCompany": true,
         "values": {
-          "name": "Transfer Numbers: Internal Transfers (WH/INT)",
+          "name": "Transfer Numbers: Internal Transfers (INT)",
           "code": "th_inventory.picking_int",
-          "prefix": "WH/INT/%(year)s/",
+          "prefix": "INT/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -747,9 +747,9 @@
         "model": "ir.sequence",
         "perCompany": true,
         "values": {
-          "name": "Transfer Numbers: Inventory Adjustments (WH/ADJ)",
+          "name": "Transfer Numbers: Inventory Adjustments (ADJ)",
           "code": "th_inventory.picking_adj",
-          "prefix": "WH/ADJ/%(year)s/",
+          "prefix": "ADJ/%(year)s/",
           "padding": 4,
           "implementation": "no_gap",
           "use_date_range": true,
@@ -850,7 +850,7 @@
               "type": "sequence",
               "field": "x_number",
               "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.picking_out' : (x_picking_type == 'internal' ? 'th_inventory.picking_int' : 'th_inventory.picking_in')",
-              "company": "x_company_id"
+              "company": "x_company_id || company.id"
             },
             {
               "type": "balance",
@@ -987,7 +987,7 @@
               "type": "sequence",
               "field": "x_number",
               "code": "'th_inventory.picking_adj'",
-              "company": "x_company_id"
+              "company": "x_company_id || company.id"
             },
             {
               "type": "balance",
