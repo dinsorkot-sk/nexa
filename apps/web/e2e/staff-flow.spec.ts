@@ -127,7 +127,7 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
       if (type === 'list') {
         const cols: Record<string, string[]> = {
           x_sale_order: ['x_name', 'x_amount_total', 'x_state'],
-          x_sale_invoice: ['x_name', 'x_amount_total', 'x_payment_state'],
+          x_sale_invoice: ['x_name', 'x_amount_total', 'x_payment_status'],
           x_move: ['x_name', 'x_amount_total', 'x_state', 'x_payment_state'],
           x_payment: ['x_name', 'x_amount', 'x_state'],
         };
@@ -139,7 +139,7 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
       }
       const formFields: Record<string, string[]> = {
         x_sale_order: ['x_name', 'x_amount_total', 'x_state'],
-        x_sale_invoice: ['x_name', 'x_amount_total', 'x_payment_state'],
+        x_sale_invoice: ['x_name', 'x_amount_total', 'x_payment_status'],
         x_move: ['x_name', 'x_move_type', 'x_amount_total', 'x_state', 'x_payment_state'],
         x_payment: ['x_name', 'x_amount', 'x_state'],
       };
@@ -166,6 +166,11 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
             selection: [['draft', 'ร่าง'], ['sale', 'ยืนยันแล้ว'], ['posted', 'ผ่านรายการแล้ว'], ['cancel', 'ยกเลิก']],
           },
           x_payment_state: {
+            type: 'selection',
+            string: 'สถานะการชำระเงิน',
+            selection: [['not_paid', 'ยังไม่ชำระ'], ['partial', 'ชำระบางส่วน'], ['paid', 'ชำระแล้ว']],
+          },
+          x_payment_status: {
             type: 'selection',
             string: 'สถานะการชำระเงิน',
             selection: [['not_paid', 'ยังไม่ชำระ'], ['partial', 'ชำระบางส่วน'], ['paid', 'ชำระแล้ว']],
@@ -207,7 +212,7 @@ async function setupStaffMocks(page: Page, state: MockState): Promise<void> {
 
     if (path.startsWith('/model/x_sale_invoice/')) {
       if (path.endsWith('/search_read')) {
-        return fulfillJson(200, { records: [{ id: 1, x_name: 'INV-2026-0001', x_amount_total: 1070, x_payment_state: 'not_paid' }] });
+        return fulfillJson(200, { records: [{ id: 1, x_name: 'INV-2026-0001', x_amount_total: 1070, x_payment_status: 'not_paid' }] });
       }
       if (path.endsWith('/search_count')) {
         return fulfillJson(200, { count: 1 });
