@@ -24,6 +24,8 @@ export async function ensureSecurityTables(db: SqlDriver): Promise<void> {
         UNIQUE (module, name))`,
       params: [],
     });
+    // NULL: record-wide rule; otherwise the rule applies to write / create only when one of these fields is written
+    await tx.query({ text: `ALTER TABLE nx_rule ADD COLUMN IF NOT EXISTS fields TEXT[]`, params: [] });
     await tx.query({ text: `CREATE INDEX IF NOT EXISTS nx_rule_model_idx ON nx_rule (model)`, params: [] });
   });
 }
