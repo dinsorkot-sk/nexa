@@ -367,7 +367,7 @@ export class RecordsetImpl implements Recordset {
         text: `SELECT t.id FROM "${this.table}" t WHERE ${where} ORDER BY t.id FOR UPDATE OF t`, params,
       }));
       if (locked.length !== this.ids.length) throw new AccessError('Record is unavailable');
-      this.env.cache.invalidate(this.model, this.ids);
+      this.env.cache.invalidateLocal(this.model, this.ids); // re-read under the lock (this env only)
       await checkRecordRules(this.env, this.model, this.ids, 'read');
     }
     await this.loadColumns(checkOnLoad);
@@ -435,6 +435,35 @@ export class RecordsetImpl implements Recordset {
       }
     }
     return out;
+  }
+
+  /**
+   * After create/write: this env drops its whole cache (x2many commands and hierarchy repaths touch
+   * other rows); other envs on the driver drop the written rows, the comodels of written x2many fields
+   * and, for hierarchies, the whole model.
+   */
+  private invalidateWritten(ids: readonly number[], fields: Iterable<string>): void {
+    const cache = this.env.cache;
+    cache.invalidate();
+    if (this.hasParentPath()) cache.invalidate(this.model);
+    else cache.invalidate(this.model, ids);
+    for (const name of fields) {
+      const f = this.meta.fields.get(name);
+      if (f?.comodel && (f.type === 'one2many' || f.type === 'many2many')) cache.invalidate(f.comodel);
+    }
+  }
+
+  /** Deleted rows and every model holding a many2one to a deleted model (SET NULL / CASCADE targets). */
+  private invalidateDeleted(deleted: ReadonlyMap<string, ReadonlySet<number>>): void {
+    const cache = this.env.cache;
+    const models = new Set([this.model, ...deleted.keys()]);
+    cache.invalidate(this.model, this.ids);
+    for (const [model, ids] of deleted) cache.invalidate(model, [...ids]);
+    for (const m of this.env.registry.models.values()) {
+      for (const f of m.fields.values()) {
+        if (f.type === 'many2one' && f.comodel && models.has(f.comodel)) { cache.invalidate(m.name); break; }
+      }
+    }
   }
 
   private async loadColumns(checkRules: boolean): Promise<void> {
@@ -538,7 +567,7 @@ export class RecordsetImpl implements Recordset {
         if (companyValues.size) await sqlCall(() => writeCompanyValues(this.env, this.meta, [r.id], companyValues, 'create'));
         for (const [fname, cmds] of x2many) await this.applyCommands(r.id, this.field(fname), cmds, 'create');
       }
-      this.env.cache.invalidate();
+      this.invalidateWritten(ids, written);
       if (this.hasParentPath()) for (const id of ids) await this.repathSubtree(id);
       await checkRecordRules(this.env, this.model, ids, 'create', [...written]);
       const created = new RecordsetImpl(this.env, this.model, ids);
@@ -645,7 +674,7 @@ export class RecordsetImpl implements Recordset {
       if (this.hasParentPath() && 'parent_id' in vals) for (const id of this.ids) await this.repathSubtree(id);
       // the new values must keep the records inside the user's rules (e.g. no moving to another company)
       await checkRecordRules(this.env, this.model, this.ids, 'write', [...changed]);
-      this.env.cache.invalidate();
+      this.invalidateWritten(this.ids, changed);
       mergeTodo(todo, await this.affectedWithInverse(changed, x2many));
       const done = await recompute(this.env, todo);
       await this.checkConstraints(changed);
@@ -711,13 +740,15 @@ export class RecordsetImpl implements Recordset {
       await recordHooks()?.beforeUnlink(this.env, this.model, this.ids);
       await assertGroupsUnreferenced(this.env.db, this.env.registry, this.model, this.ids);
       const periodDependents = await checkPeriodDeleteEffects(this.env, this.model, this.ids);
-      const { todo } = await cascadeAffected(this.env, this.model, this.ids);
+      const { todo, deleted } = await cascadeAffected(this.env, this.model, this.ids);
       const oldPaths = this.hasParentPath() ? (await this.env.db.query<{ parent_path: string | null }>({
         text: `SELECT parent_path FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]],
       })).map((row) => row.parent_path) : [];
       await sqlCall(() => this.env.db.query({ text: `DELETE FROM "${this.table}" WHERE id = ANY($1)`, params: [[...this.ids]] }));
-      // ON DELETE CASCADE / SET NULL may change rows of other models: drop the whole cache.
+      // ON DELETE CASCADE / SET NULL may change rows of other models: drop this whole cache and, in every
+      // env on the driver, the deleted rows plus all models that reference a deleted model.
       this.env.cache.invalidate();
+      this.invalidateDeleted(deleted);
       await checkPeriodDependents(this.env, periodDependents, true);
       if (this.hasParentPath()) await this.repathOrphans(oldPaths);
       await validateRecomputed(this.env, await recompute(this.env, todo));
