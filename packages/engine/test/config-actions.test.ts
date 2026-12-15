@@ -364,4 +364,33 @@ describe('ir.actions.server records', () => {
     await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.svc_ghost' }))
       .rejects.toBeInstanceOf(AccessError);
   });
+
+  it('refuses deleting a group that restricts an ir.button, so the button never reopens (#140)', async () => {
+    const [onlyGroup] = (await root.model('res.groups').create({ name: 'Approvers', code: 'cfga.group_approver' })).ids as number[];
+    await admin.model('ir.actions.server').create({
+      key: 'cfga.approve_btn', type: 'update_record', model_name: 'cfga.order', values_json: JSON.stringify({ note: "'approved'" }),
+    });
+    const [btnId] = (await admin.model('ir.button').create({
+      name: 'Approve', model_name: 'cfga.order', action: 'cfga.approve_btn', group_ids: [onlyGroup!],
+    })).ids as number[];
+    const order = await alice.model('cfga.order').create({ name: 'Group Delete', state: 'draft' });
+
+    await expect(root.model('res.groups').browse(onlyGroup!).unlink()).rejects.toThrow(/still used to restrict buttons/);
+    const [kept] = await root.model('ir.button').browse(btnId!).read(['group_ids']);
+    expect(kept?.group_ids).toEqual([onlyGroup]);
+
+    // a later unrelated edit keeps the button restricted
+    await admin.model('ir.button').browse(btnId!).write({ guard: "state == 'draft'" });
+    const [nx] = await tenant.driver.query<{ groups: string[] }>({
+      text: `SELECT groups FROM nx_button WHERE model=$1 AND ref=$2`, params: ['cfga.order', 'cfga.approve_btn'],
+    });
+    expect(nx?.groups).toEqual(['cfga.group_approver']);
+    await expect(new ButtonService(alice).execute('cfga.order', order.ids, { action: 'cfga.approve_btn' }))
+      .rejects.toBeInstanceOf(AccessError);
+
+    // once unlinked from every button, the group can be deleted
+    await admin.model('ir.button').browse(btnId!).unlink();
+    await root.model('res.groups').browse(onlyGroup!).unlink();
+    expect((await root.model('res.groups').search([['id', '=', onlyGroup!]])).ids).toEqual([]);
+  });
 });
