@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui';
 import { ApiError } from '~/composables/useApi';
+import { matchSuggestedMoveLines, parseBankCsv } from '~/utils/bankCsv';
 
 definePageMeta({
   layout: 'app',
@@ -26,6 +27,8 @@ interface MoveLineRecord {
   x_partner_id?: Many2OneValue;
   x_account_id?: Many2OneValue;
   x_currency_id?: Many2OneValue;
+  x_company_currency_id?: Many2OneValue;
+  x_company_id?: Many2OneValue;
   x_full_id?: Many2OneValue;
   x_debit?: number;
   x_credit?: number;
@@ -80,16 +83,16 @@ interface BankStatementLineRecord {
   x_move_line_id?: Many2OneValue;
 }
 
-interface ParsedCsvLine {
-  date: string;
-  name: string;
-  ref: string;
-  amount: number;
-}
-
 const { activeCompany } = useAuthStore();
 const bankLines = ref<BankStatementLineRecord[]>([]);
-const bankJournals = ref<Array<{ id: number; x_name: string; x_code: string }>>([]);
+const linkedMoveLineIds = ref<number[]>([]);
+const bankJournals = ref<Array<{ id: number; x_name: string; x_code: string; x_default_account_id?: Many2OneValue }>>([]);
+const bankJournalOptions = computed(() =>
+  bankJournals.value.map((j) => ({
+    value: j.id,
+    label: j.x_code ? `${j.x_code} · ${j.x_name}` : j.x_name,
+  })),
+);
 const loadingBank = ref(false);
 const importingBank = ref(false);
 const matchingLineId = ref<number | null>(null);
@@ -99,8 +102,8 @@ const stmtBalanceStart = ref(0);
 const stmtJournalId = ref<number | undefined>(undefined);
 const csvText = ref('');
 
-const reconcileActionKey = ref('reconcile');
-const unreconcileActionKey = ref('unreconcile');
+const reconcileActionKey = ref('th_accounting.reconcile');
+const unreconcileActionKey = ref('th_accounting.unreconcile');
 
 const selectedPaymentIds = ref<number[]>([]);
 const selectedInvoiceIds = ref<number[]>([]);
@@ -109,6 +112,13 @@ const allocateAmount = ref<number>(0);
 const confirmModalOpen = ref(false);
 const confirmMode = ref<'reconcile' | 'unreconcile'>('reconcile');
 const pendingUnreconcileLine = ref<MoveLineRecord | null>(null);
+
+function idOf(value: Many2OneValue): number | undefined {
+  if (typeof value === 'number') return value;
+  if (Array.isArray(value)) return typeof value[0] === 'number' ? value[0] : undefined;
+  if (value && typeof value === 'object' && typeof value.id === 'number') return value.id;
+  return undefined;
+}
 
 function m2oLabel(value: Many2OneValue): string {
   if (value === null || value === undefined) return '';
@@ -463,56 +473,9 @@ async function confirmAction(): Promise<void> {
   }
 }
 
-function splitCsvRow(row: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let quoted = false;
-  for (let i = 0; i < row.length; i++) {
-    const ch = row[i];
-    if (ch === '"') {
-      if (quoted && row[i + 1] === '"') { cur += '"'; i++; }
-      else quoted = !quoted;
-    } else if (ch === ',' && !quoted) {
-      out.push(cur.trim());
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur.trim());
-  return out;
-}
-
-const parsedCsvLines = computed<ParsedCsvLine[]>(() => {
-  const raw = csvText.value.trim();
-  if (!raw) return [];
-  const rows = raw.split(/\r?\n/).map(splitCsvRow).filter((r) => r.some(Boolean));
-  if (rows.length < 2) return [];
-  const header = rows[0]!.map((h) => h.toLowerCase());
-  const dateIdx = header.findIndex((h) => h.includes('date'));
-  const descIdx = header.findIndex((h) => h.includes('desc') || h.includes('label') || h.includes('name') || h.includes('detail'));
-  const refIdx = header.findIndex((h) => h.includes('ref'));
-  const amtIdx = header.findIndex((h) => h === 'amount' || h.includes('amount'));
-  const debitIdx = header.findIndex((h) => h.includes('debit') || h.includes('withdraw'));
-  const creditIdx = header.findIndex((h) => h.includes('credit') || h.includes('deposit'));
-
-  const out: ParsedCsvLine[] = [];
-  for (const r of rows.slice(1)) {
-    const date = (dateIdx >= 0 ? r[dateIdx] : r[0]) || stmtDate.value;
-    const name = (descIdx >= 0 ? r[descIdx] : r[1]) || 'Bank transaction';
-    const ref = refIdx >= 0 ? (r[refIdx] || '') : '';
-    let amount = 0;
-    if (amtIdx >= 0 && r[amtIdx]) {
-      amount = Number(r[amtIdx]!.replace(/,/g, '')) || 0;
-    } else if (debitIdx >= 0 || creditIdx >= 0) {
-      const debit = debitIdx >= 0 ? Number((r[debitIdx] || '0').replace(/,/g, '')) || 0 : 0;
-      const credit = creditIdx >= 0 ? Number((r[creditIdx] || '0').replace(/,/g, '')) || 0 : 0;
-      amount = Number((credit - debit).toFixed(2));
-    }
-    if (amount !== 0) out.push({ date, name, ref, amount });
-  }
-  return out;
-});
+const parsedCsvResult = computed(() => parseBankCsv(csvText.value, stmtDate.value));
+const parsedCsvLines = computed(() => parsedCsvResult.value.lines);
+const skippedCsvRows = computed(() => parsedCsvResult.value.skipped);
 
 function handleCsvFile(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -525,25 +488,35 @@ function handleCsvFile(event: Event): void {
 
 async function loadBankData(): Promise<void> {
   loadingBank.value = true;
+  errorBanner.value = null;
   try {
-    const [linesRes, journalsRes] = await Promise.all([
+    const [linesRes, linkedRes, journalsRes] = await Promise.all([
       api.post<{ records?: BankStatementLineRecord[] }>('/model/x_bank_statement_line/search_read', {
         domain: [['x_is_reconciled', '=', false]],
         limit: 200,
       }),
-      api.post<{ records?: Array<{ id: number; x_name: string; x_code: string }> }>('/model/x_journal/search_read', {
+      api.post<{ records?: Array<{ x_move_line_id?: Many2OneValue }> }>('/model/x_bank_statement_line/search_read', {
+        domain: [['x_move_line_id', '!=', false]],
+        fields: ['x_move_line_id'],
+        limit: 500,
+      }),
+      api.post<{ records?: Array<{ id: number; x_name: string; x_code: string; x_default_account_id?: Many2OneValue }> }>('/model/x_journal/search_read', {
         domain: [['x_type', 'in', ['bank', 'cash']]],
-        fields: ['id', 'x_name', 'x_code'],
+        fields: ['id', 'x_name', 'x_code', 'x_default_account_id'],
         limit: 50,
       }),
     ]);
     bankLines.value = linesRes.records ?? [];
+    linkedMoveLineIds.value = (linkedRes.records ?? [])
+      .map((r) => idOf(r.x_move_line_id))
+      .filter((id): id is number => typeof id === 'number');
     bankJournals.value = journalsRes.records ?? [];
     if (!stmtJournalId.value && bankJournals.value[0]) {
       stmtJournalId.value = bankJournals.value[0].id;
     }
-  } catch {
+  } catch (err: unknown) {
     bankLines.value = [];
+    errorBanner.value = formatApiError(err, 'Unable to load bank statement lines.');
   } finally {
     loadingBank.value = false;
   }
@@ -593,14 +566,120 @@ async function importBankStatement(): Promise<void> {
   }
 }
 
+const suggestedMoveLineMap = computed(() =>
+  matchSuggestedMoveLines(bankLines.value, unreconciledLines.value, linkedMoveLineIds.value),
+);
+
 function suggestedMoveLine(stmtLine: BankStatementLineRecord): MoveLineRecord | undefined {
-  const target = Math.abs(stmtLine.x_amount);
-  return unreconciledLines.value.find((m) => Math.abs(lineResidualAbs(m) - target) < 0.01);
+  return suggestedMoveLineMap.value[stmtLine.id];
+}
+
+async function resolveBankAccountId(companyId: number, journalId?: number): Promise<number | undefined> {
+  const journal = bankJournals.value.find((j) => j.id === journalId) ?? bankJournals.value[0];
+  const fromJournal = idOf(journal?.x_default_account_id);
+  if (fromJournal) return fromJournal;
+  const res = await api.post<{ records?: Array<{ id: number }> }>('/model/x_account/search_read', {
+    domain: [['x_company_id', '=', companyId], ['x_code', '=', '1110']],
+    fields: ['id'],
+    limit: 1,
+  });
+  return res.records?.[0]?.id;
 }
 
 async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveLineRecord): Promise<void> {
   matchingLineId.value = stmtLine.id;
+  errorBanner.value = null;
   try {
+    if (moveLine) {
+      const absAmount = Number(Math.abs(stmtLine.x_amount).toFixed(2));
+      const companyId = idOf(moveLine.x_company_id) ?? activeCompany.value;
+      const moveLineAccountId = idOf(moveLine.x_account_id);
+      const currencyId = idOf(moveLine.x_currency_id) ?? idOf(moveLine.x_company_currency_id);
+      const companyCurrencyId = idOf(moveLine.x_company_currency_id) ?? currencyId;
+      const partnerId = idOf(moveLine.x_partner_id);
+      const journalId = stmtJournalId.value ?? bankJournals.value[0]?.id;
+      const bankAccountId = companyId ? await resolveBankAccountId(companyId, journalId) : undefined;
+
+      if (!companyId || !moveLineAccountId || !currencyId || !companyCurrencyId || !bankAccountId || absAmount <= 0) {
+        throw new Error('Missing account, currency, or company details to post bank entry.');
+      }
+
+      const isPositiveStmt = stmtLine.x_amount > 0;
+      const moveRes = await api.post<{ ids?: number[] }>('/model/x_move/create', {
+        values: {
+          x_move_type: 'entry',
+          x_state: 'draft',
+          x_company_id: companyId,
+          ...(journalId ? { x_journal_id: journalId } : {}),
+          x_currency_id: currencyId,
+          x_company_currency_id: companyCurrencyId,
+          ...(partnerId ? { x_partner_id: partnerId } : {}),
+          x_date: stmtLine.x_date || stmtDate.value,
+          x_ref: stmtLine.x_ref || stmtLine.x_name,
+          x_line_ids: [
+            {
+              op: 'create',
+              values: {
+                x_name: stmtLine.x_name,
+                x_role: 'bank',
+                x_account_id: bankAccountId,
+                ...(partnerId ? { x_partner_id: partnerId } : {}),
+                x_debit: isPositiveStmt ? absAmount : 0,
+                x_credit: isPositiveStmt ? 0 : absAmount,
+                x_currency_id: currencyId,
+                x_company_currency_id: companyCurrencyId,
+                x_company_id: companyId,
+                x_amount_currency: isPositiveStmt ? absAmount : -absAmount,
+              },
+            },
+            {
+              op: 'create',
+              values: {
+                x_name: stmtLine.x_name,
+                x_role: isPositiveStmt ? 'receivable' : 'payable',
+                x_account_id: moveLineAccountId,
+                ...(partnerId ? { x_partner_id: partnerId } : {}),
+                x_debit: isPositiveStmt ? 0 : absAmount,
+                x_credit: isPositiveStmt ? absAmount : 0,
+                x_currency_id: currencyId,
+                x_company_currency_id: companyCurrencyId,
+                x_company_id: companyId,
+                x_amount_currency: isPositiveStmt ? -absAmount : absAmount,
+              },
+            },
+          ],
+        },
+      });
+      const moveId = moveRes.ids?.[0];
+      if (!moveId) {
+        throw new Error('Failed to create bank journal entry.');
+      }
+
+      await api.post('/model/x_move/button', {
+        ids: [moveId],
+        action: 'th_accounting.move_post',
+      });
+
+      const createdLinesRes = await api.post<{ records?: Array<{ id: number }> }>('/model/x_move_line/search_read', {
+        domain: [
+          ['x_move_id', '=', moveId],
+          ['x_account_id', '=', moveLineAccountId],
+          ['x_reconcilable', '=', true],
+        ],
+        fields: ['id'],
+        limit: 1,
+      });
+      const counterpartLineId = createdLinesRes.records?.[0]?.id;
+      if (!counterpartLineId) {
+        throw new Error('Posted bank entry has no reconcilable counterpart line.');
+      }
+
+      await api.post('/model/x_move_line/button', {
+        ids: [moveLine.id, counterpartLineId],
+        action: reconcileActionKey.value,
+      });
+    }
+
     await api.post('/model/x_bank_statement_line/write', {
       ids: [stmtLine.id],
       values: {
@@ -610,10 +689,14 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
     });
     toast.add({
       title: 'Statement line reconciled',
-      description: moveLine ? `Matched with ${lineReference(moveLine)}.` : 'Marked as reconciled.',
+      description: moveLine ? `Matched & reconciled with ${lineReference(moveLine)}.` : 'Marked as reconciled.',
       color: 'success',
     });
-    await loadBankData();
+    await Promise.all([
+      loadBankData(),
+      loadMoveLines(),
+      ...(reconciledLines.value.length > 0 ? [loadReconciledLines()] : []),
+    ]);
   } catch (err: unknown) {
     errorBanner.value = formatApiError(err, 'Failed to reconcile statement line.');
   } finally {
@@ -1093,7 +1176,16 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             <span class="text-xs text-muted">Columns: Date, Description, Reference, Amount (or Debit, Credit)</span>
           </div>
         </template>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+        <div class="grid grid-cols-1 md:grid-cols-5 gap-3 mb-3">
+          <USelect
+            v-model="stmtJournalId"
+            :items="bankJournalOptions"
+            value-key="value"
+            label-key="label"
+            placeholder="Bank Journal"
+            size="sm"
+            :disabled="bankJournalOptions.length === 0"
+          />
           <UInput v-model="stmtRef" placeholder="Statement Ref (e.g. KBank-2026-07)" size="sm" />
           <UInput v-model="stmtDate" type="date" size="sm" />
           <UInput v-model.number="stmtBalanceStart" type="number" step="0.01" placeholder="Starting Balance" size="sm" />
@@ -1110,9 +1202,25 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
           placeholder="Date,Description,Reference,Amount&#10;2026-07-10,Customer payment,INV/2026/0001,1070.00"
           class="w-full font-mono text-xs mb-3"
         />
+        <div
+          v-if="skippedCsvRows.length > 0"
+          class="mb-3 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-warning"
+        >
+          <p class="font-medium">
+            Skipped {{ skippedCsvRows.length }} invalid CSV row(s):
+          </p>
+          <ul class="mt-1 list-disc list-inside space-y-0.5">
+            <li v-for="row in skippedCsvRows.slice(0, 5)" :key="row.rowNumber">
+              Row {{ row.rowNumber }}: {{ row.reason }}
+            </li>
+          </ul>
+        </div>
         <div class="flex items-center justify-between gap-3">
           <span class="text-xs text-muted">
             Parsed: <strong>{{ parsedCsvLines.length }}</strong> lines
+            <span v-if="skippedCsvRows.length > 0" class="text-warning ml-2">
+              ({{ skippedCsvRows.length }} skipped)
+            </span>
           </span>
           <UButton
             label="Import Statement"
