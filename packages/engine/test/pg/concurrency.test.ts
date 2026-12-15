@@ -67,6 +67,25 @@ describe.skipIf(!pgUrl)('real PostgreSQL: multi-connection concurrency', () => {
   });
   afterAll(async () => { await manager?.closeAll(); });
 
+  it('an env that re-read the old committed row during another connection\'s write drops it at commit (#157)', async () => {
+    const [id] = await jobs(['cache-commit']);
+    const reader = env();
+    const note = async () => (await reader.model('pg.job').browse(id!).read(['note']))[0]!.note;
+    expect(await note()).toBeNull();
+    const written = gate();
+    const readDone = gate();
+    const tx = env().transaction(async (t) => {
+      await t.model('pg.job').browse(id!).write({ note: 'committed' });
+      written.open();
+      await readDone.wait;
+    });
+    await written.wait;
+    expect(await note()).toBeNull(); // other connection: the write is not visible yet, the old row is cached again
+    readDone.open();
+    await tx;
+    expect(await note()).toBe('committed');
+  });
+
   it('accepts one concurrent webhook replay and claims one committed delivery', async () => {
     const eventId = '6c577ca3-363d-4656-bb6d-551f40d09e8d';
     const [id] = await jobs(['notify']);
