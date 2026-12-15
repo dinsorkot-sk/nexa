@@ -623,7 +623,7 @@ describe('PacksService batched schema runs (#57)', { timeout: 120_000 }, () => {
       'Pack th_sales steps 134-202',
       'Live metadata change',
       'Pack th_crm steps 2-42',
-      'Pack th_purchasing steps 3-91',
+      'Pack th_purchasing steps 3-99',
     ]);
 
     // Re-applying th_sales (2 multi-step batches + 1 single-step schema run) writes 0 new revisions
