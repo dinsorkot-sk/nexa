@@ -251,3 +251,35 @@ describe('TransitionService', () => {
     expect(r.number).toBe('KEEP/1');
   });
 });
+
+describe('env record cache (#157)', () => {
+  it('a write through another env invalidates this env\'s cached record', async () => {
+    const id = await newMove(alice, { ref: 'before' });
+    expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('before');
+    await alice.model('tr.move').browse(id).write({ ref: 'after' });
+    expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('after');
+  });
+
+  it('the same holds inside one transaction on the shared driver handle', async () => {
+    const id = await newMove(alice, { ref: 'tx-before' });
+    await root.transaction(async (tx) => {
+      expect((await tx.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('tx-before');
+      await alice.model('tr.move').browse(id).write({ ref: 'tx-after' });
+      expect((await tx.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('tx-after');
+    });
+  });
+
+  it('a transition\'s effects are visible through the calling env and other envs', async () => {
+    const id = await newMove(alice, { ref: 'cache' });
+    const before = (await carol.model('tr.move').browse(id).read(['state', 'number', 'name']))[0]!;
+    expect(before.number).toBeNull();
+    // another env (e.g. a run-as owner env executing the button) has the record cached too
+    expect((await admin.model('tr.move').browse(id).read(['number']))[0]!.number).toBeNull();
+    expect(await post(carol, [id])).toEqual({ done: [id], skipped: [] });
+    const viaCaller = (await carol.model('tr.move').browse(id).read(['state', 'number', 'name']))[0]!;
+    expect(viaCaller.state).toBe('posted');
+    expect(viaCaller.number).toMatch(/^P\//);
+    expect(viaCaller.name).toBe('Posted');
+    expect((await admin.model('tr.move').browse(id).read(['number']))[0]!.number).toBe(viaCaller.number);
+  });
+});

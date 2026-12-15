@@ -11,11 +11,30 @@ export interface SecurityHolder {
   promise?: Promise<unknown>;
 }
 
+/**
+ * Record caches sharing one SQL driver handle (and so one transaction per async context). A write
+ * through any env must not leave another env's cache stale (Odoo invalidates every env of a cursor),
+ * so invalidations are broadcast to all live caches of the same driver. Weak references keep
+ * short-lived request envs collectable.
+ */
+type CacheGroup = Set<WeakRef<RecordCache>>;
+const cacheGroups = new WeakMap<object, CacheGroup>();
+
 /** Record cache: model -> id -> column values. */
 export class RecordCache {
   private readonly data = new Map<string, Map<number, Record<string, unknown>>>();
   /** Small derived lookups (e.g. decimal precisions); dropped on every invalidation. */
   readonly memo = new Map<string, unknown>();
+  private group: CacheGroup | undefined;
+
+  /** Joins the invalidation group of `db` (idempotent; a cache belongs to at most one driver). */
+  attach(db: object): void {
+    if (this.group) return;
+    let group = cacheGroups.get(db);
+    if (!group) cacheGroups.set(db, (group = new Set()));
+    group.add(new WeakRef(this));
+    this.group = group;
+  }
 
   get(model: string, id: number): Record<string, unknown> | undefined {
     return this.data.get(model)?.get(id);
@@ -27,7 +46,17 @@ export class RecordCache {
     m.set(id, { ...m.get(id), ...values });
   }
 
+  /** Drops the given rows (or model, or everything) from this cache and every cache on the same driver. */
   invalidate(model?: string, ids?: readonly number[]): void {
+    if (!this.group) return this.invalidateLocal(model, ids);
+    for (const ref of this.group) {
+      const cache = ref.deref();
+      if (cache) cache.invalidateLocal(model, ids);
+      else this.group.delete(ref);
+    }
+  }
+
+  private invalidateLocal(model?: string, ids?: readonly number[]): void {
     this.memo.clear();
     if (!model) return this.data.clear();
     if (!ids) return void this.data.delete(model);
@@ -119,9 +148,9 @@ export function setDefaultsProvider(provider: DefaultsProvider | undefined): voi
 export function defaultsProvider(): DefaultsProvider | undefined { return installedDefaults; }
 
 /**
- * Execution environment. Envs are meant to be short-lived (one per request/job): the cache
- * only sees writes made through this env and its derivatives (sudo/withContext/transaction).
- * Writes from other envs or raw SQL are not visible to an already-populated cache.
+ * Execution environment. Envs are meant to be short-lived (one per request/job). ORM writes through
+ * any env on the same driver handle invalidate the affected rows in every such env's cache; raw SQL
+ * writes are not visible to an already-populated cache.
  */
 export class EnvImpl implements Env {
   readonly tenant: string;
@@ -158,6 +187,7 @@ export class EnvImpl implements Env {
     this.registry = init.registry;
     this.db = init.db;
     this.cache = init.cache ?? new RecordCache();
+    this.cache.attach(init.db);
     this.security = init.security ?? {};
     this.automationStack = Object.freeze([...(init.automationStack ?? [])]);
     this.elevatedModels = init.elevatedModels?.size ? new Set(init.elevatedModels) : undefined;
