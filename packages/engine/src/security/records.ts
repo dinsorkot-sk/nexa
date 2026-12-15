@@ -115,8 +115,8 @@ export async function checkRuleRecords(records: Recordset): Promise<void> {
   const env = records.env as EnvImpl;
   await assertSystem(env);
   const rel = env.registry.get('ir.rule').fields.get('group_ids')!;
-  const rows = await env.db.query<{ name: string; model_name: string; domain_force: string | null; global: boolean } & Record<string, boolean>>({
-    text: `SELECT r.name, r.model_name, r.domain_force, r.perm_read, r.perm_write, r.perm_create, r.perm_unlink,
+  const rows = await env.db.query<{ name: string; model_name: string; domain_force: string | null; global: boolean; field_names: unknown } & Record<string, boolean>>({
+    text: `SELECT r.name, r.model_name, r.domain_force, r.perm_read, r.perm_write, r.perm_create, r.perm_unlink, r.field_names,
         NOT EXISTS (SELECT 1 FROM "${rel.relationTable}" x WHERE x."${rel.column1}" = r.id) AS global
       FROM ir_rule r WHERE r.id = ANY($1) ORDER BY r.id`,
     params: [[...records.ids]],
@@ -129,6 +129,7 @@ export async function checkRuleRecords(records: Recordset): Promise<void> {
       throw new ValidationError(`${label}: '${row.model_name}' is reference data; only group rules are allowed on it`);
     }
     if (!OPS.some((op) => row[`perm_${op}`])) throw new ValidationError(`${label}: at least one operation must be selected`);
+    ruleFieldNames(env, row.model_name, row.field_names, row, label);
     await validateRuleDomain(env, row.model_name, parseRuleDomain(row.domain_force), label, identity);
   }
   await syncSecurityRecords(env);
@@ -158,6 +159,39 @@ async function validateRuleDomain(
   }
 }
 
+const RULE_MAGIC = new Set(['id', 'create_date', 'write_date', 'create_uid', 'write_uid', 'parent_path']);
+const MAX_RULE_FIELDS = 50;
+
+/**
+ * Parses and (strict) validates `ir.rule.field_names`. A field-scoped rule applies only to write / create calls whose
+ * written values name one of the fields, so it must not select read or delete (they have no written values).
+ * Returns null for a record-wide rule.
+ */
+export function ruleFieldNames(
+  env: EnvImpl, model: string, raw: unknown, perms: Record<string, boolean | null> | null, label: string,
+): string[] | null {
+  let value = raw;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value) as unknown; } catch { throw new ValidationError(`${label}: written fields must be a JSON list`); }
+  }
+  if (value === null || value === undefined) return null;
+  if (!Array.isArray(value) || !value.length || value.length > MAX_RULE_FIELDS || value.some((f) => typeof f !== 'string' || !f)) {
+    throw new ValidationError(`${label}: written fields must be a non-empty list of up to ${MAX_RULE_FIELDS} field names`);
+  }
+  const fields = [...new Set(value as string[])];
+  if (perms) {
+    const meta = env.registry.get(model);
+    for (const f of fields) {
+      const def = meta.fields.get(f) ?? meta.companyDependentFields?.get(f);
+      if (!def || RULE_MAGIC.has(f)) throw new ValidationError(`${label}: '${f}' is not a writable field of '${model}'`);
+    }
+    if (perms.perm_read || perms.perm_unlink) {
+      throw new ValidationError(`${label}: a rule limited to written fields applies to write and create only (turn off read and delete)`);
+    }
+  }
+  return fields;
+}
+
 // ---------- sync ----------
 
 interface Excluded { access?: readonly number[]; rule?: readonly number[] }
@@ -182,8 +216,8 @@ export async function syncSecurityRecords(env: EnvImpl, excluded: Excluded = {})
   if (env.registry.models.has('ir.rule')) {
     const rel = env.registry.get('ir.rule').fields.get('group_ids')!;
     await db.query({ text: `DELETE FROM nx_rule WHERE module = $1`, params: [RECORDS_MODULE] });
-    const rows = await db.query<{ id: number; model_name: string; domain_force: string | null; groups: string[] } & Record<string, boolean | null>>({
-      text: `SELECT r.id, r.model_name, r.domain_force, r.perm_read, r.perm_write, r.perm_create, r.perm_unlink,
+    const rows = await db.query<{ id: number; model_name: string; domain_force: string | null; groups: string[]; field_names: unknown } & Record<string, boolean | null>>({
+      text: `SELECT r.id, r.model_name, r.domain_force, r.perm_read, r.perm_write, r.perm_create, r.perm_unlink, r.field_names,
           ARRAY(SELECT g.code FROM "${rel.relationTable}" x JOIN res_groups g ON g.id = x."${rel.column2}"
                 WHERE x."${rel.column1}" = r.id ORDER BY g.code) AS groups
         FROM ir_rule r WHERE r.active IS TRUE AND NOT (r.id = ANY($1)) ORDER BY r.id`,
@@ -191,11 +225,14 @@ export async function syncSecurityRecords(env: EnvImpl, excluded: Excluded = {})
     });
     for (const r of rows) {
       if (!syncable(env, r.model_name)) continue;
+      // An unparsable list (stored before validation existed) keeps the rule record-wide: fail closed.
+      let fields: string[] | null = null;
+      try { fields = ruleFieldNames(env, r.model_name, r.field_names, null, `Record rule ${r.id}`); } catch { fields = null; }
       await db.query({
-        text: `INSERT INTO nx_rule (module, name, model, groups, domain, perm_read, perm_write, perm_create, perm_unlink)
-               VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)`,
+        text: `INSERT INTO nx_rule (module, name, model, groups, domain, perm_read, perm_write, perm_create, perm_unlink, fields)
+               VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10)`,
         params: [RECORDS_MODULE, `ir.rule.${r.id}`, r.model_name, r.groups, JSON.stringify(parseRuleDomain(r.domain_force)),
-          ...OPS.map((op) => !!r[`perm_${op}`])],
+          ...OPS.map((op) => !!r[`perm_${op}`]), fields],
       });
     }
   }
