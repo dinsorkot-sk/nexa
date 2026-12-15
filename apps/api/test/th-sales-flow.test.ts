@@ -19,6 +19,16 @@ let companyId: number;
 let thbId: number;
 let adminToken: string;
 
+let partnerId: number;
+let uomId: number;
+let taxId: number;
+let prodId: number;
+let salesGroupId: number;
+let salesUserId: number;
+let salesEnv: Env;
+let orderId: number;
+let invoiceId: number;
+
 async function post(path: string, body?: unknown, token?: string) {
   const response = await fetch(new URL(`/api/${path}`, base), {
     method: 'POST',
@@ -30,6 +40,10 @@ async function post(path: string, body?: unknown, token?: string) {
   });
   const text = await response.text();
   return { status: response.status, body: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
+}
+
+function oneId(value: unknown): number {
+  return Array.isArray(value) ? (value[0] as number) : (value as number);
 }
 
 beforeAll(async () => {
@@ -69,6 +83,48 @@ beforeAll(async () => {
   const applyRes = await post('packs/th_sales/apply', { params: { company: companyId } }, adminToken);
   if (applyRes.status !== 200) throw new Error(`apply failed ${applyRes.status}: ${JSON.stringify(applyRes.body)}`);
   expect(applyRes.status).toBe(200);
+
+  [partnerId] = (await su.model('res.partner').create({ name: 'Siam Buyer Co.', email: 'buyer@siam.test' })).ids;
+  [uomId] = (await su.model('x_uom').create({ x_name: 'Unit', x_category: 'unit', x_factor: 1, x_company_id: companyId })).ids;
+  [taxId] = (await su.model('x_tax').create({ x_name: 'VAT 7%', x_amount: 7, x_price_include: false, x_company_id: companyId })).ids;
+  [prodId] = (await su.model('x_product').create({
+    x_name: 'Thai Silk Scarf',
+    x_sku: 'SILK-01',
+    x_uom_id: uomId,
+    x_tax_id: taxId,
+    x_list_price: 1000,
+    x_company_id: companyId,
+  })).ids;
+  [salesGroupId] = (await su.model('res.groups').search([['code', '=', 'th_sales.user']], { limit: 1 })).ids;
+  expect(salesGroupId).toBeGreaterThan(0);
+  [salesUserId] = (await su.model('res.users').create({
+    name: 'Sales Rep',
+    login: 'salesrep@siam.test',
+    company_id: companyId,
+    company_ids: [companyId],
+    group_ids: [{ op: 'set', ids: [salesGroupId!] }],
+  })).ids;
+  salesEnv = (await engine.tenant(TENANT)).env({ uid: salesUserId, companyIds: [companyId] });
+
+  [orderId] = (await su.model('x_sale_order').create({
+    x_name: 'QT-2026-001',
+    x_partner_id: partnerId,
+    x_user_id: salesUserId,
+    x_currency_id: thbId,
+    x_company_id: companyId,
+    x_line_ids: [{
+      op: 'create',
+      values: {
+        x_product_id: prodId,
+        x_name: 'Thai Silk Scarf',
+        x_qty: 2,
+        x_uom_id: uomId,
+        x_tax_id: taxId,
+        x_price_unit: 1000,
+        x_company_id: companyId,
+      },
+    }],
+  })).ids;
 }, 360_000);
 
 afterAll(async () => {
@@ -76,64 +132,12 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-describe('th_sales V06-T2 E2E sales flow', () => {
-  it('runs quotation -> PDF quote -> portal sign/accept -> SO -> delivery -> invoice', async () => {
-    let stage = 'setup:partner';
-    try {
-    const [partnerId] = (await su.model('res.partner').create({ name: 'Siam Buyer Co.', email: 'buyer@siam.test' })).ids;
-    stage = 'setup:uom_tax';
-    const [uomId] = (await su.model('x_uom').create({ x_name: 'Unit', x_category: 'unit', x_factor: 1, x_company_id: companyId })).ids;
-    const [taxId] = (await su.model('x_tax').create({ x_name: 'VAT 7%', x_amount: 7, x_price_include: false, x_company_id: companyId })).ids;
-    stage = 'setup:product';
-    const [prodId] = (await su.model('x_product').create({
-      x_name: 'Thai Silk Scarf',
-      x_sku: 'SILK-01',
-      x_uom_id: uomId,
-      x_tax_id: taxId,
-      x_list_price: 1000,
-      x_company_id: companyId,
-    })).ids;
-    stage = 'setup:user';
-    const [salesGroupId] = (await su.model('res.groups').search([['code', '=', 'th_sales.user']], { limit: 1 })).ids;
-    expect(salesGroupId).toBeGreaterThan(0);
-    const [salesUserId] = (await su.model('res.users').create({
-      name: 'Sales Rep',
-      login: 'salesrep@siam.test',
-      company_id: companyId,
-      company_ids: [companyId],
-      group_ids: [{ op: 'set', ids: [salesGroupId!] }],
-    })).ids;
-    const salesEnv = (await app.get(EngineService).tenant(TENANT)).env({ uid: salesUserId, companyIds: [companyId] });
-    stage = 'setup:order';
-
-    const [orderId] = (await su.model('x_sale_order').create({
-      x_name: 'QT-2026-001',
-      x_partner_id: partnerId,
-      x_user_id: salesUserId,
-      x_currency_id: thbId,
-      x_company_id: companyId,
-      x_line_ids: [{
-        op: 'create',
-        values: {
-          x_product_id: prodId,
-          x_name: 'Thai Silk Scarf',
-          x_qty: 2,
-          x_uom_id: uomId,
-          x_tax_id: taxId,
-          x_price_unit: 1000,
-          x_company_id: companyId,
-        },
-      }],
-    })).ids;
-
-    // 1. Check quotation totals
-    stage = '1:quotation';
+describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
+  it('computes quotation totals and renders the PDF quotation report', async () => {
     const [sentOrder] = await su.model('x_sale_order').browse(orderId).read(['x_state', 'x_amount_total']);
     expect(sentOrder?.x_state).toBe('draft');
     expect(sentOrder?.x_amount_total).toBeCloseTo(2140, 2);
 
-    // 2. PDF quote via shipped ir.actions.report
-    stage = '2:pdf';
     const [reportId] = (await su.model('ir.actions.report').search([
       ['model_name', '=', 'x_sale_order'],
       ['name', '=', 'Quotation / Sales Order'],
@@ -144,9 +148,9 @@ describe('th_sales V06-T2 E2E sales flow', () => {
       args: [[orderId]],
     }, adminToken);
     expect(pdfRes.status).toBe(200);
+  });
 
-    // 3. Portal link validation + sign/accept (negative & positive)
-    stage = '3:portal';
+  it('validates portal link permissions and executes single-use portal sign/accept', async () => {
     const badFieldLink = await post('portal/links', {
       model: 'x_sale_order',
       recordId: orderId,
@@ -177,7 +181,7 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     expect(readRes.status).toBe(200);
     expect((readRes.body.values as Record<string, unknown>).x_state).toBe('draft');
 
-    // Empty body / missing signature must fail
+    // Empty body / missing signature must fail without consuming the token
     const emptyActRes = await post('portal/act', {}, portalToken);
     expect(emptyActRes.status).toBeGreaterThanOrEqual(400);
 
@@ -190,30 +194,33 @@ describe('th_sales V06-T2 E2E sales flow', () => {
     expect((actRes.body.values as Record<string, unknown>).x_signed_by).toBe('Somchai K.');
     expect((actRes.body.values as Record<string, unknown>).x_signed_at).toBeTruthy();
 
-    // Accepting twice must fail
+    // Accepting twice must return 404 (single-use token consumed)
     const secondActRes = await post('portal/act', {
       values: { x_signed_by: 'Somchai K.', x_signature: 'signed-ok' },
     }, portalToken);
-    expect(secondActRes.status).toBeGreaterThanOrEqual(400);
+    expect(secondActRes.status).toBe(404);
+  });
 
-    // 4. Create & validate delivery (as non-admin sales user)
-    stage = '4:delivery';
-    // Confirm auto-creates the delivery + picking (automation_order_confirm_delivery); no manual create.
+  it('creates and validates the delivery for a confirmed sales order', async () => {
     const [soWithDeliv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_delivery_id']);
-    const deliveryId = Array.isArray(soWithDeliv?.x_delivery_id) ? soWithDeliv.x_delivery_id[0] as number : soWithDeliv?.x_delivery_id as number;
+    const deliveryId = oneId(soWithDeliv?.x_delivery_id);
     expect(deliveryId).toBeGreaterThan(0);
 
     await expect(salesEnv.model('x_sale_delivery').browse(deliveryId).write({ x_state: 'done' })).rejects.toThrow(/transition/i);
     await new ServerActionService(salesEnv).run('th_sales.delivery_validate', { model: 'x_sale_delivery', ids: [deliveryId] });
     const [doneDeliv] = await salesEnv.model('x_sale_delivery').browse(deliveryId).read(['x_state']);
     expect(doneDeliv?.x_state).toBe('done');
+  });
 
-    // 5. Create & post invoice (as non-admin sales user) + lifecycle locks
-    stage = '5:invoice';
+  it('creates, updates, posts, and freezes the sales invoice', async () => {
     await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [orderId] });
     const [soWithInv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
-    const invoiceId = Array.isArray(soWithInv?.x_invoice_id) ? soWithInv.x_invoice_id[0] as number : soWithInv?.x_invoice_id as number;
+    invoiceId = oneId(soWithInv?.x_invoice_id);
     expect(invoiceId).toBeGreaterThan(0);
+
+    const [draftInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_name', 'x_state']);
+    expect(draftInv?.x_state).toBe('draft');
+    expect(draftInv?.x_name).toMatch(/^INV\//);
 
     // Editing qty on a draft invoice line must recompute line & header totals
     const [draftInvLineId] = (await salesEnv.model('x_sale_invoice_line').search([['x_invoice_id', '=', invoiceId]])).ids;
@@ -228,19 +235,227 @@ describe('th_sales V06-T2 E2E sales flow', () => {
 
     await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_state: 'posted' })).rejects.toThrow(/transition/i);
     await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
-    const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_state', 'x_amount_total']);
+    const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_name', 'x_state', 'x_amount_total']);
     expect(postedInv?.x_state).toBe('posted');
+    expect(postedInv?.x_name).toMatch(/^INV\//);
     expect(postedInv?.x_amount_total).toBeCloseTo(3210, 2);
 
     // Posted invoice and its lines must be frozen
-    await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_name: 'TAMPERED' })).rejects.toThrow(/lock|read-only|frozen/i);
+    await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_date: '2026-01-01' })).rejects.toThrow(/lock|read-only|frozen/i);
     const [invLineId] = (await salesEnv.model('x_sale_invoice_line').search([['x_invoice_id', '=', invoiceId]])).ids;
     await expect(salesEnv.model('x_sale_invoice_line').browse(invLineId!).write({ x_qty: 99 })).rejects.toThrow(/lock|frozen|read-only/i);
-    } catch (err: unknown) {
-      const e = err as Record<string, unknown>;
-      throw new Error(`Failed at ${stage}: ${e?.message ?? String(err)} | detail=${e?.detail ?? ''} | constraint=${e?.constraint ?? ''}`);
-    }
-  }, 240_000);
+  });
+
+  it('computes price-included VAT accurately on sales order and invoice lines', async () => {
+    const [incTaxId] = (await su.model('x_tax').create({
+      x_name: 'VAT 7% Included',
+      x_amount: 7,
+      x_price_include: true,
+      x_company_id: companyId,
+    })).ids;
+    const [incOrderId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-INC-001',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: prodId,
+          x_name: 'Scarf VAT Included',
+          x_qty: 2,
+          x_uom_id: uomId,
+          x_tax_id: incTaxId,
+          x_price_unit: 1070,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [incOrderId!] });
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [incOrderId!] });
+    const [soRow] = await salesEnv.model('x_sale_order').browse(incOrderId!).read(['x_invoice_id']);
+    const incInvId = oneId(soRow?.x_invoice_id);
+    await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [incInvId] });
+
+    const [incInvLine] = await salesEnv.model('x_sale_invoice_line').searchRead(
+      [['x_invoice_id', '=', incInvId]],
+      ['x_price_include', 'x_subtotal', 'x_tax_amount', 'x_total'],
+    );
+    expect(incInvLine?.x_price_include).toBe(true);
+    expect(incInvLine?.x_subtotal).toBeCloseTo(2000, 2);
+    expect(incInvLine?.x_tax_amount).toBeCloseTo(140, 2);
+    expect(incInvLine?.x_total).toBeCloseTo(2140, 2);
+
+    const [incInv] = await salesEnv.model('x_sale_invoice').browse(incInvId).read(['x_name', 'x_amount_total']);
+    expect(incInv?.x_amount_total).toBeCloseTo(2140, 2);
+    expect(incInv?.x_name).toMatch(/^INV\//);
+  });
+
+  it('blocks cancelling a sales order when a posted invoice exists, and allows cancel when invoice is draft', async () => {
+    const [soId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-INV-GUARD',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: prodId,
+          x_name: 'Thai Silk Scarf',
+          x_qty: 1,
+          x_uom_id: uomId,
+          x_tax_id: taxId,
+          x_price_unit: 1000,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [soId!] });
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
+    const [soRow] = await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']);
+    const invId = oneId(soRow?.x_invoice_id);
+    await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invId] });
+
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [soId!] }),
+    ).rejects.toThrow(/posted invoice already exists/i);
+    expect((await salesEnv.model('x_sale_order').browse(soId!).read(['x_state']))[0]?.x_state).toBe('sale');
+
+    const [soDraftInvId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-INV-DRAFT-CANCEL',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: {
+          x_product_id: prodId,
+          x_name: 'Thai Silk Scarf',
+          x_qty: 1,
+          x_uom_id: uomId,
+          x_tax_id: taxId,
+          x_price_unit: 1000,
+          x_company_id: companyId,
+        },
+      }],
+    })).ids;
+    await new ServerActionService(salesEnv).run('th_sales.confirm', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    await new ServerActionService(salesEnv).run('th_sales.cancel', { model: 'x_sale_order', ids: [soDraftInvId!] });
+    expect((await salesEnv.model('x_sale_order').browse(soDraftInvId!).read(['x_state']))[0]?.x_state).toBe('cancel');
+    // The draft invoice of a cancelled order cannot be posted: no revenue and no invoice number for it
+    const [cancelledSo] = await salesEnv.model('x_sale_order').browse(soDraftInvId!).read(['x_invoice_id']);
+    const orphanInvId = oneId(cancelledSo?.x_invoice_id);
+    await expect(
+      new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [orphanInvId] }),
+    ).rejects.toThrow(/sales order is cancelled/i);
+    const [orphan] = await salesEnv.model('x_sale_invoice').browse(orphanInvId).read(['x_state', 'x_name']);
+    expect(orphan?.x_state).toBe('draft');
+  });
+
+  it('lets a sales order be invoiced again after its draft invoice is cancelled', async () => {
+    const [soId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-REINVOICE',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: prodId, x_name: 'Thai Silk Scarf', x_qty: 1, x_uom_id: uomId, x_tax_id: taxId, x_price_unit: 1000, x_company_id: companyId },
+      }],
+    })).ids;
+    const actions = new ServerActionService(salesEnv);
+    await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [soId!] });
+    await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
+    const first = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
+    // a live draft still blocks a second invoice
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+    await actions.run('th_sales.invoice_cancel', { model: 'x_sale_invoice', ids: [first] });
+    expect((await salesEnv.model('x_sale_invoice').browse(first).read(['x_state']))[0]?.x_state).toBe('cancel');
+    await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
+    const second = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
+    expect(second).not.toBe(first);
+    await actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [second] });
+    const [posted] = await salesEnv.model('x_sale_invoice').browse(second).read(['x_state', 'x_name', 'x_order_id']);
+    expect(posted?.x_state).toBe('posted');
+    expect(posted?.x_name).toMatch(/^INV\//);
+    expect(oneId(posted?.x_order_id)).toBe(soId);
+    // once posted, the order cannot be invoiced again
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+  });
+
+  it('finds invoices by order even when the x_invoice_id link is cleared by hand', async () => {
+    const [soId] = (await su.model('x_sale_order').create({
+      x_name: 'QT-UNLINKED',
+      x_partner_id: partnerId,
+      x_user_id: salesUserId,
+      x_currency_id: thbId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_product_id: prodId, x_name: 'Thai Silk Scarf', x_qty: 1, x_uom_id: uomId, x_tax_id: taxId, x_price_unit: 1000, x_company_id: companyId },
+      }],
+    })).ids;
+    const actions = new ServerActionService(salesEnv);
+    const clearLink = () => su.model('x_sale_order').browse(soId!).write({ x_invoice_id: false });
+    await actions.run('th_sales.confirm', { model: 'x_sale_order', ids: [soId!] });
+    await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
+    const draft = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
+
+    // a draft invoice still blocks a new one after the link is cleared
+    await clearLink();
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+
+    // a second invoice for the same order cannot be posted once one is posted
+    const [extra] = (await su.model('x_sale_invoice').create({ x_order_id: soId, x_partner_id: partnerId, x_currency_id: thbId, x_company_id: companyId })).ids;
+    await actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [draft] });
+    await expect(actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [extra!] })).rejects.toThrow(/already posted/i);
+    expect((await su.model('x_sale_invoice').browse(extra!).read(['x_state']))[0]?.x_state).toBe('draft');
+
+    // a posted invoice blocks a new invoice and the order cancel, even without the link
+    await clearLink();
+    await actions.run('th_sales.invoice_cancel', { model: 'x_sale_invoice', ids: [extra!] });
+    await expect(actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/Invoice already created/);
+    await expect(actions.run('th_sales.cancel', { model: 'x_sale_order', ids: [soId!] })).rejects.toThrow(/posted invoice already exists/i);
+    expect((await salesEnv.model('x_sale_order').browse(soId!).read(['x_state']))[0]?.x_state).toBe('sale');
+  });
+
+  it('denies sales order and invoice access to a user without th_sales group or from another company', async () => {
+    const engine = app.get(EngineService);
+    const tenantHandle = await engine.tenant(TENANT);
+    const [baseGroupId] = (await su.model('res.groups').search([['code', '=', 'base.group_user']], { limit: 1 })).ids;
+    const [noGroupUid] = (await su.model('res.users').create({
+      name: 'No Sales Group',
+      login: 'nogroup@siam.test',
+      company_id: companyId,
+      company_ids: [companyId],
+      group_ids: [{ op: 'set', ids: [baseGroupId!] }],
+    })).ids;
+    const noGroupEnv = tenantHandle.env({ uid: noGroupUid!, companyIds: [companyId] });
+
+    await expect(noGroupEnv.model('x_sale_order').search([])).rejects.toThrow(/not allowed|access/i);
+    await expect(noGroupEnv.model('x_sale_invoice').search([])).rejects.toThrow(/not allowed|access/i);
+
+    const [otherCompanyId] = (await su.model('res.company').create({ name: 'Other Co.' })).ids;
+    const [otherCoUid] = (await su.model('res.users').create({
+      name: 'Other Co Sales',
+      login: 'otherco@siam.test',
+      company_id: otherCompanyId,
+      company_ids: [otherCompanyId!],
+      group_ids: [{ op: 'set', ids: [salesGroupId] }],
+    })).ids;
+    const otherCoEnv = tenantHandle.env({ uid: otherCoUid!, companyIds: [otherCompanyId!] });
+
+    expect((await otherCoEnv.model('x_sale_order').search([['id', '=', orderId]])).ids).toEqual([]);
+    expect((await otherCoEnv.model('x_sale_invoice').search([['id', '=', invoiceId]])).ids).toEqual([]);
+    await expect(otherCoEnv.model('x_sale_order').browse(orderId).write({ x_name: 'CROSS-CO' })).rejects.toThrow(/access|rule|company/i);
+    await expect(otherCoEnv.model('x_sale_invoice').browse(invoiceId).write({ x_name: 'CROSS-CO' })).rejects.toThrow(/access|rule|company|lock/i);
+  });
 
   it('rejects th_sales until th_product, th_accounting, th_inventory are applied, and rejects an install older than freshFrom 1.5.0 (1.3.0)', async () => {
     const engine = app.get(EngineService);
