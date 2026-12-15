@@ -58,9 +58,8 @@ describe('th_inventory #141 per-type transfer numbers', { timeout: 300_000 }, ()
   let legacyDraft = 0;
 
   const year = new Date().getFullYear();
-  // a fresh env per read: an env caches the record it has read
   const number = async (id: number) =>
-    (await handle.env({ uid: 1 }).model('x_stock_picking').browse(id).read(['x_number']))[0]!.x_number;
+    (await su.model('x_stock_picking').browse(id).read(['x_number']))[0]!.x_number;
 
   async function picking(c: 'A' | 'B', type: string, qty = 1): Promise<number> {
     const e = env[c]!;

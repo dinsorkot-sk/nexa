@@ -415,6 +415,8 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     await new ButtonService(crmUserA).execute('x_crm_lead', [quotedLeadId!], { action: 'th_crm.mark_won' });
     const [quoted] = await crmUserA.model('x_crm_lead').browse(quotedLeadId!).read(['x_name', 'x_probability', 'x_quotation_id']);
     expect(quoted?.x_name).toBe('Renamed by Sales user');
+    // the superuser env that created the lead sees the rename made through other users' envs (#157)
+    expect((await su.model('x_crm_lead').browse(quotedLeadId!).read(['x_name']))[0]!.x_name).toBe('Renamed by Sales user');
     expect(quoted?.x_probability).toBe(100);
     expect(Array.isArray(quoted?.x_quotation_id) ? quoted.x_quotation_id[0] : quoted?.x_quotation_id).toBe(foreignOrderId);
     // ...but linking, unlinking or replacing another user's quotation is still refused, on write and on create

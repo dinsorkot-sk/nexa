@@ -7,6 +7,7 @@ import {
 import { configAccess, configModels, configRules } from '../src/base/config-models.js';
 import { LifecycleError } from '../src/policy/index.js';
 import { TransitionService, transitionAccess, transitionModels } from '../src/policy/transition.js';
+import { RecordCache } from '../src/orm/env.js';
 
 const all = { read: true, write: true, create: true, unlink: true };
 const models: ModelDef[] = [
@@ -249,5 +250,62 @@ describe('TransitionService', () => {
     const r = await read(id);
     expect(r.state).toBe('posted');
     expect(r.number).toBe('KEEP/1');
+  });
+});
+
+describe('env record cache (#157)', () => {
+  it('a write through another env invalidates this env\'s cached record', async () => {
+    const id = await newMove(alice, { ref: 'before' });
+    expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('before');
+    await alice.model('tr.move').browse(id).write({ ref: 'after' });
+    expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('after');
+  });
+
+  it('the same holds inside one transaction on the shared driver handle', async () => {
+    const id = await newMove(alice, { ref: 'tx-before' });
+    await root.transaction(async (tx) => {
+      expect((await tx.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('tx-before');
+      await alice.model('tr.move').browse(id).write({ ref: 'tx-after' });
+      expect((await tx.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('tx-after');
+    });
+  });
+
+  it('a transition\'s effects are visible through the calling env and other envs', async () => {
+    const id = await newMove(alice, { ref: 'cache' });
+    const before = (await carol.model('tr.move').browse(id).read(['state', 'number', 'name']))[0]!;
+    expect(before.number).toBeNull();
+    // another env (e.g. a run-as owner env executing the button) has the record cached too
+    expect((await admin.model('tr.move').browse(id).read(['number']))[0]!.number).toBeNull();
+    expect(await post(carol, [id])).toEqual({ done: [id], skipped: [] });
+    const viaCaller = (await carol.model('tr.move').browse(id).read(['state', 'number', 'name']))[0]!;
+    expect(viaCaller.state).toBe('posted');
+    expect(viaCaller.number).toMatch(/^P\//);
+    expect(viaCaller.name).toBe('Posted');
+    expect((await admin.model('tr.move').browse(id).read(['number']))[0]!.number).toBe(viaCaller.number);
+  });
+
+  it('a failed transaction clears every env of the driver, including rows cached inside it', async () => {
+    const id = await newMove(alice, { ref: 'rb-before' });
+    await expect(root.transaction(async (tx) => {
+      await tx.model('tr.move').browse(id).write({ ref: 'rb-uncommitted' });
+      expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('rb-uncommitted');
+      throw new Error('boom');
+    })).rejects.toThrow('boom');
+    expect((await carol.model('tr.move').browse(id).read(['ref']))[0]!.ref).toBe('rb-before');
+  });
+
+  it('scoped invalidations reach only caches of the same driver; full clears stay local', () => {
+    const [driverA, driverB] = [{}, {}];
+    const a1 = new RecordCache(); const a2 = new RecordCache(); const b = new RecordCache();
+    a1.attach(driverA); a2.attach(driverA); b.attach(driverB);
+    for (const c of [a1, a2, b]) { c.set('m', 1, { x: 1 }); c.set('m', 2, { x: 2 }); c.set('n', 1, { y: 1 }); }
+    a1.invalidate('m', [1]);
+    expect([a1.get('m', 1), a2.get('m', 1), a2.get('m', 2), b.get('m', 1)]).toEqual([undefined, undefined, { x: 2 }, { x: 1 }]);
+    a1.invalidate();
+    expect([a1.get('n', 1), a2.get('n', 1)]).toEqual([undefined, { y: 1 }]);
+    a2.invalidate('n');
+    expect([a2.get('n', 1), b.get('n', 1)]).toEqual([undefined, { y: 1 }]);
+    a1.set('m', 2, { x: 2 }); a2.invalidateGroup();
+    expect([a1.get('m', 2), a2.get('m', 2), b.get('m', 2)]).toEqual([undefined, undefined, { x: 2 }]);
   });
 });
