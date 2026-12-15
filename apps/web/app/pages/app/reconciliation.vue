@@ -51,11 +51,18 @@ interface ErrorBanner {
 const api = useApi();
 const toast = useToast();
 const { formatMoney, formatDate } = useFormatters();
+const { t } = useI18n();
+const { canAccessReconciliation } = useStaffRole();
+
+useSeoMeta({
+  title: () => `${t('reconciliation.title')} — Nexa ERP`,
+});
 
 const loading = ref(true);
 const loadingReconciled = ref(false);
 const submitting = ref(false);
 const modelNotInstalled = ref(false);
+const permissionDenied = ref(false);
 const errorBanner = ref<ErrorBanner | null>(null);
 
 const activeTab = ref<'open' | 'reconciled' | 'bank'>('open');
@@ -138,7 +145,7 @@ function lineReference(line: MoveLineRecord): string {
 }
 
 function linePartner(line: MoveLineRecord): string {
-  return m2oLabel(line.x_partner_id) || 'No partner';
+  return m2oLabel(line.x_partner_id) || t('reconciliation.noPartner');
 }
 
 function lineCurrency(line: MoveLineRecord): string {
@@ -240,29 +247,29 @@ function toggleInvoice(id: number, checked: boolean | 'indeterminate'): void {
   }
 }
 
-const paymentColumns: TableColumn<MoveLineRecord>[] = [
+const paymentColumns = computed<TableColumn<MoveLineRecord>[]>(() => [
   { id: 'select', header: '' },
-  { id: 'reference', header: 'Payment / Credit' },
-  { id: 'partner', header: 'Partner' },
-  { id: 'date', header: 'Date' },
-  { id: 'residual', header: 'Open Amount' },
-];
+  { id: 'reference', header: t('reconciliation.colPayment') },
+  { id: 'partner', header: t('reconciliation.colPartner') },
+  { id: 'date', header: t('reconciliation.colDate') },
+  { id: 'residual', header: t('reconciliation.colOpenAmount') },
+]);
 
-const invoiceColumns: TableColumn<MoveLineRecord>[] = [
+const invoiceColumns = computed<TableColumn<MoveLineRecord>[]>(() => [
   { id: 'select', header: '' },
-  { id: 'reference', header: 'Invoice' },
-  { id: 'partner', header: 'Partner' },
-  { id: 'date', header: 'Date' },
-  { id: 'residual', header: 'Open Amount' },
-];
+  { id: 'reference', header: t('reconciliation.colInvoice') },
+  { id: 'partner', header: t('reconciliation.colPartner') },
+  { id: 'date', header: t('reconciliation.colDate') },
+  { id: 'residual', header: t('reconciliation.colOpenAmount') },
+]);
 
-const reconciledColumns: TableColumn<MoveLineRecord>[] = [
-  { id: 'reference', header: 'Move Line' },
-  { id: 'partner', header: 'Partner' },
-  { id: 'date', header: 'Date' },
-  { id: 'amount', header: 'Amount' },
+const reconciledColumns = computed<TableColumn<MoveLineRecord>[]>(() => [
+  { id: 'reference', header: t('reconciliation.colMoveLine') },
+  { id: 'partner', header: t('reconciliation.colPartner') },
+  { id: 'date', header: t('reconciliation.colDate') },
+  { id: 'amount', header: t('reconciliation.colAmount') },
   { id: 'actions', header: '' },
-];
+]);
 
 function isModelMissingError(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
@@ -344,6 +351,13 @@ async function loadMoveLines(): Promise<void> {
   loading.value = true;
   errorBanner.value = null;
   modelNotInstalled.value = false;
+  permissionDenied.value = false;
+
+  if (!canAccessReconciliation.value) {
+    permissionDenied.value = true;
+    loading.value = false;
+    return;
+  }
 
   try {
     const [searchRes] = await Promise.all([
@@ -362,7 +376,10 @@ async function loadMoveLines(): Promise<void> {
       await loadReconciledLines();
     }
   } catch (err: unknown) {
-    if (isModelMissingError(err)) {
+    if (isPermissionDeniedError(err)) {
+      permissionDenied.value = true;
+      unreconciledLines.value = [];
+    } else if (isModelMissingError(err)) {
       modelNotInstalled.value = true;
       unreconciledLines.value = [];
     } else {
@@ -409,8 +426,8 @@ async function confirmAction(): Promise<void> {
       });
       confirmModalOpen.value = false;
       toast.add({
-        title: 'Reconciliation completed',
-        description: `Allocated ${formatMoney(allocateAmount.value, activeCurrency.value)} across ${ids.length} move lines.`,
+        title: t('reconciliation.reconcileSuccess'),
+        description: `${formatMoney(allocateAmount.value, activeCurrency.value)} (${ids.length})`,
         color: 'success',
       });
       selectedPaymentIds.value = [];
@@ -426,8 +443,8 @@ async function confirmAction(): Promise<void> {
       confirmModalOpen.value = false;
       pendingUnreconcileLine.value = null;
       toast.add({
-        title: 'Unreconciled successfully',
-        description: `${lineReference(target)} is now open for matching.`,
+        title: t('reconciliation.unreconcileSuccess'),
+        description: lineReference(target),
         color: 'success',
       });
       await Promise.all([loadMoveLines(), loadReconciledLines()]);
@@ -610,31 +627,31 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">
-          Payment Reconciliation
+          {{ t('reconciliation.title') }}
         </h1>
         <p class="text-sm text-muted">
-          Match unreconciled payments and credits against open invoices.
+          {{ t('reconciliation.subtitle') }}
         </p>
       </div>
 
       <div class="flex items-center gap-2">
         <div class="inline-flex rounded-lg border border-default p-0.5 bg-elevated/40">
           <UButton
-            label="Unreconciled"
+            :label="t('reconciliation.tabOpen')"
             size="xs"
             :color="activeTab === 'open' ? 'primary' : 'neutral'"
             :variant="activeTab === 'open' ? 'solid' : 'ghost'"
             @click="activeTab = 'open'"
           />
           <UButton
-            label="Reconciled"
+            :label="t('reconciliation.tabReconciled')"
             size="xs"
             :color="activeTab === 'reconciled' ? 'primary' : 'neutral'"
             :variant="activeTab === 'reconciled' ? 'solid' : 'ghost'"
             @click="activeTab = 'reconciled'"
           />
           <UButton
-            label="Bank Statements"
+            :label="t('reconciliation.tabBank')"
             size="xs"
             :color="activeTab === 'bank' ? 'primary' : 'neutral'"
             :variant="activeTab === 'bank' ? 'solid' : 'ghost'"
@@ -643,7 +660,7 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
         </div>
 
         <UButton
-          label="Refresh"
+          :label="t('reconciliation.refresh')"
           icon="i-lucide-refresh-cw"
           color="neutral"
           variant="outline"
@@ -664,7 +681,7 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
     >
       <template #actions>
         <UButton
-          label="Dismiss"
+          :label="t('reconciliation.dismiss')"
           color="error"
           variant="ghost"
           size="xs"
@@ -673,22 +690,39 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
       </template>
     </UAlert>
 
-    <!-- Model not installed state -->
+    <!-- Permission denied state -->
     <UEmpty
-      v-if="!loading && modelNotInstalled"
-      icon="i-lucide-layers"
-      title="Accounting move lines are not installed yet"
-      description="The x_move_line model is not configured in this workspace. Apply an accounting starter pack or create the model in Studio to start reconciling payments."
+      v-if="!loading && permissionDenied"
+      icon="i-lucide-shield-alert"
+      :title="t('reconciliation.permissionDeniedTitle')"
+      :description="t('reconciliation.permissionDeniedDesc')"
     >
       <template #actions>
         <UButton
-          label="Open Company & Packs"
+          :label="t('reconciliation.backToWorkspace')"
+          icon="i-lucide-arrow-left"
+          color="primary"
+          to="/app"
+        />
+      </template>
+    </UEmpty>
+
+    <!-- Model not installed state -->
+    <UEmpty
+      v-else-if="!loading && modelNotInstalled"
+      icon="i-lucide-layers"
+      :title="t('reconciliation.notInstalledTitle')"
+      :description="t('reconciliation.notInstalledDesc')"
+    >
+      <template #actions>
+        <UButton
+          :label="t('reconciliation.openCompanyPacks')"
           icon="i-lucide-building-2"
           color="primary"
           to="/admin/company"
         />
         <UButton
-          label="Retry"
+          :label="t('staff.retry')"
           color="neutral"
           variant="outline"
           @click="loadMoveLines"
@@ -701,19 +735,19 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
       <UEmpty
         v-if="!loading && unreconciledLines.length === 0 && !errorBanner"
         icon="i-lucide-check-circle-2"
-        title="All items are reconciled"
-        description="There are no unreconciled payments, credits, or open invoices for the active company."
+        :title="t('reconciliation.allReconciledTitle')"
+        :description="t('reconciliation.allReconciledDesc')"
       >
         <template #actions>
           <UButton
-            label="Refresh"
+            :label="t('reconciliation.refresh')"
             icon="i-lucide-refresh-cw"
             color="primary"
             variant="outline"
             @click="loadMoveLines"
           />
           <UButton
-            label="View Reconciled"
+            :label="t('reconciliation.viewReconciled')"
             color="neutral"
             variant="ghost"
             @click="activeTab = 'reconciled'"
@@ -728,11 +762,11 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             <template #header>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="font-medium text-sm">Unreconciled Payments / Credits</span>
+                  <span class="font-medium text-sm">{{ t('reconciliation.paymentsHeading') }}</span>
                   <UBadge :label="String(payments.length)" color="neutral" variant="subtle" size="xs" />
                 </div>
                 <span v-if="selectedPaymentsTotal > 0" class="text-xs font-medium text-primary">
-                  Selected: {{ formatMoney(selectedPaymentsTotal, activeCurrency) }}
+                  {{ t('reconciliation.selectedAmount', { amount: formatMoney(selectedPaymentsTotal, activeCurrency) }) }}
                 </span>
               </div>
             </template>
@@ -766,7 +800,7 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             </UTable>
 
             <p v-if="!loading && payments.length === 0" class="text-sm text-muted py-4 text-center">
-              No unreconciled payments or credits.
+              {{ t('reconciliation.noPayments') }}
             </p>
           </UCard>
 
@@ -774,11 +808,11 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             <template #header>
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <span class="font-medium text-sm">Open Invoices</span>
+                  <span class="font-medium text-sm">{{ t('reconciliation.invoicesHeading') }}</span>
                   <UBadge :label="String(invoices.length)" color="neutral" variant="subtle" size="xs" />
                 </div>
                 <span v-if="selectedInvoicesTotal > 0" class="text-xs font-medium text-primary">
-                  Selected: {{ formatMoney(selectedInvoicesTotal, activeCurrency) }}
+                  {{ t('reconciliation.selectedAmount', { amount: formatMoney(selectedInvoicesTotal, activeCurrency) }) }}
                 </span>
               </div>
             </template>
@@ -812,7 +846,7 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             </UTable>
 
             <p v-if="!loading && invoices.length === 0" class="text-sm text-muted py-4 text-center">
-              No open invoices.
+              {{ t('reconciliation.noInvoices') }}
             </p>
           </UCard>
         </div>
@@ -822,18 +856,18 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div class="flex flex-wrap items-center gap-6 text-sm">
               <div>
-                <p class="text-xs text-muted">Payments Selected</p>
+                <p class="text-xs text-muted">{{ t('reconciliation.paymentsSelected') }}</p>
                 <p class="font-semibold tabular-nums">
                   {{ formatMoney(selectedPaymentsTotal, activeCurrency) }}
                 </p>
               </div>
               <div>
-                <p class="text-xs text-muted">Invoices Selected</p>
+                <p class="text-xs text-muted">{{ t('reconciliation.invoicesSelected') }}</p>
                 <p class="font-semibold tabular-nums">
                   {{ formatMoney(selectedInvoicesTotal, activeCurrency) }}
                 </p>
               </div>
-              <UFormField label="Allocate Amount" name="allocateAmount">
+              <UFormField :label="t('reconciliation.allocateAmount')" name="allocateAmount">
                 <UInputNumber
                   v-model="allocateAmount"
                   :min="0"
@@ -845,7 +879,7 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
             </div>
 
             <UButton
-              label="Reconcile Selected"
+              :label="t('reconciliation.reconcileSelected')"
               icon="i-lucide-git-merge"
               color="primary"
               :loading="submitting"
@@ -1152,31 +1186,31 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
     <!-- Reconcile / Unreconcile Confirmation Modal -->
     <UModal
       v-model:open="confirmModalOpen"
-      :title="confirmMode === 'reconcile' ? 'Confirm Payment Reconciliation' : 'Confirm Unreconcile'"
+      :title="confirmMode === 'reconcile' ? t('reconciliation.confirmReconcileTitle') : t('reconciliation.confirmUnreconcileTitle')"
       :description="confirmMode === 'reconcile'
-        ? 'Match the selected payments/credits against the selected open invoices.'
-        : 'Break the reconciliation link so the move line becomes open again.'"
+        ? t('reconciliation.confirmReconcileDesc', { amount: formatMoney(allocateAmount, activeCurrency) })
+        : t('reconciliation.confirmUnreconcileDesc', { reference: pendingUnreconcileLine ? lineReference(pendingUnreconcileLine) : '' })"
     >
       <template #body>
         <div v-if="confirmMode === 'reconcile'" class="space-y-3 text-sm">
           <div class="flex justify-between">
-            <span class="text-muted">Payments / Credits selected</span>
+            <span class="text-muted">{{ t('reconciliation.paymentsSelected') }}</span>
             <span class="font-medium">{{ selectedPaymentIds.length }} ({{ formatMoney(selectedPaymentsTotal, activeCurrency) }})</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-muted">Open Invoices selected</span>
+            <span class="text-muted">{{ t('reconciliation.invoicesSelected') }}</span>
             <span class="font-medium">{{ selectedInvoiceIds.length }} ({{ formatMoney(selectedInvoicesTotal, activeCurrency) }})</span>
           </div>
           <div class="flex justify-between border-t border-default pt-2">
-            <span class="text-muted">Allocated Amount</span>
+            <span class="text-muted">{{ t('reconciliation.allocateAmount') }}</span>
             <span class="font-semibold">{{ formatMoney(allocateAmount, activeCurrency) }}</span>
           </div>
         </div>
 
         <div v-else-if="pendingUnreconcileLine" class="space-y-2 text-sm">
           <p>
-            Unreconcile <strong>{{ lineReference(pendingUnreconcileLine) }}</strong>
-            ({{ formatMoney(lineOriginalAbs(pendingUnreconcileLine), lineCurrency(pendingUnreconcileLine)) }})?
+            <strong>{{ lineReference(pendingUnreconcileLine) }}</strong>
+            ({{ formatMoney(lineOriginalAbs(pendingUnreconcileLine), lineCurrency(pendingUnreconcileLine)) }})
           </p>
         </div>
       </template>
@@ -1184,14 +1218,14 @@ async function matchBankLine(stmtLine: BankStatementLineRecord, moveLine?: MoveL
       <template #footer>
         <div class="flex justify-end gap-2 w-full">
           <UButton
-            label="Cancel"
+            :label="t('common.cancel')"
             color="neutral"
             variant="ghost"
             :disabled="submitting"
             @click="confirmModalOpen = false"
           />
           <UButton
-            :label="confirmMode === 'reconcile' ? 'Confirm Reconcile' : 'Confirm Unreconcile'"
+            :label="confirmMode === 'reconcile' ? t('reconciliation.confirmBtn') : t('reconciliation.unreconcileBtn')"
             :color="confirmMode === 'reconcile' ? 'primary' : 'warning'"
             :loading="submitting"
             @click="confirmAction"

@@ -9,6 +9,9 @@ import { PlatformTenantRegistry } from './platform-tenants';
 /** Core platform modules; business features are built on them (no-code models, Studio, packs). */
 export const MODULES: ModuleManifest[] = [baseModule, mailModule, reportModule];
 
+/** Business modules removed in the generic-engine merge; legacy tenants carrying them are unsupported. */
+const REMOVED_LEGACY_MODULES = new Set(['uom', 'product', 'account_core', 'sales_core']);
+
 /**
  * Owns the per-tenant engine instances. Tenants listed in NEXA_TENANTS or registered in the
  * platform tenant registry can be opened; a tenant is created (with NEXA_MODULES installed) on first use.
@@ -90,7 +93,15 @@ export class EngineService implements OnApplicationShutdown {
   private createManager(): PgliteTenantManager | PgTenantManager {
     const common = {
       catalog: new ModuleCatalog(MODULES),
-      onWarning: (tenant: string, w: { message: string }) => this.logger.warn(`[${tenant}] ${w.message}`),
+      onWarning: (tenant: string, w: { kind?: string; module?: string; message: string }) => {
+        if (w.kind === 'orphan_module' && w.module && REMOVED_LEGACY_MODULES.has(w.module)) {
+          this.logger.warn(
+            `[${tenant}] Legacy module '${w.module}' was removed in the generic-engine release and is unsupported; recreate this tenant instead of migrating`,
+          );
+          return;
+        }
+        this.logger.warn(`[${tenant}] ${w.message}`);
+      },
     };
     if (this.config.db === 'postgres') return new PgTenantManager({ ...common, url: this.config.pgUrl! });
     return new PgliteTenantManager({ ...common, ...(this.config.dataDir ? { rootDir: this.config.dataDir } : {}) });
