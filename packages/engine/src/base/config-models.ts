@@ -176,6 +176,11 @@ export const configModels: ModelDef[] = [
         type: 'boolean', default: false, string: 'Lock Records First',
         help: 'Lock target records before running the button (prevents FK lock-upgrade deadlocks when child rows are inserted first)',
       },
+      group_ids: {
+        type: 'many2many', comodel: 'res.groups', string: 'Groups',
+        help: 'Empty: any user with record read access can run the button; non-empty: caller must belong to at least one listed group',
+        relationTable: 'ir_button_group_rel', column1: 'button_id', column2: 'group_id',
+      },
     },
     constraints: [{ name: 'ir_button_valid', check: checkButtonRecords }],
   },
