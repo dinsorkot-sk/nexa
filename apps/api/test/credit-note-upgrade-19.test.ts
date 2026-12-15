@@ -115,6 +115,11 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
     await post(env, 'x_move', [ids.legacyPosted], 'th_accounting.move_post');
     ids.legacyDraft = await move('out_refund', 200, 14);
     ids.legacyBig = await move('out_refund', 2000, 140);
+    // a posted note dated before its invoice (#105): it gets an original below, as a 1.2.0 to 1.7.0 tenant could have it
+    ids.earlyInvoice = await move('out_invoice', 500, 35);
+    await post(env, 'x_move', [ids.earlyInvoice], 'th_accounting.move_post');
+    ids.earlyPosted = await move('out_refund', 50, 3.5, { x_date: '2026-07-01' });
+    await post(env, 'x_move', [ids.earlyPosted], 'th_accounting.move_post');
 
     // Seed 200 additional 1.1.0 credit notes (600 lines) directly in SQL to verify stored-total backfill at scale (#105).
     const scaleCount = 200;
@@ -137,6 +142,7 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
     const t0 = Date.now();
     await apply(current);
     upgradeMs = Date.now() - t0;
+    await handle.driver.query({ text: 'UPDATE x_move SET x_origin_move_id = $1 WHERE id = $2', params: [ids.earlyInvoice!, ids.earlyPosted!] });
     const [groupId] = (await env.model('res.groups').search([['code', '=', 'th_accounting.user']], { limit: 1 })).ids;
     const [userId] = (await env.model('res.users').create({
       name: 'CN upgrade clerk', login: 'cn-up-clerk@cn19.test', company_id: companyId, company_ids: [companyId],
@@ -164,6 +170,12 @@ describe('Upgrade of th_accounting 1.1.0 to 1.2.0: credit notes without an origi
     await post(env, 'x_move_line', [await lineOf(ids.invoice!, 'receivable'), await lineOf(ids.legacyPosted!, 'receivable')], 'th_accounting.reconcile');
     expect(await residual(ids.invoice!)).toBeCloseTo(749, 2);
     expect(await residual(ids.legacyPosted!)).toBeCloseTo(0, 2);
+  });
+
+  it('keeps a posted note dated before its original invoice writable after the upgrade (#105)', async () => {
+    await env.model('x_move').browse([ids.earlyPosted!]).write({ x_ref: 'dated before its invoice' });
+    expect(await state(ids.earlyPosted!)).toBe('posted');
+    expect(await reread(ids.earlyPosted!, 'x_ref')).toBe('dated before its invoice');
   });
 
   it('lets the draft note without an original be edited line by line', async () => {

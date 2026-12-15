@@ -667,6 +667,43 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
       x_line_ids: [line('payable', '2100', p, 107, 'AP'), line('base', '5200', null, -100), line('vat', '1140', null, -7)],
     })).ids[0]!;
     expect(await state(vcn)).toBe('draft');
+    // the vendor note must match the company, vendor and currency of its bill
+    const other = await partner();
+    await expect(quiet(env.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: other, x_date: '2026-07-20', x_origin_move_id: inInv,
+      x_line_ids: [line('payable', '2100', other, 107, 'AP'), line('base', '5200', null, -100), line('vat', '1140', null, -7)],
+    }))).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+  });
+
+  it('checks CN-DATE and the vendor origin only on drafts and on posting, not on later writes of posted notes (#105)', async () => {
+    const p = await partner();
+    const inv = await invoice(p, 1000, 70); // 2026-07-10
+    const rules = env.model('ir.automation').browse([...(await env.model('ir.automation').search(
+      [['key', 'in', ['th_accounting.credit_note_date', 'th_accounting.credit_note_in_refund_origin']]])).ids]);
+    // notes that predate the rules: a customer note dated before its invoice, a vendor note on a customer invoice
+    await rules.write({ active: false });
+    const early = await draftNote(inv, p, 100, 7, { x_date: '2026-07-09' });
+    await post('x_move', [early], 'th_accounting.move_post');
+    const vcn = (await env.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: p, x_date: '2026-07-20', x_origin_move_id: inv,
+      x_line_ids: [line('payable', '2100', p, 107, 'AP'), line('base', '5200', null, -100), line('vat', '1140', null, -7)],
+    })).ids[0]!;
+    await rules.write({ active: true });
+    // the posted note stays writable
+    await env.model('x_move').browse([early]).write({ x_ref: 'later note' });
+    expect(await state(early)).toBe('posted');
+    // the draft vendor note is still checked on any write and on posting
+    await expect(quiet(env.model('x_move').browse([vcn]).write({ x_ref: 'x' }))).rejects.toThrow(/CN-ORIGIN-TYPE/);
+    await expect(post('x_move', [vcn], 'th_accounting.move_post')).rejects.toThrow(/CN-ORIGIN-TYPE/);
+    // a draft customer note moved before the invoice date is refused when posted (rule off while editing, on when posting)
+    const late = await draftNote(inv, p, 10, 0.7, { x_date: '2026-07-10' });
+    await rules.write({ active: false });
+    await env.model('x_move').browse([late]).write({ x_date: '2026-07-01' });
+    await rules.write({ active: true });
+    await expect(post('x_move', [late], 'th_accounting.move_post')).rejects.toThrow(/CN-DATE/);
+    expect(await state(late)).toBe('draft');
   });
 });
 

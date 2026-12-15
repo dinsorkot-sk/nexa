@@ -8,7 +8,8 @@ What the product does for #19 (th_accounting pack 1.2.0):
 - A credit note must name its original invoice and a legal reason before it is posted (TC-2, TC-3). The reason list follows s.82/10 as paraphrased in TC-2; whether it is complete (Announcement No. 82) is **unverified**.
 - A posted credit note cannot be cancelled, deleted or reversed (TC-9, TC-12, Q5).
 - A credit note may only carry amount-before-VAT, VAT and customer-receivable lines, and the receivable must equal base plus VAT exactly, and no receivable line may be a debit (a hidden debit and credit pair would leave an extra open customer credit); it is checked when the note is posted (`[CN-LINES]`).
-- A credit note dated before its original invoice is refused (`[CN-DATE]`); Q9 below remains open for Thai tax expert confirmation.
+- A credit note dated before its original invoice is refused (`[CN-DATE]`, dates compared as YYYY-MM-DD) on create, on every write while it is a draft and when it is posted; a note already posted is not re-checked, so older posted notes stay writable. Q9 below remains open for Thai tax expert confirmation.
+- A vendor credit note (`in_refund`) with an original must reference a posted vendor bill with the same company, vendor and currency (`[CN-NO-ORIGIN]`, `[CN-ORIGIN-TYPE]`, `[CN-ORIGIN-MISMATCH]`); checked on create, while draft and when posted, not on later writes of posted notes.
 - Not built yet: the one-month posting warning (TC-4), the "ใบลดหนี้" print layout fields (TC-3, TC-5), a debit-note-aware limit (Q3), VAT rounding for a closing note (Q6), foreign currency VAT (Q7).
 
 ## Known limits of the credit note rules (pack 1.2.0)
