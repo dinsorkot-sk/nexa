@@ -616,7 +616,7 @@ describe('PacksService batched schema runs (#57)', { timeout: 120_000 }, () => {
     const afterAll6 = await chronologicalRevisions(thHandle);
     expect(afterAll6.revisions.map((r) => r.summary)).toEqual([
       'Initial live state',
-      'Pack th_accounting steps 4-151',
+      'Pack th_accounting steps 4-154',
       'Pack th_product steps 1-46',
       'Pack th_inventory steps 3-114',
       'Pack th_sales steps 3-79',
