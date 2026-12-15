@@ -349,6 +349,28 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     const [updated] = await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).read(['x_is_reconciled', 'x_move_line_id']);
     expect(updated?.x_is_reconciled).toBe(true);
     expect(updated?.x_move_line_id).toBe(postedMoveLine!.id);
+
+    // Company integrity: statement line must match statement's company
+    const otherCompanyId = (await env.model('res.company').create({ name: 'Other Co.' })).ids[0]!;
+    await expect(
+      env.model('x_bank_statement_line').create({
+        x_statement_id: stmt.ids[0],
+        x_date: '2026-07-15',
+        x_name: 'Cross-company line',
+        x_amount: 50,
+        x_company_id: otherCompanyId,
+      }),
+    ).rejects.toThrow(/company mismatch/i);
+
+    // Lifecycle & posting: open -> posted locks statement and its lines
+    const { ButtonService } = await import('@nexa/engine');
+    const bs = new ButtonService(env);
+    await bs.execute('x_bank_statement', stmt.ids, { action: 'th_accounting.bank_statement_post' });
+    const [postedStmt] = await stmt.read(['x_state']);
+    expect(postedStmt?.x_state).toBe('posted');
+
+    await expect(stmt.write({ x_name: 'TAMPERED' })).rejects.toThrow();
+    await expect(env.model('x_bank_statement_line').browse([lines[1]!.id as number]).write({ x_is_reconciled: true })).rejects.toThrow();
   });
 
   it('exposes accounting form fields, enforces soft lock by role, computes PP.30 from VAT lines, posts in_refund with VCN/, and isolates bank statements (#121, #122)', async () => {

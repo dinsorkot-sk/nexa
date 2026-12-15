@@ -2,9 +2,11 @@
 
 Status: Accepted (user, 2026-11-26). Supersedes ADR 0003.
 
-> Note (2026-12, generic engine): the business modules (`account_core`, `product`, `uom`, and the demo
-> modules) were removed from `@nexa/engine`, which is now a generic platform. Business content returns
-> later as an optional add-on package (milestone). The decision text below is kept as history.
+> Note (2026-12, generic engine & starter packs): the business modules (`account_core`, `product`, `uom`,
+> `sales_core`, and the demo modules) were removed from `@nexa/engine`, which is now a generic platform.
+> Accounting and business content now live in the data-only starter packs (`th-accounting`, `th-product`,
+> `th-inventory`, `th-sales`, `th-purchasing`, `th-crm`) in `apps/api/packs/` (ADR 0005). The decision
+> text below (including historical references to `account_core`) is kept as history.
 
 ## Context
 

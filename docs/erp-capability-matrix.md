@@ -7,6 +7,12 @@ for this vertical; those two files are dated snapshots.
 Scope: the first vertical in [team/BRIEF.md](../team/BRIEF.md). Odoo is a conceptual reference only.
 No jurisdiction is selected yet, so nothing here is a statutory-compliance claim.
 
+> Note (generic engine & starter packs): the earlier T30 engine modules (`uom`, `product`, `account_core`)
+> were removed from `@nexa/engine`. `apps/api/test/nocode-sales.test.ts` now models products and taxes via
+> Studio models, and production business content lives in the data-only starter packs
+> (`th-accounting`, `th-product`, `th-inventory`, `th-sales`, `th-purchasing`, `th-crm`) in `apps/api/packs/`
+> (see the v0.5 baseline table below).
+
 Legend: **Proven** = a passing test exercises it · **Engine-only** = proven through engine APIs,
 not through the HTTP surface a tenant administrator uses · **Gap** = missing or unproven.
 
@@ -31,11 +37,11 @@ default. The repository declares Node 26; these runs used Node 24.
 | # | Step | Generic surface | Status | Evidence |
 |---|---|---|---|---|
 | 1 | Companies, users, groups, partners, currencies, rates | generic model API | Proven (HTTP) | `nocode-sales.test.ts` setup; accounting suite `beforeAll` |
-| 2 | Products, UoM, pricelist, taxes | T30 models via generic API | Proven (HTTP) | `nocode-sales.test.ts` setup |
+| 2 | Products, UoM, pricelist, taxes | Studio models via generic API (originally T30 engine modules, now removed; packs use `th_product` / `th_accounting`) | Proven (HTTP) | `nocode-sales.test.ts` setup |
 | 3 | Sales order + lines model, chatter, tracking | `POST /api/studio/model`, `/studio/field`, `/studio/mixin/attach` | Proven (HTTP) | `nocode-sales.test.ts` "models x_sale_order…" |
 | 4 | Access rights and company/own-record rules | `ir.model.access`, `ir.rule` records | Proven (HTTP) | `nocode-sales.test.ts` GAP-ACL-1/GAP-RULE-1 test |
 | 5 | Order numbering | `sequence_next` in `defaultExpr` | Proven (HTTP) | `nocode-sales.test.ts` (`SO/<year>/NNNN`) |
-| 6 | Line pricing, line tax, order totals | `pricelist_price`, `tax_compute`, stored relational compute | Proven (HTTP) | `nocode-sales.test.ts` quotation test |
+| 6 | Line pricing, line tax, order totals | Studio `computeExpr` / server actions (originally `pricelist_price`, `tax_compute` helpers, now removed) | Proven (HTTP) | `nocode-sales.test.ts` quotation test |
 | 7 | Confirm / cancel / mark sent | guarded `ir.button` + `update_record`/`multi` | Proven (HTTP) | `nocode-sales.test.ts` state machine |
 | 8 | Send quotation email, print PDF as one button | `ir.button` + `mail_template` / `report` server actions | Proven (HTTP) | `apps/api/test/nocode-sales.test.ts` (GAP-ACT-1) |
 | 9 | **Sales order → customer invoice** | guarded `multi`: `create_record` with `lines` from `x_line_ids` + `update_record` | Proven (HTTP) | `apps/api/test/nocode-accounting.test.ts` (T3a) |
