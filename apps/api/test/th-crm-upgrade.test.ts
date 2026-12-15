@@ -104,6 +104,23 @@ describe('th_crm upgrade from 1.1.0 (#73)', { timeout: 300_000 }, () => {
     // a second apply is a no-op for the data steps
     const again = await packs.apply(handle, fresh, pack, { company: company! });
     expect(again).toBeTruthy();
+
+    // #142: the quotation rules are limited to x_quotation_id writes; a tenant whose rules are still record-wide
+    // (th_crm 1.2.0) gets field_names written onto the existing records on upgrade
+    const ruleNames = ['CRM users link only their own quotations', 'Sales users and administrators link quotations'];
+    const quotationRules = async () => (await (await fresh()).model('ir.rule').searchRead([['name', 'in', ruleNames]], ['name', 'field_names']))
+      .map((r) => r.field_names);
+    expect(await quotationRules()).toEqual([['x_quotation_id'], ['x_quotation_id']]);
+    const legacy = await fresh();
+    const ruleIds = (await legacy.model('ir.rule').search([['name', 'in', ruleNames]])).ids;
+    await legacy.model('ir.rule').browse([...ruleIds]).write({ field_names: null });
+    expect(await quotationRules()).toEqual([null, null]);
+    await packs.apply(handle, fresh, pack, { company: company! });
+    expect(await quotationRules()).toEqual([['x_quotation_id'], ['x_quotation_id']]);
+    const synced = await handle.driver.query<{ fields: string[] | null }>({
+      text: `SELECT fields FROM nx_rule WHERE name = ANY($1) ORDER BY id`, params: [ruleIds.map((id) => `ir.rule.${id}`)],
+    });
+    expect(synced.map((r) => r.fields)).toEqual([['x_quotation_id'], ['x_quotation_id']]);
   });
 
   it('refuses domain updates without terms or on security and code models', async () => {

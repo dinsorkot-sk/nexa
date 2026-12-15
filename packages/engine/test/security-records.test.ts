@@ -19,6 +19,10 @@ const models: ModelDef[] = [
     company_id: { type: 'many2one', comodel: 'res.company' },
   } },
   { name: 'secr.mixin', origin: 'module', abstract: true, fields: { name: { type: 'char' } } },
+  { name: 'secr.lead', origin: 'module', fields: {
+    name: { type: 'char' },
+    owner_id: { type: 'many2one', comodel: 'res.users' },
+  } },
 ];
 
 let mgr: PgliteTenantManager;
@@ -226,6 +230,64 @@ describe('ir.rule records', () => {
       const later = await tx.model('ir.rule').create({ name: 'after', model_name: 'secr.order', domain_force: '[]', perm_read: false });
       await later.unlink();
     });
+  });
+
+  it('field-scoped rules (field_names) apply only to write / create calls that write a named field', async () => {
+    const acl = await admin.model('ir.model.access').create({
+      name: 'leads', model_name: 'secr.lead', group_id: salesGroup, perm_read: true, perm_write: true, perm_create: true, perm_unlink: true,
+    });
+    const rule = await admin.model('ir.rule').create({
+      name: 'own owner', model_name: 'secr.lead', group_ids: [salesGroup], perm_read: false, perm_unlink: false,
+      domain_force: JSON.stringify(['|', ['owner_id', '=', false], ['owner_id', '=', { $ctx: 'uid' }]]),
+      field_names: ['owner_id'],
+    });
+    expect((await tenant.driver.query<{ fields: string[] | null }>({
+      text: `SELECT fields FROM nx_rule WHERE module = $1 AND name = $2`, params: [RECORDS_MODULE, `ir.rule.${rule.ids[0]}`],
+    })).map((r) => r.fields)).toEqual([['owner_id']]);
+    const [bobLead] = (await root.model('secr.lead').create({ name: 'bob lead', owner_id: bobUid })).ids as [number];
+    const alice = env(aliceUid);
+    // other fields stay writable on a record outside the rule
+    await alice.model('secr.lead').browse([bobLead]).write({ name: 'renamed' });
+    await alice.transaction(async (tx) => { expect(await tx.model('secr.lead').browse([bobLead]).lock()).toEqual([bobLead]); });
+    // writing the named field is checked before (stored row) and after (new value) the write, also on create
+    await expect(alice.model('secr.lead').browse([bobLead]).write({ owner_id: aliceUid })).rejects.toThrow(/Record rules forbid write/);
+    await expect(alice.model('secr.lead').browse([bobLead]).write({ name: 'x', owner_id: bobUid })).rejects.toThrow(/Record rules forbid write/);
+    const [mine] = (await alice.model('secr.lead').create({ name: 'mine', owner_id: aliceUid })).ids as [number];
+    await expect(alice.model('secr.lead').browse([mine]).write({ owner_id: bobUid })).rejects.toThrow(/Record rules forbid write/);
+    await expect(alice.model('secr.lead').create({ name: 'forged', owner_id: bobUid })).rejects.toThrow(/Record rules forbid create/);
+    await alice.model('secr.lead').create({ name: 'plain' });
+    // the superuser is not restricted
+    await root.model('secr.lead').browse([mine]).write({ owner_id: bobUid });
+
+    // validation: read / delete must be off, fields must exist, the list must be a non-empty list of names
+    const Rule = admin.model('ir.rule');
+    await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: ['owner_id'], domain_force: '[]', perm_unlink: false }))
+      .rejects.toThrow(/turn off read and delete/);
+    await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: ['nope'], domain_force: '[]', perm_read: false, perm_unlink: false }))
+      .rejects.toThrow(/'nope' is not a writable field/);
+    await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: ['id'], domain_force: '[]', perm_read: false, perm_unlink: false }))
+      .rejects.toThrow(/not a writable field/);
+    await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: [], domain_force: '[]', perm_read: false, perm_unlink: false }))
+      .rejects.toThrow(/non-empty list/);
+    await expect(Rule.create({ name: 'r', model_name: 'secr.lead', field_names: 'owner_id', domain_force: '[]', perm_read: false, perm_unlink: false }))
+      .rejects.toThrow(/written fields/);
+
+    // a broad scoped group rule cannot widen another record-wide group rule ('own orders' of salesGroup on secr.order)
+    const broad = await admin.model('ir.rule').create({
+      name: 'broad scoped', model_name: 'secr.order', group_ids: [salesGroup], perm_read: false, perm_unlink: false,
+      domain_force: '[]', field_names: ['name'],
+    });
+    const [b1] = (await root.model('secr.order').search([['name', '=', 'B1']])).ids as [number];
+    await expect(env(aliceUid).model('secr.order').browse([b1]).write({ name: 'widened' })).rejects.toThrow(/Record rules forbid write/);
+    await expect(env(aliceUid).model('secr.order').create({ name: 'bob order', owner_id: bobUid, company_id: companyA }))
+      .rejects.toThrow(/Record rules forbid create/);
+    await broad.unlink();
+
+    // clearing field_names makes the rule record-wide again
+    await rule.write({ field_names: null });
+    await expect(env(aliceUid).model('secr.lead').browse([bobLead]).write({ name: 'again' })).rejects.toThrow(/Record rules forbid write/);
+    await rule.unlink();
+    await acl.unlink();
   });
 
   it('module upgrades leave administrator rows alone', async () => {
