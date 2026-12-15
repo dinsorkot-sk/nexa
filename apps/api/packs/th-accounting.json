@@ -1060,6 +1060,23 @@
     },
     {
       "record": {
+        "id": "automation_move_closed_fiscal_year_date_check",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.move_closed_fiscal_year_date_check",
+          "name": "Block moving a posted move into a closed fiscal year",
+          "model_name": "x_move",
+          "trigger": "on_change_fields",
+          "trigger_field_names": "x_date,x_company_id",
+          "filter_domain": { "$jsonText": [["x_state", "=", "posted"]] },
+          "run_as": "system",
+          "elevated_models": "[\"x_move\",\"x_fiscal_year\"]",
+          "action": "th_accounting.move_closed_fiscal_year_check"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_payment_post",
         "model": "ir.actions.server",
         "values": {

@@ -7,9 +7,10 @@ import { PacksService } from '../src/engine/packs.service';
 /**
  * #143: a tenant with a closed fiscal year and posted moves in it upgrades to th_accounting 1.9.0.
  *
- * The "previous" pack is the current one minus the stored fields that the upgrade must backfill (x_vat_posted from
- * 1.7.0, x_is_counterpart / x_amount_total_posted / x_payment_status from 1.9.0), with the 1.8.0 closed-fiscal-year
- * automation (no filter_pre_domain, so it fired on any write to a posted move). The backfill runs while that old rule is
+ * The "previous" pack (recorded as version 1.6.0) is the current one minus the stored fields that the upgrade must
+ * backfill (x_vat_posted from 1.7.0, x_is_counterpart / x_amount_total_posted / x_payment_status from 1.9.0) and minus
+ * the 1.9.0 date-change rule, but with the 1.8.0 closed-fiscal-year automation already installed (no filter_pre_domain,
+ * so it fired on any write to a posted move): the worst case for the backfill. The backfill runs while that old rule is
  * still installed, so it must not trip the lock; after the upgrade, x_ref edits and reconciliation against an invoice of
  * the closed year must work, and posting into the closed year must still be refused.
  */
@@ -33,7 +34,7 @@ function dropFields(node: Node): Node {
 function previous(pack: Pack): Pack {
   const old = structuredClone(pack) as unknown as { version: string; steps: Step[] };
   old.steps = old.steps
-    .filter((s) => !(s.field && ADDED_FIELDS.has(s.field.name)))
+    .filter((s) => !(s.field && ADDED_FIELDS.has(s.field.name)) && s.record?.id !== 'automation_move_closed_fiscal_year_date_check')
     .map((s) => {
       if (s.record?.id === 'automation_move_closed_fiscal_year_check' && s.record.values) delete s.record.values.filter_pre_domain;
       if (s.view?.arch) s.view.arch = dropFields(s.view.arch);
@@ -158,6 +159,26 @@ describe('Upgrade of th_accounting with a closed fiscal year and posted moves (#
     expect(paid.x_residual).toBeCloseTo(0, 2);
     expect(paid.x_payment_status).toBe('paid');
     expect(paid.x_state).toBe('posted');
+  });
+
+  it('refuses to move a posted move of an open year into the closed year by changing its date', async () => {
+    const open = (await env.model('x_move').create({
+      x_move_type: 'entry', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_journal_id: miscJournal, x_date: '2026-03-01',
+      x_line_ids: [line(null, '1110', null, 40), line(null, '1100', null, -40)],
+    })).ids[0]!;
+    await post('x_move', [open], 'th_accounting.move_post');
+    // x_date and x_company_id of a posted move are locked by its state (also for sudo writes), so a posted move cannot be
+    // moved into the closed year; the 1.9.0 date-change automation (move_closed_fiscal_year_date_check) is a second line
+    await expect(env.model('x_move').browse([open]).write({ x_date: '2025-06-30' })).rejects.toThrow(/locked/i);
+    await expect(env.sudo().model('x_move').browse([open]).write({ x_date: '2025-06-30' })).rejects.toThrow(/locked/i);
+    const other = (await env.model('res.company').create({ name: 'Other FY Co', currency_id: currencyId })).ids[0]!;
+    await expect(env.sudo().model('x_move').browse([open]).write({ x_company_id: other })).rejects.toThrow(/locked/i);
+    const after = await reread(open, ['x_date', 'x_state']);
+    expect([after.x_date, after.x_state]).toEqual(['2026-03-01', 'posted']);
+    // x_ref stays editable on it
+    await env.model('x_move').browse([open]).write({ x_ref: 'still editable' });
+    expect((await reread(open, ['x_ref'])).x_ref).toBe('still editable');
   });
 
   it('still refuses to post a new move into the closed year', async () => {
