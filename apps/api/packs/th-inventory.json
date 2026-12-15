@@ -273,7 +273,7 @@
     },
 
     { "model": { "name": "x_stock_picking", "description": "Transfers" } },
-    { "field": { "model": "x_stock_picking", "name": "x_name", "type": "char", "label": "Reference", "readonly": true } },
+    { "field": { "model": "x_stock_picking", "name": "x_name", "type": "char", "label": "Reference", "defaultExpr": "sequence_next('th_inventory.wh_in')" } },
     {
       "field": {
         "model": "x_stock_picking",
@@ -339,7 +339,7 @@
     { "field": { "model": "x_stock_move", "name": "x_location_dest_id", "type": "many2one", "comodel": "x_stock_location", "label": "To", "required": true, "checkCompany": true } },
     { "field": { "model": "x_stock_move", "name": "x_date", "type": "date", "label": "Date", "defaultExpr": "today" } },
     { "field": { "model": "x_stock_move", "name": "x_posted_date", "type": "date", "label": "Posted Date", "readonly": true } },
-    { "field": { "model": "x_stock_move", "name": "x_late_entry_warning", "writeGroups": ["base.group_system"], "type": "boolean", "label": "Late Entry (>3 Working Days)", "default": false, "readonly": true } },
+    { "field": { "model": "x_stock_move", "name": "x_late_entry_warning", "type": "boolean", "label": "Late Entry (>3 Working Days)", "default": false, "readonly": true } },
     { "field": { "model": "x_stock_move", "name": "x_active", "type": "boolean", "label": "Active", "default": true } },
     {
       "field": {
@@ -438,7 +438,7 @@
 
     { "field": { "model": "x_stock_picking", "name": "x_move_ids", "type": "one2many", "comodel": "x_stock_move", "inverseName": "x_picking_id", "label": "Stock Moves" } },
     { "field": { "model": "x_move", "name": "x_auto_post_inventory", "type": "boolean", "label": "Auto-Post Inventory Entry", "default": false } },
-    { "field": { "model": "x_move", "name": "x_stock_picking_id", "writeGroups": ["base.group_system"], "type": "many2one", "comodel": "x_stock_picking", "label": "Stock Transfer", "readonly": true } },
+    { "field": { "model": "x_move", "name": "x_stock_picking_id", "type": "many2one", "comodel": "x_stock_picking", "label": "Stock Transfer", "readonly": true } },
 
     { "model": { "name": "x_stock_reorder_rule", "description": "Reordering Rules" } },
     { "field": { "model": "x_stock_reorder_rule", "name": "x_product_id", "type": "many2one", "comodel": "x_product", "label": "Product", "required": true } },
@@ -736,6 +736,7 @@
               "type": "sequence",
               "field": "x_name",
               "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : (x_picking_type == 'adjustment' ? 'th_inventory.wh_adj' : 'th_inventory.wh_in'))",
+              "replace": "(x_picking_type == 'outgoing' || x_picking_type == 'return_out' || x_picking_type == 'internal' || x_picking_type == 'adjustment')",
               "date": "x_scheduled_date",
               "company": "x_company_id"
             }
@@ -868,6 +869,7 @@
               "type": "sequence",
               "field": "x_name",
               "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : 'th_inventory.wh_in')",
+              "replace": "x_state == 'draft' && (x_picking_type == 'outgoing' || x_picking_type == 'return_out' || x_picking_type == 'internal' || x_picking_type == 'adjustment')",
               "date": "x_scheduled_date",
               "company": "x_company_id"
             },
@@ -1007,6 +1009,7 @@
               "type": "sequence",
               "field": "x_name",
               "code": "'th_inventory.wh_adj'",
+              "replace": "x_state == 'draft'",
               "date": "x_scheduled_date",
               "company": "x_company_id"
             },
@@ -1106,7 +1109,7 @@
           "name": "Check RD VAT 89 Late Entry",
           "model_name": "x_stock_move",
           "type": "script",
-          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date && !m.x_late_entry_warning) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    let workDays = 0;\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n    if (workDays > 3) {\n      env.model('x_stock_move').write([m.id], { x_late_entry_warning: true });\n      env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n    }\n  }\n}"
+          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  // The flag is derived, never trusted: any write recomputes it, so a value set by hand is overwritten.\n  let workDays = 0;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n  }\n  const late = workDays > 3;\n  if (!!m.x_late_entry_warning === late) continue;\n  env.model('x_stock_move').write([m.id], { x_late_entry_warning: late });\n  if (late) env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n}"
         }
       }
     },
@@ -1120,7 +1123,7 @@
           "name": "Enforce Return Move Quantity Limit",
           "model_name": "x_stock_move",
           "type": "script",
-          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_origin_move_id', 'x_state'] });\nconst originIds = [];\nfor (const m of rows) {\n  if (m.x_state === 'cancel') continue;\n  const oid = idOf(m.x_origin_move_id);\n  if (oid && !originIds.includes(oid)) originIds.push(oid);\n}\nif (originIds.length) {\n  const origins = env.model('x_stock_move').search([['id', 'in', originIds]], { fields: ['id', 'x_qty'] });\n  const origQty = {};\n  for (const o of origins) origQty[o.id] = Number(o.x_qty || 0);\n  for (const oid of originIds) {\n    const allReturns = env.model('x_stock_move').search([['x_origin_move_id', '=', oid], ['x_state', '!=', 'cancel']], { fields: ['x_qty'] });\n    let total = 0;\n    for (const rm of allReturns) total += Number(rm.x_qty || 0);\n    if (total > (origQty[oid] || 0) + 0.0001) {\n      raise('Return quantity exceeds the original move quantity.');\n    }\n  }\n}"
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_origin_move_id', 'x_state'] });\nconst originIds = [];\nfor (const m of rows) {\n  if (m.x_state === 'cancel') continue;\n  const oid = idOf(m.x_origin_move_id);\n  if (oid && !originIds.includes(oid)) originIds.push(oid);\n}\nif (originIds.length) {\n  const origins = env.model('x_stock_move').search([['id', 'in', originIds]], { fields: ['id', 'x_qty'] });\n  const origQty = {};\n  for (const o of origins) origQty[o.id] = Math.abs(Number(o.x_qty || 0));\n  for (const oid of originIds) {\n    const allReturns = env.model('x_stock_move').search([['x_origin_move_id', '=', oid], ['x_state', '!=', 'cancel']], { fields: ['x_qty'] });\n    let total = 0;\n    for (const rm of allReturns) total += Math.abs(Number(rm.x_qty || 0));\n    if (total > (origQty[oid] || 0) + 0.0001) {\n      raise('Return quantity exceeds the original move quantity.');\n    }\n  }\n}"
         }
       }
     },
@@ -1171,6 +1174,8 @@
         }
       }
     },
+    {"record": {"id": "action_move_picking_link_guard", "model": "ir.actions.server", "values": {"automation_only": true, "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "type": "script", "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst moves = env.model('x_move').search([['id', 'in', records.ids]], { fields: ['id', 'x_company_id', 'x_stock_picking_id'] });\nfor (const m of moves) {\n  const pid = idOf(m.x_stock_picking_id);\n  if (!pid) continue;\n  const [p] = env.model('x_stock_picking').search([['id', '=', pid]], { fields: ['x_company_id', 'x_state'], limit: 1 });\n  if (!p) raise('Journal entry links a stock transfer that does not exist.');\n  if (idOf(p.x_company_id) !== idOf(m.x_company_id)) raise('A journal entry can only link a stock transfer of its own company.');\n  if (p.x_state !== 'done') raise('A journal entry can only link a done stock transfer.');\n}"}}},
+    {"record": {"id": "auto_move_picking_link_guard", "model": "ir.automation", "values": {"run_as": "system", "elevated_models": "[\"x_move\",\"x_stock_picking\"]", "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "trigger": "on_create_or_write", "filter_domain": {"$jsonText": [["x_stock_picking_id", "!=", false]]}, "action": "th_inventory.move_picking_link_guard"}}},
     {
       "record": {
         "id": "auto_move_done_hook",

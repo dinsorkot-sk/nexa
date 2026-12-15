@@ -28,7 +28,7 @@ export const transitionModels: ModelDef[] = [
       checks: { type: 'json', string: 'Checks', help: 'List of {expr, message}; read-only, relational scope' },
       effects: {
         type: 'json', string: 'Effects',
-        help: '[{type:sequence,field,code,date,company,strictCompany,when} | {type:set,values} | {type:child_set,field,values} | {type:balance,from,target,entries,into,checks}]',
+        help: '[{type:sequence,field,code,date,company,strictCompany,when,replace} | {type:set,values} | {type:child_set,field,values} | {type:balance,from,target,entries,into,checks}]',
       },
       active: { type: 'boolean', default: true },
       model_key: { type: 'char', unique: true, readonly: true, store: true, depends: ['model', 'key'], compute: async (records) => {
@@ -66,7 +66,7 @@ export const transitionAccess: AccessRule[] = [
 
 interface Check { expr: string; message: string }
 type Effect =
-  | { type: 'sequence'; field: string; code: string; date?: string; company?: string; strictCompany?: boolean; when?: string }
+  | { type: 'sequence'; field: string; code: string; date?: string; company?: string; strictCompany?: boolean; when?: string; replace?: string }
   | { type: 'set'; values: Record<string, string> }
   | { type: 'child_set'; field: string; values: Record<string, string> }
   | BalanceEffect;
@@ -184,7 +184,7 @@ function compile(env: EnvImpl, row: Row, policy: ModelPolicy | undefined, index:
       }
       if (raw.strictCompany !== undefined && typeof raw.strictCompany !== 'boolean') fail('sequence strictCompany must be a boolean');
       const e: Effect = { type: 'sequence', field: raw.field, code: expr(raw.code, 'sequence code'), strictCompany: raw.strictCompany === true };
-      for (const k of ['date', 'company', 'when'] as const) if (raw[k] !== undefined && raw[k] !== null) { e[k] = expr(raw[k], `sequence ${k}`); deps(e[k]!, row.model, false); }
+      for (const k of ['date', 'company', 'when', 'replace'] as const) if (raw[k] !== undefined && raw[k] !== null) { e[k] = expr(raw[k], `sequence ${k}`); deps(e[k]!, row.model, false); }
       deps(e.code, row.model, false);
       return e;
     }
@@ -341,7 +341,9 @@ export class TransitionService {
           } else if (e.type === 'sequence') {
             if (e.when && (await evaluateFor(env, e.when, record, ro)) !== true) continue;
             const current = record[e.field];
-            if (current !== null && current !== undefined && current !== false && current !== '') continue; // already numbered
+            // already numbered: keep it, unless `replace` says the current value is only provisional (e.g. a draft default)
+            if (current !== null && current !== undefined && current !== false && current !== ''
+              && !(e.replace && (await evaluateFor(env, e.replace, record, ro)) === true)) continue;
             const code = await evaluateFor(env, e.code, record, ro);
             if (typeof code !== 'string' || !code) throw new ValidationError('Sequence code must evaluate to text');
             const date = e.date ? await evaluateFor(env, e.date, record, ro) : undefined;

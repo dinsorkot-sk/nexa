@@ -796,11 +796,13 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     expect(qMultiOut?.x_qty).toBeCloseTo(0, 4);
     expect(qMultiOut?.x_value).toBeCloseTo(0, 2);
 
-    // L4: x_late_entry_warning cannot be edited by users, and done moves cannot be archived for 5 years
+    // L4: x_late_entry_warning is derived (the done-move hook recomputes it on every write of a done move),
+    // and done moves cannot be archived for 5 years
     const doneMoveId = outMoveIds[0]!;
+    // moves of a done transfer are frozen, so the flag cannot be written at all
     await expect(
       invManagerA.model('x_stock_move').browse(doneMoveId).write({ x_late_entry_warning: true }),
-    ).rejects.toThrow(/read-only/i);
+    ).rejects.toThrow(/frozen/i);
     await expect(
       invManagerA.model('x_stock_move').browse(doneMoveId).write({ x_active: false }),
     ).rejects.toThrow(/5 years|vat no\. 89|frozen/i);
@@ -815,10 +817,21 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       group_ids: [{ op: 'set', ids: [accUserGroupId!] }],
     })).ids;
     const accUserA = handle.env({ uid: uidAccUser!, companyIds: [companyA!] });
-    const [someGlMoveId] = (await su.model('x_move').search([['x_company_id', '=', companyA]], { limit: 1 })).ids;
+    // L9 (link guard automation): a journal entry can only link a done transfer of its own company
+    const [draftPickId] = (await invUserA.model('x_stock_picking').create({
+      x_picking_type: 'internal',
+      x_location_id: locStockA,
+      x_location_dest_id: locStockA,
+      x_company_id: companyA,
+    })).ids;
+    const [companyRow] = await su.model('res.company').browse(companyA!).read(['currency_id']);
+    const companyCurrency = Array.isArray(companyRow?.currency_id) ? companyRow.currency_id[0] : companyRow?.currency_id;
+    const [journalId] = (await su.model('x_journal').search([['x_company_id', '=', companyA]], { limit: 1 })).ids;
     await expect(
-      accUserA.model('x_move').browse(someGlMoveId!).write({ x_stock_picking_id: multiOut! }),
-    ).rejects.toThrow(/read-only/i);
+      accUserA.model('x_move').create({
+        x_journal_id: journalId, x_date: '2026-12-15', x_company_id: companyA, x_currency_id: companyCurrency, x_company_currency_id: companyCurrency, x_stock_picking_id: draftPickId!,
+      }),
+    ).rejects.toThrow(/only link a done stock transfer/i);
 
     // L10: draft return x_qty cannot be raised above the original move quantity
     await new ButtonService(invUserA).execute('x_stock_picking', [multiOut!], { action: 'th_inventory.picking_return' });
