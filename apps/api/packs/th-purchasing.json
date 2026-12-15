@@ -572,6 +572,88 @@
     {
       "field": {
         "model": "x_purchase_bill",
+        "name": "x_bill_type",
+        "lockAfterCreate": true,
+        "type": "selection",
+        "label": "Document Type",
+        "required": true,
+        "default": "in_invoice",
+        "selection": [
+          ["in_invoice", "Vendor Bill"],
+          ["in_refund", "Vendor Credit Note"]
+        ]
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_return_picking_id",
+        "lockAfterCreate": true,
+        "type": "many2one",
+        "comodel": "x_stock_picking",
+        "label": "Return Transfer",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_origin_bill_id",
+        "lockAfterCreate": true,
+        "type": "many2one",
+        "comodel": "x_purchase_bill",
+        "label": "Original Vendor Bill",
+        "ondelete": "set null"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
+        "name": "x_match_requested",
+        "type": "boolean",
+        "label": "3-Way Match Requested",
+        "default": false
+      }
+    },
+    {
+      "model": {
+        "name": "x_purchase_credit_request",
+        "description": "Vendor Credit Note Requests"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_credit_request",
+        "name": "x_picking_id",
+        "type": "many2one",
+        "comodel": "x_stock_picking",
+        "label": "Return Transfer",
+        "required": true,
+        "ondelete": "cascade"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_credit_request",
+        "name": "x_company_id",
+        "type": "many2one",
+        "comodel": "res.company",
+        "label": "Company",
+        "defaultExpr": "company.id"
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_order",
+        "name": "x_vendor_credit_requested",
+        "type": "boolean",
+        "label": "Vendor Credit Note Requested",
+        "default": false
+      }
+    },
+    {
+      "field": {
+        "model": "x_purchase_bill",
         "name": "x_receipt_id",
         "lockAfterCreate": true,
         "type": "many2one",
@@ -922,7 +1004,7 @@
           "locks": [
             {
               "states": ["purchase", "done"],
-              "writable": ["x_receipt_id", "x_bill_id", "x_cancel_requested", "x_receipt_requested"],
+              "writable": ["x_receipt_id", "x_bill_id", "x_cancel_requested", "x_receipt_requested", "x_vendor_credit_requested"],
               "unlink": false,
               "frozen_children": ["x_line_ids"]
             }
@@ -1438,6 +1520,72 @@
     },
     {
       "record": {
+        "id": "access_credit_request_purch_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_credit_request purchasing user",
+          "model_name": "x_purchase_credit_request",
+          "group_id": { "$ref": "group_purchasing_user" },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_credit_request_inv_user",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_credit_request inventory user",
+          "model_name": "x_purchase_credit_request",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "th_inventory.user"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": false
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "access_credit_request_system",
+        "model": "ir.model.access",
+        "values": {
+          "name": "x_purchase_credit_request system",
+          "model_name": "x_purchase_credit_request",
+          "group_id": {
+            "$search": {
+              "model": "res.groups",
+              "domain": [["code", "=", "base.group_system"]]
+            }
+          },
+          "perm_read": true,
+          "perm_write": true,
+          "perm_create": true,
+          "perm_unlink": true
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "rule_credit_request_company",
+        "model": "ir.rule",
+        "values": {
+          "name": "Vendor Credit Request company isolation",
+          "model_name": "x_purchase_credit_request",
+          "domain_force": "[['x_company_id', 'in', companyIds]]"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "seq_po",
         "model": "ir.sequence",
         "perCompany": true,
@@ -1737,7 +1885,7 @@
           "name": "Create Vendor Bill",
           "model_name": "x_purchase_order",
           "type": "script",
-          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_bill_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a bill');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', r.id], ['x_state', '=', 'done']], { fields: ['id'] });\n  const recByLine = {};\n  if (doneRecs.length > 0) {\n    const doneLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecs.map((x) => x.id)]], { fields: ['x_order_line_id', 'x_qty_received'] });\n    for (const dl of doneLines) {\n      const olid = idOf(dl.x_order_line_id);\n      if (olid) recByLine[olid] = (recByLine[olid] || 0) + Number(dl.x_qty_received || 0);\n    }\n  }\n  const existingBills = env.model('x_purchase_bill').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_state'] });\n  const activeBillIds = existingBills.filter((b) => b.x_state !== 'cancel').map((b) => b.id);\n  const billedByLine = {};\n  if (activeBillIds.length > 0) {\n    const priorLines = env.model('x_purchase_bill_line').search([['x_bill_id', 'in', activeBillIds]], { fields: ['x_order_line_id', 'x_qty'] });\n    for (const pl of priorLines) {\n      const olid = idOf(pl.x_order_line_id);\n      if (olid) billedByLine[olid] = (billedByLine[olid] || 0) + Number(pl.x_qty || 0);\n    }\n  }\n  const linesToBill = [];\n  for (const l of lines) {\n    const baseQty = doneRecs.length > 0 ? (recByLine[l.id] || 0) : Number(l.x_qty || 0);\n    const qty = Math.round((baseQty - (billedByLine[l.id] || 0)) * 10000) / 10000;\n    if (qty > 0) linesToBill.push({ ...l, billQty: qty });\n  }\n  if (linesToBill.length === 0) raise('Nothing to bill: all received quantities have already been billed');\n  const suffix = existingBills.length > 0 ? '-' + (existingBills.length + 1) : '';\n  const receiptLink = doneRecs.length > 0 ? doneRecs[doneRecs.length - 1].id : (idOf(r.x_receipt_id) || false);\n  const bids = env.model('x_purchase_bill').create({ x_name: 'BILL/' + r.x_name + suffix, x_order_id: r.id, x_receipt_id: receiptLink, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_match_status: 'pending' });\n  const bid = bids[0];\n  for (const l of linesToBill) {\n    env.model('x_purchase_bill_line').create({ x_bill_id: bid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_qty: l.billQty, x_price_unit: l.x_price_unit, x_tax_rate: l.x_tax_rate, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_bill_id: bid });\n}"
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_receipt_id', 'x_bill_id', 'x_partner_id', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_state != 'purchase') raise('Confirm the purchase order before creating a bill');\n  const lines = env.model('x_purchase_order_line').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_name', 'x_product_sku', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', r.id], ['x_state', '=', 'done']], { fields: ['id'] });\n  const recByLine = {};\n  if (doneRecs.length > 0) {\n    const doneLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecs.map((x) => x.id)]], { fields: ['x_order_line_id', 'x_qty_received'] });\n    for (const dl of doneLines) {\n      const olid = idOf(dl.x_order_line_id);\n      if (olid) recByLine[olid] = (recByLine[olid] || 0) + Number(dl.x_qty_received || 0);\n    }\n  }\n  const existingBills = env.model('x_purchase_bill').search([['x_order_id', '=', r.id]], { fields: ['id', 'x_state', 'x_bill_type'] });\n  const activeBillIds = existingBills.filter((b) => b.x_state !== 'cancel' && b.x_bill_type !== 'in_refund').map((b) => b.id);\n  const billedByLine = {};\n  if (activeBillIds.length > 0) {\n    const priorLines = env.model('x_purchase_bill_line').search([['x_bill_id', 'in', activeBillIds]], { fields: ['x_order_line_id', 'x_qty'] });\n    for (const pl of priorLines) {\n      const olid = idOf(pl.x_order_line_id);\n      if (olid) billedByLine[olid] = (billedByLine[olid] || 0) + Number(pl.x_qty || 0);\n    }\n  }\n  const linesToBill = [];\n  for (const l of lines) {\n    const baseQty = doneRecs.length > 0 ? (recByLine[l.id] || 0) : Number(l.x_qty || 0);\n    const qty = Math.round((baseQty - (billedByLine[l.id] || 0)) * 10000) / 10000;\n    if (qty > 0) linesToBill.push({ ...l, billQty: qty });\n  }\n  if (linesToBill.length === 0) raise('Nothing to bill: all received quantities have already been billed');\n  const invoiceCount = existingBills.filter((b) => b.x_bill_type !== 'in_refund').length;\n  const suffix = invoiceCount > 0 ? '-' + (invoiceCount + 1) : '';\n  const receiptLink = doneRecs.length > 0 ? doneRecs[doneRecs.length - 1].id : (idOf(r.x_receipt_id) || false);\n  const bids = env.model('x_purchase_bill').create({ x_name: 'BILL/' + r.x_name + suffix, x_bill_type: 'in_invoice', x_order_id: r.id, x_receipt_id: receiptLink, x_partner_id: r.x_partner_id, x_company_id: r.x_company_id, x_state: 'draft', x_match_status: 'pending' });\n  const bid = bids[0];\n  for (const l of linesToBill) {\n    env.model('x_purchase_bill_line').create({ x_bill_id: bid, x_order_line_id: l.id, x_name: l.x_name, x_product_sku: l.x_product_sku || '', x_qty: l.billQty, x_price_unit: l.x_price_unit, x_tax_rate: l.x_tax_rate, x_company_id: r.x_company_id });\n  }\n  env.model('x_purchase_order').write([r.id], { x_bill_id: bid });\n}"
         }
       }
     },
@@ -1762,7 +1910,7 @@
           "name": "Check 3-Way Match",
           "model_name": "x_purchase_bill",
           "type": "script",
-          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst cents = (n) => Math.round(Number(n || 0) * 100);\nconst qtyRound = (n) => Math.round(Number(n || 0) * 10000) / 10000;\nconst bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id'] });\nconst billedBefore = (bill, orderLineId) => {\n  let total = 0;\n  const prior = env.model('x_purchase_bill_line').search([['x_order_line_id', '=', idOf(orderLineId)]], { fields: ['x_bill_id', 'x_qty'] });\n  for (const p of prior) {\n    if (Number(idOf(p.x_bill_id)) === Number(bill.id)) continue;\n    const [pb] = env.model('x_purchase_bill').search([['id', '=', idOf(p.x_bill_id)]], { fields: ['x_state'], limit: 1 });\n    if (pb && pb.x_state === 'posted') total += Number(p.x_qty || 0);\n  }\n  return total;\n};\nfor (const b of bills) {\n  const orderId = idOf(b.x_order_id);\n  const allRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_state'] });\n  if (allRecs.length === 0) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const doneRecIds = allRecs.filter((r) => r.x_state === 'done').map((r) => r.id);\n  if (doneRecIds.length === 0) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecIds]], { fields: ['x_order_line_id', 'x_qty_received', 'x_move_id'] });\n  const recQtyByLine = {};\n  const hasMoveByLine = {};\n  for (const rl of recLines) {\n    const olid = idOf(rl.x_order_line_id);\n    if (!olid) continue;\n    recQtyByLine[olid] = (recQtyByLine[olid] || 0) + Number(rl.x_qty_received || 0);\n    if (rl.x_move_id) hasMoveByLine[olid] = true;\n  }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length === 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    const olid = idOf(bl.x_order_line_id);\n    if (!olid) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    const poLine = poLines.find((pl) => pl.id == olid);\n    const hasRec = Object.hasOwn(recQtyByLine, olid);\n    if (!poLine || !hasRec) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    const recQty = recQtyByLine[olid];\n    if (qtyRound(bl.x_qty) > qtyRound(poLine.x_qty)) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (qtyRound(bl.x_qty) > qtyRound(recQty)) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    const cumQty = billedBefore(b, olid) + Number(bl.x_qty || 0);\n    if (qtyRound(cumQty) > qtyRound(poLine.x_qty)) { mismatch = 'Cumulative billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (qtyRound(cumQty) > qtyRound(recQty)) { mismatch = 'Cumulative billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (!hasMoveByLine[olid] && cents(bl.x_price_unit) !== cents(poLine.x_price_unit)) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (cents(bl.x_tax_rate) !== cents(poLine.x_tax_rate)) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst cents = (n) => Math.round(Number(n || 0) * 100);\nconst qtyRound = (n) => Math.round(Number(n || 0) * 10000) / 10000;\nconst bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_order_id', 'x_receipt_id', 'x_bill_type'] });\nconst billedBefore = (bill, orderLineId) => {\n  let total = 0;\n  const prior = env.model('x_purchase_bill_line').search([['x_order_line_id', '=', idOf(orderLineId)]], { fields: ['x_bill_id', 'x_qty'] });\n  for (const p of prior) {\n    if (Number(idOf(p.x_bill_id)) === Number(bill.id)) continue;\n    const [pb] = env.model('x_purchase_bill').search([['id', '=', idOf(p.x_bill_id)]], { fields: ['x_state', 'x_bill_type'], limit: 1 });\n    if (pb && pb.x_state === 'posted' && pb.x_bill_type !== 'in_refund') total += Number(p.x_qty || 0);\n  }\n  return total;\n};\nfor (const b of bills) {\n  if (b.x_bill_type === 'in_refund') {\n    env.model('x_purchase_bill').write([b.id], { x_match_requested: true });\n    continue;\n  }\n  const orderId = idOf(b.x_order_id);\n  const allRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_state'] });\n  if (allRecs.length === 0) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'No goods receipt linked to PO' });\n    continue;\n  }\n  const doneRecIds = allRecs.filter((r) => r.x_state === 'done').map((r) => r.id);\n  if (doneRecIds.length === 0) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: 'Goods receipt is not validated yet' });\n    continue;\n  }\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecIds]], { fields: ['x_order_line_id', 'x_qty_received', 'x_move_id'] });\n  const recQtyByLine = {};\n  const hasMoveByLine = {};\n  for (const rl of recLines) {\n    const olid = idOf(rl.x_order_line_id);\n    if (!olid) continue;\n    recQtyByLine[olid] = (recQtyByLine[olid] || 0) + Number(rl.x_qty_received || 0);\n    if (rl.x_move_id) hasMoveByLine[olid] = true;\n  }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  let mismatch = '';\n  if (billLines.length === 0) mismatch = 'Bill has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    const olid = idOf(bl.x_order_line_id);\n    if (!olid) { mismatch = 'Bill line missing PO line link: ' + bl.x_name; break; }\n    const poLine = poLines.find((pl) => pl.id == olid);\n    const hasRec = Object.hasOwn(recQtyByLine, olid);\n    if (!poLine || !hasRec) { mismatch = 'Missing PO or receipt line for: ' + bl.x_name; break; }\n    const recQty = recQtyByLine[olid];\n    if (qtyRound(bl.x_qty) > qtyRound(poLine.x_qty)) { mismatch = 'Billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (qtyRound(bl.x_qty) > qtyRound(recQty)) { mismatch = 'Billed qty exceeds received qty for: ' + bl.x_name; break; }\n    const cumQty = billedBefore(b, olid) + Number(bl.x_qty || 0);\n    if (qtyRound(cumQty) > qtyRound(poLine.x_qty)) { mismatch = 'Cumulative billed qty exceeds PO ordered qty for: ' + bl.x_name; break; }\n    if (qtyRound(cumQty) > qtyRound(recQty)) { mismatch = 'Cumulative billed qty exceeds received qty for: ' + bl.x_name; break; }\n    if (!hasMoveByLine[olid] && cents(bl.x_price_unit) !== cents(poLine.x_price_unit)) { mismatch = 'Billed unit price differs from PO for: ' + bl.x_name; break; }\n    if (cents(bl.x_tax_rate) !== cents(poLine.x_tax_rate)) { mismatch = 'Billed VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'matched', x_match_note: 'PO, receipt, and bill match' });\n  }\n}"
         }
       }
     },
@@ -1882,7 +2030,7 @@
           "name": "Post Bill: GR/IR, Price Variance and AP",
           "model_name": "x_purchase_bill",
           "type": "script",
-          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_order_id', 'x_gl_move_id', 'x_company_id', 'x_date_bill', 'x_partner_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nconst cents = (n) => Math.round(Number(n || 0) * 100) / 100;\nconst idOf = (v) => (Array.isArray(v) ? v[0] : v);\nfor (const b of bills) {\n  if (b.x_state !== 'posted' || b.x_gl_move_id) continue;\n  const [existing] = env.model('x_move').search([['x_ref', '=', 'BILL #' + b.id + ' ' + b.x_name], ['x_company_id', '=', b.x_company_id]], { fields: ['id'], limit: 1 });\n  if (existing) { env.model('x_purchase_bill').write([b.id], { x_gl_move_id: existing.id }); continue; }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate', 'x_tax_amount'] });\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_price_unit'] });\n  const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', idOf(b.x_order_id)], ['x_state', '=', 'done']], { fields: ['id'] });\n  const doneRecIds = doneRecs.map((r) => r.id);\n  const recLines = doneRecIds.length > 0 ? env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecIds]], { fields: ['x_order_line_id', 'x_move_id'] }) : [];\n  let stockNet = 0;\n  let serviceNet = 0;\n  let receiptValue = 0;\n  let vat = 0;\n  for (const bl of billLines) {\n    const amount = cents(Number(bl.x_qty || 0) * Number(bl.x_price_unit || 0));\n    vat += cents(bl.x_tax_amount);\n    const rl = recLines.find((x) => idOf(x.x_order_line_id) == idOf(bl.x_order_line_id) && x.x_move_id);\n    if (rl && rl.x_move_id) {\n      const pl = poLines.find((x) => idOf(x.id) == idOf(bl.x_order_line_id));\n      stockNet += amount;\n      receiptValue += cents(Number(bl.x_qty || 0) * Number(pl ? pl.x_price_unit || 0 : 0));\n    } else {\n      serviceNet += amount;\n    }\n  }\n  stockNet = cents(stockNet);\n  serviceNet = cents(serviceNet);\n  receiptValue = cents(receiptValue);\n  vat = cents(vat);\n  const variance = cents(stockNet - receiptValue);\n  const total = cents(stockNet + serviceNet);\n  const gross = cents(total + vat);\n  if (total <= 0 && receiptValue <= 0) continue;\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVar] = env.model('x_account').search([['x_code', '=', '5110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acSvc] = env.model('x_account').search([['x_code', '=', '5200'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVat] = env.model('x_account').search([['x_code', '=', '1140'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acAp] = env.model('x_account').search([['x_code', '=', '2100'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'PUR'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', b.x_company_id]], { fields: ['name', 'currency_id'], limit: 1 });\n  const compName = comp && comp.name ? comp.name : ('company #' + b.x_company_id);\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acGrir || !acVar || !acSvc || !acVat || !acAp || !jr || !currencyId) raise('Cannot post vendor bill: accounts 2110/5110/5200/1140/2100, PUR journal or company currency is missing for company ' + compName + '. / ไม่สามารถลงบัญชีใบแจ้งหนี้ได้: ไม่พบบัญชี 2110/5110/5200/1140/2100 สมุดรายวัน PUR หรือสกุลเงินของบริษัท ' + compName);\n  const moveId = env.model('x_move').create({ x_journal_id: jr.id, x_date: b.x_date_bill || today, x_ref: 'BILL #' + b.id + ' ' + b.x_name, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id })[0];\n  const addLine = (acc, debit, credit, name, withPartner) => {\n    if (debit <= 0 && credit <= 0) return;\n    const vals = { x_move_id: moveId, x_account_id: acc.id, x_name: name, x_debit: debit, x_credit: credit, x_amount_currency: debit - credit, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id };\n    if (withPartner && b.x_partner_id) vals.x_partner_id = b.x_partner_id;\n    env.model('x_move_line').create(vals);\n  };\n  addLine(acGrir, receiptValue, 0, 'GR/IR cleared at receipt value', false);\n  addLine(acVar, variance > 0 ? variance : 0, variance < 0 ? -variance : 0, 'Purchase price variance', false);\n  addLine(acSvc, serviceNet, 0, 'Services and non-stock purchases', false);\n  addLine(acVat, vat, 0, 'Input VAT', false);\n  addLine(acAp, 0, gross, 'Accounts payable (vendor bill)', true);\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_purchase_bill').write([b.id], { x_gl_move_id: moveId });\n}"
+          "code": "const bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_state', 'x_bill_type', 'x_order_id', 'x_origin_bill_id', 'x_gl_move_id', 'x_company_id', 'x_date_bill', 'x_partner_id'] });\nconst today = new Date().toISOString().slice(0, 10);\nconst cents = (n) => Math.round(Number(n || 0) * 100) / 100;\nconst idOf = (v) => (Array.isArray(v) ? v[0] : v);\nfor (const b of bills) {\n  if (b.x_state !== 'posted' || b.x_gl_move_id) continue;\n  const isRefund = b.x_bill_type === 'in_refund';\n  const ref = (isRefund ? 'VCN #' : 'BILL #') + b.id + ' ' + b.x_name;\n  const [existing] = env.model('x_move').search([['x_ref', '=', ref], ['x_company_id', '=', b.x_company_id]], { fields: ['id'], limit: 1 });\n  if (existing) { env.model('x_purchase_bill').write([b.id], { x_gl_move_id: existing.id }); continue; }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate', 'x_tax_amount'] });\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', b.x_order_id]], { fields: ['id', 'x_price_unit'] });\n  const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', idOf(b.x_order_id)], ['x_state', '=', 'done']], { fields: ['id'] });\n  const doneRecIds = doneRecs.map((r) => r.id);\n  const recLines = doneRecIds.length > 0 ? env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecIds]], { fields: ['x_order_line_id', 'x_move_id'] }) : [];\n  let stockNet = 0;\n  let serviceNet = 0;\n  let receiptValue = 0;\n  let vat = 0;\n  for (const bl of billLines) {\n    const amount = cents(Number(bl.x_qty || 0) * Number(bl.x_price_unit || 0));\n    vat += cents(bl.x_tax_amount);\n    const rl = recLines.find((x) => idOf(x.x_order_line_id) == idOf(bl.x_order_line_id) && x.x_move_id);\n    if (rl && rl.x_move_id) {\n      const pl = poLines.find((x) => idOf(x.id) == idOf(bl.x_order_line_id));\n      stockNet += amount;\n      receiptValue += cents(Number(bl.x_qty || 0) * Number(pl ? pl.x_price_unit || 0 : 0));\n    } else {\n      serviceNet += amount;\n    }\n  }\n  stockNet = cents(stockNet);\n  serviceNet = cents(serviceNet);\n  receiptValue = cents(receiptValue);\n  vat = cents(vat);\n  const variance = cents(stockNet - receiptValue);\n  const total = cents(stockNet + serviceNet);\n  const gross = cents(total + vat);\n  if (total <= 0 && receiptValue <= 0) continue;\n  const [acGrir] = env.model('x_account').search([['x_code', '=', '2110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVar] = env.model('x_account').search([['x_code', '=', '5110'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acSvc] = env.model('x_account').search([['x_code', '=', '5200'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acVat] = env.model('x_account').search([['x_code', '=', '1140'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [acAp] = env.model('x_account').search([['x_code', '=', '2100'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'PUR'], ['x_company_id', '=', b.x_company_id]], { limit: 1 });\n  const [comp] = env.model('res.company').search([['id', '=', b.x_company_id]], { fields: ['name', 'currency_id'], limit: 1 });\n  const compName = comp && comp.name ? comp.name : ('company #' + b.x_company_id);\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!acGrir || !acVar || !acSvc || !acVat || !acAp || !jr || !currencyId) raise('Cannot post vendor bill: accounts 2110/5110/5200/1140/2100, PUR journal or company currency is missing for company ' + compName + '. / ไม่สามารถลงบัญชีใบแจ้งหนี้ได้: ไม่พบบัญชี 2110/5110/5200/1140/2100 สมุดรายวัน PUR หรือสกุลเงินของบริษัท ' + compName);\n  const moveVals = { x_move_type: isRefund ? 'in_refund' : 'in_invoice', x_journal_id: jr.id, x_date: b.x_date_bill || today, x_ref: ref, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id };\n  if (isRefund && b.x_partner_id) moveVals.x_partner_id = idOf(b.x_partner_id);\n  if (isRefund && idOf(b.x_origin_bill_id)) {\n    const [ob] = env.model('x_purchase_bill').search([['id', '=', idOf(b.x_origin_bill_id)]], { fields: ['x_gl_move_id'], limit: 1 });\n    if (ob && idOf(ob.x_gl_move_id)) moveVals.x_origin_move_id = idOf(ob.x_gl_move_id);\n  }\n  const moveId = env.model('x_move').create(moveVals)[0];\n  const addLine = (acc, debit, credit, name, withPartner) => {\n    if (debit <= 0 && credit <= 0) return;\n    const vals = { x_move_id: moveId, x_account_id: acc.id, x_name: name, x_debit: debit, x_credit: credit, x_amount_currency: debit - credit, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: b.x_company_id };\n    if (withPartner && b.x_partner_id) vals.x_partner_id = b.x_partner_id;\n    env.model('x_move_line').create(vals);\n  };\n  if (isRefund) {\n    addLine(acAp, gross, 0, 'Accounts payable (vendor credit note)', true);\n    addLine(acGrir, 0, receiptValue, 'GR/IR reversed (vendor credit note)', false);\n    addLine(acVar, variance < 0 ? -variance : 0, variance > 0 ? variance : 0, 'Purchase price variance (vendor credit note)', false);\n    addLine(acSvc, 0, serviceNet, 'Services and non-stock purchases (vendor credit note)', false);\n    addLine(acVat, 0, vat, 'Input VAT reversal', false);\n  } else {\n    addLine(acGrir, receiptValue, 0, 'GR/IR cleared at receipt value', false);\n    addLine(acVar, variance > 0 ? variance : 0, variance < 0 ? -variance : 0, 'Purchase price variance', false);\n    addLine(acSvc, serviceNet, 0, 'Services and non-stock purchases', false);\n    addLine(acVat, vat, 0, 'Input VAT', false);\n    addLine(acAp, 0, gross, 'Accounts payable (vendor bill)', true);\n  }\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_purchase_bill').write([b.id], { x_gl_move_id: moveId });\n}"
         }
       }
     },
@@ -2061,6 +2209,171 @@
             ]
           },
           "action": "th_purchasing.return_grn_reverse"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_bill_refund_check_match",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_purchasing.bill_refund_check_match",
+          "name": "Check 3-Way Match for Vendor Credit Note",
+          "model_name": "x_purchase_bill",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst cents = (n) => Math.round(Number(n || 0) * 100);\nconst qtyRound = (n) => Math.round(Number(n || 0) * 10000) / 10000;\nconst bills = env.model('x_purchase_bill').search([['id', 'in', records.ids]], { fields: ['id', 'x_bill_type', 'x_order_id', 'x_return_picking_id', 'x_company_id'] });\nconst creditedBefore = (bill, orderLineId) => {\n  let total = 0;\n  const prior = env.model('x_purchase_bill_line').search([['x_order_line_id', '=', idOf(orderLineId)]], { fields: ['x_bill_id', 'x_qty'] });\n  for (const p of prior) {\n    if (Number(idOf(p.x_bill_id)) === Number(bill.id)) continue;\n    const [pb] = env.model('x_purchase_bill').search([['id', '=', idOf(p.x_bill_id)]], { fields: ['x_state', 'x_bill_type'], limit: 1 });\n    if (pb && pb.x_state === 'posted' && pb.x_bill_type === 'in_refund') total += Number(p.x_qty || 0);\n  }\n  return total;\n};\nfor (const b of bills) {\n  if (b.x_bill_type !== 'in_refund') continue;\n  const orderId = idOf(b.x_order_id);\n  const retPickId = idOf(b.x_return_picking_id);\n  let mismatch = '';\n  if (!retPickId) {\n    mismatch = 'Vendor credit note must link to a return transfer';\n  } else {\n    const dup = env.model('x_purchase_bill').search([['x_return_picking_id', '=', retPickId], ['x_bill_type', '=', 'in_refund'], ['x_state', '!=', 'cancel'], ['id', '!=', b.id]], { fields: ['id'], limit: 1 });\n    if (dup.length > 0) mismatch = 'A vendor credit note already exists for this return transfer';\n  }\n  const retQtyByLine = {};\n  const totalRetQtyByLine = {};\n  const billedQtyByLine = {};\n  const maxBilledPriceByLine = {};\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (!mismatch) {\n    const [retPick] = env.model('x_stock_picking').search([['id', '=', retPickId]], { fields: ['id', 'x_picking_type', 'x_state', 'x_origin_picking_id', 'x_company_id'], limit: 1 });\n    if (!retPick || retPick.x_picking_type !== 'return_out' || retPick.x_state !== 'done' || idOf(retPick.x_company_id) !== idOf(b.x_company_id)) {\n      mismatch = 'Return transfer must be a validated vendor return';\n    } else {\n      const origPickId = idOf(retPick.x_origin_picking_id);\n      const [rec] = origPickId ? env.model('x_purchase_receipt').search([['x_picking_id', '=', origPickId], ['x_order_id', '=', orderId], ['x_state', '=', 'done']], { fields: ['id'], limit: 1 }) : [];\n      if (!rec) {\n        mismatch = 'Return transfer is not linked to a validated receipt of this PO';\n      } else {\n        const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', orderId], ['x_state', '=', 'done']], { fields: ['id', 'x_picking_id'] });\n        const recPickIds = doneRecs.map((r) => idOf(r.x_picking_id)).filter(Boolean);\n        const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', 'in', doneRecs.map((r) => r.id)]], { fields: ['x_order_line_id', 'x_move_id'] });\n        const lineByMove = {};\n        for (const rl of recLines) {\n          const mid = idOf(rl.x_move_id);\n          const olid = idOf(rl.x_order_line_id);\n          if (mid && olid) lineByMove[mid] = olid;\n        }\n        const retMoves = env.model('x_stock_move').search([['x_picking_id', '=', retPickId]], { fields: ['x_origin_move_id', 'x_qty'] });\n        for (const rm of retMoves) {\n          const olid = lineByMove[idOf(rm.x_origin_move_id)];\n          if (olid) retQtyByLine[olid] = (retQtyByLine[olid] || 0) + Math.abs(Number(rm.x_qty || 0));\n        }\n        const allRetPicks = recPickIds.length > 0 ? env.model('x_stock_picking').search([['x_origin_picking_id', 'in', recPickIds], ['x_picking_type', '=', 'return_out'], ['x_state', '=', 'done']], { fields: ['id'] }) : [];\n        if (allRetPicks.length > 0) {\n          const allRetMoves = env.model('x_stock_move').search([['x_picking_id', 'in', allRetPicks.map((p) => p.id)]], { fields: ['x_origin_move_id', 'x_qty'] });\n          for (const rm of allRetMoves) {\n            const olid = lineByMove[idOf(rm.x_origin_move_id)];\n            if (olid) totalRetQtyByLine[olid] = (totalRetQtyByLine[olid] || 0) + Math.abs(Number(rm.x_qty || 0));\n          }\n        }\n        const postedBills = env.model('x_purchase_bill').search([['x_order_id', '=', orderId], ['x_state', '=', 'posted'], ['x_bill_type', '!=', 'in_refund']], { fields: ['id'] });\n        if (postedBills.length === 0) {\n          mismatch = 'No posted vendor bill exists to credit';\n        } else {\n          const billedLines = env.model('x_purchase_bill_line').search([['x_bill_id', 'in', postedBills.map((x) => x.id)]], { fields: ['x_order_line_id', 'x_qty', 'x_price_unit'] });\n          for (const pbl of billedLines) {\n            const olid = idOf(pbl.x_order_line_id);\n            if (!olid) continue;\n            billedQtyByLine[olid] = (billedQtyByLine[olid] || 0) + Number(pbl.x_qty || 0);\n            const pr = Number(pbl.x_price_unit || 0);\n            if (pr > (maxBilledPriceByLine[olid] || 0)) maxBilledPriceByLine[olid] = pr;\n          }\n        }\n      }\n    }\n  }\n  const billLines = env.model('x_purchase_bill_line').search([['x_bill_id', '=', b.id]], { fields: ['x_name', 'x_order_line_id', 'x_qty', 'x_price_unit', 'x_tax_rate'] });\n  if (!mismatch && billLines.length === 0) mismatch = 'Credit note has no lines';\n  for (const bl of billLines) {\n    if (mismatch) break;\n    const olid = idOf(bl.x_order_line_id);\n    if (!olid) { mismatch = 'Credit note line missing PO line link: ' + bl.x_name; break; }\n    const poLine = poLines.find((pl) => pl.id == olid);\n    if (!poLine || !(retQtyByLine[olid] > 0)) { mismatch = 'Line was not returned on this transfer: ' + bl.x_name; break; }\n    if (qtyRound(bl.x_qty) <= 0) { mismatch = 'Credited qty must be positive for: ' + bl.x_name; break; }\n    if (qtyRound(bl.x_qty) > qtyRound(retQtyByLine[olid])) { mismatch = 'Credited qty exceeds returned qty for: ' + bl.x_name; break; }\n    const cumCred = creditedBefore(b, olid) + Number(bl.x_qty || 0);\n    if (qtyRound(cumCred) > qtyRound(totalRetQtyByLine[olid] || 0)) { mismatch = 'Cumulative credited qty exceeds returned qty for: ' + bl.x_name; break; }\n    if (qtyRound(cumCred) > qtyRound(billedQtyByLine[olid] || 0)) { mismatch = 'Cumulative credited qty exceeds billed qty for: ' + bl.x_name; break; }\n    const maxPrice = maxBilledPriceByLine[olid] || 0;\n    if ((cents(maxPrice) > 0 && cents(bl.x_price_unit) <= 0) || cents(bl.x_price_unit) > cents(maxPrice)) { mismatch = 'Credited unit price exceeds billed unit price for: ' + bl.x_name; break; }\n    if (cents(bl.x_tax_rate) !== cents(poLine.x_tax_rate)) { mismatch = 'Credited VAT rate differs from PO for: ' + bl.x_name; break; }\n  }\n  if (mismatch) {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'mismatch', x_match_note: mismatch, x_match_requested: false });\n  } else {\n    env.model('x_purchase_bill').write([b.id], { x_match_status: 'matched', x_match_note: 'Return, PO, and vendor bill match', x_match_requested: false });\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_bill_refund_check_match",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_purchase_bill\",\"x_purchase_bill_line\",\"x_purchase_order_line\",\"x_purchase_receipt\",\"x_purchase_receipt_line\",\"x_stock_picking\",\"x_stock_move\"]",
+          "key": "th_purchasing.bill_refund_check_match",
+          "name": "Check 3-way match for a vendor credit note under system elevation",
+          "model_name": "x_purchase_bill",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              ["x_match_requested", "=", true],
+              ["x_bill_type", "=", "in_refund"],
+              ["x_state", "=", "draft"]
+            ]
+          },
+          "action": "th_purchasing.bill_refund_check_match"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_return_create_credit",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.return_create_credit",
+          "name": "Create Vendor Credit Note",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const rows = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['x_state', 'x_picking_type', 'x_company_id'] });\nfor (const r of rows) {\n  if (r.x_picking_type !== 'return_out' || r.x_state !== 'done') raise('Only validated vendor returns can generate a vendor credit note.');\n  env.model('x_purchase_credit_request').create({ x_picking_id: r.id, x_company_id: r.x_company_id });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_return_create_credit_run",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_purchasing.return_create_credit_run",
+          "name": "Create Vendor Credit Note from Return Transfer",
+          "model_name": "x_stock_picking",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst qtyRound = (n) => Math.round(Number(n || 0) * 10000) / 10000;\nconst picks = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_picking_type', 'x_origin_picking_id', 'x_company_id'] });\nfor (const p of picks) {\n  if (p.x_picking_type !== 'return_out' || p.x_state !== 'done') raise('Only validated vendor returns can generate a vendor credit note.');\n  const originId = idOf(p.x_origin_picking_id);\n  const [origin] = originId ? env.model('x_stock_picking').search([['id', '=', originId]], { fields: ['x_picking_type', 'x_purchase_bridged', 'x_company_id'], limit: 1 }) : [];\n  if (!origin || !origin.x_purchase_bridged || origin.x_picking_type !== 'incoming' || idOf(origin.x_company_id) !== idOf(p.x_company_id)) {\n    raise('Return transfer is not linked to a bridged purchase receipt.');\n  }\n  const existing = env.model('x_purchase_bill').search([['x_return_picking_id', '=', p.id], ['x_bill_type', '=', 'in_refund'], ['x_state', '!=', 'cancel']], { fields: ['id'], limit: 1 });\n  if (existing.length > 0) raise('A vendor credit note already exists for this return transfer.');\n  const [rec] = env.model('x_purchase_receipt').search([['x_picking_id', '=', originId], ['x_state', '=', 'done']], { fields: ['id', 'x_order_id'], limit: 1 });\n  if (!rec) raise('No validated purchase receipt found for the original transfer.');\n  const orderId = idOf(rec.x_order_id);\n  const [po] = env.model('x_purchase_order').search([['id', '=', orderId]], { fields: ['id', 'x_name', 'x_partner_id', 'x_company_id'], limit: 1 });\n  if (!po) raise('Purchase order not found for receipt.');\n  const postedBills = env.model('x_purchase_bill').search([['x_order_id', '=', orderId], ['x_state', '=', 'posted'], ['x_bill_type', '!=', 'in_refund']], { fields: ['id'], order: 'id' });\n  if (postedBills.length === 0) raise('Cannot create vendor credit note: no posted vendor bill exists for this purchase order.');\n  const poLines = env.model('x_purchase_order_line').search([['x_order_id', '=', orderId]], { fields: ['id', 'x_name', 'x_product_sku', 'x_price_unit', 'x_tax_rate'] });\n  const poLineById = {};\n  for (const pl of poLines) poLineById[pl.id] = pl;\n  const recLines = env.model('x_purchase_receipt_line').search([['x_receipt_id', '=', rec.id]], { fields: ['x_order_line_id', 'x_move_id'] });\n  const lineByMove = {};\n  for (const rl of recLines) {\n    const mid = idOf(rl.x_move_id);\n    const olid = idOf(rl.x_order_line_id);\n    if (mid && olid) lineByMove[mid] = olid;\n  }\n  const billedByLine = {};\n  const billedPriceByLine = {};\n  const billedLines = env.model('x_purchase_bill_line').search([['x_bill_id', 'in', postedBills.map((b) => b.id)]], { fields: ['x_order_line_id', 'x_qty', 'x_price_unit'] });\n  for (const bl of billedLines) {\n    const olid = idOf(bl.x_order_line_id);\n    if (!olid) continue;\n    billedByLine[olid] = (billedByLine[olid] || 0) + Number(bl.x_qty || 0);\n    // Credit price = unit price of the last posted bill line read for this PO line (default id order, so normally the latest bill); returned qty is not matched to a specific bill.\n    billedPriceByLine[olid] = Number(bl.x_price_unit || 0);\n  }\n  const priorRefunds = env.model('x_purchase_bill').search([['x_order_id', '=', orderId], ['x_bill_type', '=', 'in_refund'], ['x_state', '!=', 'cancel']], { fields: ['id'] });\n  const creditedByLine = {};\n  if (priorRefunds.length > 0) {\n    const priorRefLines = env.model('x_purchase_bill_line').search([['x_bill_id', 'in', priorRefunds.map((b) => b.id)]], { fields: ['x_order_line_id', 'x_qty'] });\n    for (const prl of priorRefLines) {\n      const olid = idOf(prl.x_order_line_id);\n      if (olid) creditedByLine[olid] = (creditedByLine[olid] || 0) + Number(prl.x_qty || 0);\n    }\n  }\n  const retMoves = env.model('x_stock_move').search([['x_picking_id', '=', p.id]], { fields: ['x_origin_move_id', 'x_qty'] });\n  const retByLine = {};\n  for (const rm of retMoves) {\n    const olid = lineByMove[idOf(rm.x_origin_move_id)];\n    if (olid) retByLine[olid] = (retByLine[olid] || 0) + Math.abs(Number(rm.x_qty || 0));\n  }\n  const linesToCredit = [];\n  for (const olidStr of Object.keys(retByLine)) {\n    const olid = Number(olidStr);\n    const pl = poLineById[olid];\n    if (!pl) continue;\n    const avail = qtyRound((billedByLine[olid] || 0) - (creditedByLine[olid] || 0));\n    const qty = qtyRound(Math.min(retByLine[olid], avail));\n    if (qty > 0) {\n      linesToCredit.push({ pl, qty, price: billedPriceByLine[olid] !== undefined ? billedPriceByLine[olid] : Number(pl.x_price_unit || 0) });\n    }\n  }\n  if (linesToCredit.length === 0) raise('Nothing to credit: all returned quantities have already been credited or not yet billed.');\n  const originBillId = postedBills[postedBills.length - 1].id;\n  const [cnId] = env.model('x_purchase_bill').create({ x_name: 'VCN/' + p.x_name, x_bill_type: 'in_refund', x_order_id: orderId, x_receipt_id: rec.id, x_return_picking_id: p.id, x_origin_bill_id: originBillId, x_partner_id: idOf(po.x_partner_id), x_company_id: idOf(po.x_company_id), x_state: 'draft', x_match_status: 'pending' });\n  for (const item of linesToCredit) {\n    env.model('x_purchase_bill_line').create({ x_bill_id: cnId, x_order_line_id: item.pl.id, x_name: item.pl.x_name, x_product_sku: item.pl.x_product_sku || '', x_qty: item.qty, x_price_unit: item.price, x_tax_rate: item.pl.x_tax_rate, x_company_id: idOf(po.x_company_id) });\n  }\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_return_create_credit_request",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_purchasing.return_create_credit_request",
+          "name": "Process Vendor Credit Note Request",
+          "model_name": "x_purchase_credit_request",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\n// The caller's allowed companies are enforced on the request itself by rule_credit_request_company (ir.rule, incl. create).\n// This automation runs elevated, so also require the return transfer to belong to the request's company.\nconst reqs = env.model('x_purchase_credit_request').search([['id', 'in', records.ids]], { fields: ['x_picking_id', 'x_company_id'] });\nfor (const r of reqs) {\n  const pid = idOf(r.x_picking_id);\n  if (!pid) continue;\n  const [pk] = env.model('x_stock_picking').search([['id', '=', pid]], { fields: ['x_company_id'], limit: 1 });\n  if (!pk || !idOf(r.x_company_id) || idOf(pk.x_company_id) !== idOf(r.x_company_id)) raise('The return transfer belongs to a different company than the vendor credit note request. / ใบโอนสินค้าคืนเป็นของบริษัทอื่นที่ไม่ตรงกับคำขอใบลดหนี้จากผู้ขาย');\n}\nconst pickIds = reqs.map((r) => idOf(r.x_picking_id)).filter(Boolean);\nif (pickIds.length > 0) call_action('th_purchasing.return_create_credit_run', { ids: pickIds });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_return_create_credit",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_purchase_credit_request\",\"x_stock_picking\",\"x_stock_move\",\"x_purchase_receipt\",\"x_purchase_receipt_line\",\"x_purchase_order\",\"x_purchase_order_line\",\"x_purchase_bill\",\"x_purchase_bill_line\"]",
+          "key": "th_purchasing.return_create_credit",
+          "name": "Create vendor credit note when requested for a return transfer",
+          "model_name": "x_purchase_credit_request",
+          "trigger": "on_create",
+          "filter_domain": { "$jsonText": [] },
+          "action": "th_purchasing.return_create_credit_request"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_return_create_credit",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Vendor Credit Note",
+          "model_name": "x_stock_picking",
+          "action": "th_purchasing.return_create_credit",
+          "guard": "x_picking_type == 'return_out' and x_state == 'done'"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_create_vendor_credit",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_purchasing.create_vendor_credit",
+          "name": "Create Vendor Credit Note",
+          "model_name": "x_purchase_order",
+          "type": "script",
+          "code": "const rows = env.model('x_purchase_order').search([['id', 'in', records.ids]], { fields: ['x_state'] });\nfor (const r of rows) {\n  if (r.x_state !== 'purchase') raise('Confirm the purchase order before creating a vendor credit note.');\n}\nenv.model('x_purchase_order').write(records.ids, { x_vendor_credit_requested: true });"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_po_create_vendor_credit_run",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_purchasing.po_create_vendor_credit_run",
+          "name": "Create Vendor Credit Note from Purchase Order",
+          "model_name": "x_purchase_order",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nfor (const poId of records.ids) {\n  const doneRecs = env.model('x_purchase_receipt').search([['x_order_id', '=', poId], ['x_state', '=', 'done']], { fields: ['x_picking_id'] });\n  const recPickIds = doneRecs.map((r) => idOf(r.x_picking_id)).filter(Boolean);\n  const retPicks = recPickIds.length > 0 ? env.model('x_stock_picking').search([['x_origin_picking_id', 'in', recPickIds], ['x_picking_type', '=', 'return_out'], ['x_state', '=', 'done']], { fields: ['id'], order: 'id' }) : [];\n  let targetId = false;\n  for (const rp of retPicks) {\n    const existing = env.model('x_purchase_bill').search([['x_return_picking_id', '=', rp.id], ['x_bill_type', '=', 'in_refund'], ['x_state', '!=', 'cancel']], { fields: ['id'], limit: 1 });\n    if (existing.length === 0) { targetId = rp.id; break; }\n  }\n  if (!targetId) raise('No uncredited purchase return transfer found for this purchase order.');\n  call_action('th_purchasing.return_create_credit_run', { ids: [targetId] });\n  env.model('x_purchase_order').write([poId], { x_vendor_credit_requested: false });\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_po_create_vendor_credit",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_purchase_order\",\"x_purchase_order_line\",\"x_purchase_receipt\",\"x_purchase_receipt_line\",\"x_purchase_bill\",\"x_purchase_bill_line\",\"x_stock_picking\",\"x_stock_move\"]",
+          "key": "th_purchasing.po_create_vendor_credit",
+          "name": "Create vendor credit note when requested on a purchase order",
+          "model_name": "x_purchase_order",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              ["x_vendor_credit_requested", "=", true],
+              ["x_state", "=", "purchase"]
+            ]
+          },
+          "action": "th_purchasing.po_create_vendor_credit_run"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "button_create_vendor_credit",
+        "model": "ir.button",
+        "values": {
+          "name": "Create Vendor Credit Note",
+          "model_name": "x_purchase_order",
+          "action": "th_purchasing.create_vendor_credit",
+          "guard": "x_state == 'purchase'"
         }
       }
     },
@@ -2258,6 +2571,7 @@
           "tag": "list",
           "children": [
             { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_bill_type" } },
             { "tag": "field", "attrs": { "name": "x_order_id" } },
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_date_bill" } },
@@ -2283,8 +2597,11 @@
                   "tag": "group",
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_bill_type" } },
                     { "tag": "field", "attrs": { "name": "x_order_id" } },
                     { "tag": "field", "attrs": { "name": "x_receipt_id" } },
+                    { "tag": "field", "attrs": { "name": "x_return_picking_id" } },
+                    { "tag": "field", "attrs": { "name": "x_origin_bill_id" } },
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
                     { "tag": "field", "attrs": { "name": "x_date_bill" } },
                     { "tag": "field", "attrs": { "name": "x_match_status" } },
