@@ -136,10 +136,10 @@ describe.skipIf(!pgUrl)('real PostgreSQL: period lock vs posting', () => {
       await closing;
     }
     expect(await settledWithin(moving, 5_000)).toMatchObject({ ok: false, error: { message } });
-    expect((await parent.read(['day']))[0]!.day).toEqual(new Date('2026-01-29'));
+    expect((await parent.read(['day']))[0]!.day).toBe('2026-01-29');
     await env().model(period).browse(month).write({ closed: false });
     await parent.write({ day: '2026-02-15' });
-    expect((await parent.read(['day']))[0]!.day).toEqual(new Date('2026-02-15'));
+    expect((await parent.read(['day']))[0]!.day).toBe('2026-02-15');
     expect((await first.read(['company_note']))[0]!.company_note).toBe('First protected value');
   });
 
@@ -238,7 +238,7 @@ describe.skipIf(!pgUrl)('real PostgreSQL: period lock vs posting', () => {
     await env().model(period).browse(month).write({ closed: true });
     await expect(stored.write({ day: '2026-02-10', company_master_id: null })).rejects.toThrow(message);
     await expect(env().model(doc).browse(invoice).unlink()).rejects.toThrow(message);
-    expect((await stored.read(['day', 'company_master_id']))[0]).toMatchObject({ day: new Date('2026-01-29'), company_master_id: reference });
+    expect((await stored.read(['day', 'company_master_id']))[0]).toMatchObject({ day: '2026-01-29', company_master_id: reference });
     await env().model(period).browse(month).write({ closed: false });
     await stored.write({ day: '2026-02-10', company_master_id: null });
     await env().model(doc).browse(invoice).unlink();

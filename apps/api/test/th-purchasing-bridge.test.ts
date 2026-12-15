@@ -765,6 +765,45 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(gl.byCode['5110']).toBeUndefined();
   });
 
+  it('checks the vendor of a vendor credit note against a purchasing bill without a header partner (#151)', async () => {
+    const { poId } = await receiveOrder('PO-BR-VCN-VENDOR', 2, 100, 7);
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+    const [postedBill] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_gl_move_id']);
+    const billGlId = oneId(postedBill?.x_gl_move_id);
+    // the purchasing bill keeps its vendor on the payable line only
+    const [billMove] = await su.model('x_move').browse(billGlId).read(['x_partner_id', 'x_state']);
+    expect(billMove?.x_state).toBe('posted');
+    expect(oneId(billMove?.x_partner_id)).toBe(0);
+
+    const accounts = await su.model('x_account').searchRead([['x_company_id', '=', companyId]], ['id', 'x_code']);
+    const acc = Object.fromEntries(accounts.map((a) => [a.x_code as string, a.id as number]));
+    const other = (await su.model('res.partner').create({ name: 'Other vendor #151' })).ids[0]!;
+    const noteLine = (code: string, partner: number | null, amount: number) => ({
+      op: 'create',
+      values: {
+        x_name: code, x_account_id: acc[code], x_partner_id: partner ?? undefined, x_debit: amount > 0 ? amount : 0, x_credit: amount < 0 ? -amount : 0,
+        x_amount_currency: amount, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId,
+      },
+    });
+    const note = (partner: number | null, linePartner: number) => su.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partner ?? undefined, x_date: '2026-07-20', x_origin_move_id: billGlId,
+      x_line_ids: [noteLine('2100', linePartner, 107), noteLine('2110', null, -100), noteLine('1140', null, -7)],
+    }).then((r) => r.ids[0]!);
+
+    // another vendor in the header, or only on the note's lines, is refused
+    await expect(note(other, other)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+    await expect(note(null, other)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+    // the bill's vendor is accepted
+    const ok = await note(vendorId, vendorId);
+    const [okMove] = await su.model('x_move').browse(ok).read(['x_state', 'x_origin_move_id']);
+    expect(okMove?.x_state).toBe('draft');
+    expect(oneId(okMove?.x_origin_move_id)).toBe(billGlId);
+  });
+
   it('credits partial return qty with 7% VAT and reverses proportional price variance', async () => {
     const { poId, pickId } = await receiveOrder('PO-BR-VCN-PART', 10, 100, 7);
 
