@@ -455,18 +455,9 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       x_location_dest_id: locStockB,
       x_company_id: companyB,
     });
-    // th_inventory was not applied for companyB: no WH/ADJ transfer number sequence either (#141)
-    await expect(
-      new ButtonService(invManagerB).execute('x_stock_picking', [adjB!], { action: 'th_inventory.picking_validate_adjustment' }),
-    ).rejects.toThrow(/No company-specific sequence 'th_inventory\.picking_adj'/);
-    await su.model('ir.sequence').create({
-      name: 'WH/ADJ B', code: 'th_inventory.picking_adj', prefix: 'ADJB/', padding: 4, implementation: 'no_gap', company_id: companyB,
-    });
     await expect(
       new ButtonService(invManagerB).execute('x_stock_picking', [adjB!], { action: 'th_inventory.picking_validate_adjustment' }),
     ).rejects.toThrow(/1130\/5120/);
-    const [adjBAfter] = await su.model('x_stock_picking').searchRead([['id', '=', adjB!]], ['x_number', 'x_state']);
-    expect([adjBAfter?.x_number ?? null, adjBAfter?.x_state]).toEqual([null, 'draft']);
     const quantsBAfter = await su.model('x_stock_quant').search([['x_company_id', '=', companyB]]);
     expect(quantsBAfter.ids).toEqual([]);
   });

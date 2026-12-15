@@ -156,8 +156,13 @@ describe('th_inventory #141 per-type transfer numbers', { timeout: 300_000 }, ()
       [['code', 'in', ['th_inventory.picking_in', 'th_inventory.picking_out', 'th_inventory.picking_int', 'th_inventory.picking_adj']]],
       ['code', 'company_id', 'implementation'],
     );
-    expect(seqs).toHaveLength(8);
+    expect(seqs).toHaveLength(12);
     expect(seqs.every((s) => s.implementation === 'no_gap')).toBe(true);
+    // one company-specific row per company and code, plus one shared (company-less) fallback row per code
+    const owner = (s: (typeof seqs)[number]) => (Array.isArray(s.company_id) ? s.company_id[0] : s.company_id) || null;
+    expect(seqs.filter((s) => owner(s) === null)).toHaveLength(4);
+    expect(seqs.filter((s) => owner(s) === company.A)).toHaveLength(4);
+    expect(seqs.filter((s) => owner(s) === company.B)).toHaveLength(4);
     // a draft picking created before the upgrade is numbered when it is validated
     await validate('A', legacyDraft, 'incoming');
     expect(await number(legacyDraft)).toBe(`WH/IN/${year}/0001`);
@@ -208,5 +213,39 @@ describe('th_inventory #141 per-type transfer numbers', { timeout: 300_000 }, ()
     expect(await number(draft)).toBeFalsy();
     await validate('A', draft, 'incoming');
     expect(await number(draft)).toBe(`WH/IN/${year}/0005`);
+  });
+
+  it('falls back to the shared series for a company without its own sequences', async () => {
+    const [companyC] = (await su.model('res.company').create({ name: 'Numbering Branch C (added later)' })).ids as [number];
+    const [uom] = (await su.model('x_uom').search([], { limit: 1 })).ids;
+    const [src] = (await su.model('x_stock_location').create({ x_name: 'Vendors C', x_usage: 'supplier', x_company_id: companyC, x_active: true })).ids;
+    const [dest] = (await su.model('x_stock_location').create({ x_name: 'Stock C', x_usage: 'internal', x_company_id: companyC, x_active: true })).ids;
+    const [tmpl] = (await su.model('x_product_template').create({ x_name: 'Bolt C', x_uom_id: uom, x_tracking: 'none', x_company_id: companyC })).ids;
+    const [prod] = (await su.model('x_product').create({ x_name: 'Bolt C', x_sku: 'BOLT-C', x_template_id: tmpl, x_uom_id: uom, x_company_id: companyC })).ids;
+    const envC = handle.env({ uid: 1, companyIds: [companyC] });
+    const own = await su.model('ir.sequence').search([['code', '=', 'th_inventory.picking_in'], ['company_id', '=', companyC]]);
+    expect(own.ids).toEqual([]);
+
+    const [id] = (await envC.model('x_stock_picking').create({
+      x_picking_type: 'incoming', x_location_id: src, x_location_dest_id: dest, x_company_id: companyC,
+    })).ids;
+    await envC.model('x_stock_move').create({
+      x_picking_id: id, x_name: 'C receipt', x_product_id: prod, x_qty: 1, x_price_unit: 10,
+      x_location_id: src, x_location_dest_id: dest, x_company_id: companyC,
+    });
+    await new ButtonService(envC).execute('x_stock_picking', [id!], { action: 'th_inventory.picking_validate' });
+    expect(await number(id!)).toBe(`WH/IN/${year}/0001`);
+    const [shared] = await handle.env({ uid: 1 }).model('ir.sequence').searchRead(
+      [['code', '=', 'th_inventory.picking_in'], ['company_id', '=', false]], ['id'],
+    );
+    const ranges = await handle.driver.query<{ number_next: number }>({
+      text: 'SELECT number_next FROM ir_sequence_date_range WHERE sequence_id = $1', params: [shared!.id],
+    });
+    expect(ranges.map((r) => Number(r.number_next))).toEqual([2]);
+
+    // a company with its own sequences keeps drawing from them, not from the shared series
+    const inA = await picking('A', 'incoming');
+    await validate('A', inA, 'incoming');
+    expect(await number(inA)).toBe(`WH/IN/${year}/0006`);
   });
 });
