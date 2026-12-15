@@ -248,7 +248,6 @@ describe('th_sales + th_purchasing E2 run-as and locked links', () => {
     const [soInv] = await salesEnv.model('x_sale_order').browse(orderId).read(['x_invoice_id']);
     const invoiceId = oneId(soInv?.x_invoice_id);
     expect(invoiceId).toBeGreaterThan(0);
-    await salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_date: '2026-07-10' });
     await sa.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
     const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_state']);
     expect(postedInv?.x_state).toBe('posted');

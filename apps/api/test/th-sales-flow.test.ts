@@ -218,8 +218,10 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     invoiceId = oneId(soWithInv?.x_invoice_id);
     expect(invoiceId).toBeGreaterThan(0);
 
-    const [draftInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_name', 'x_state']);
+    const [draftInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_name', 'x_state', 'x_date']);
     expect(draftInv?.x_state).toBe('draft');
+    // create_invoice dates the invoice today (UTC), so it can be posted (#141)
+    expect(String(draftInv?.x_date).slice(0, 10)).toBe(new Date().toISOString().slice(0, 10));
     expect(draftInv?.x_name).toMatch(/^INV\//);
 
     // Editing qty on a draft invoice line must recompute line & header totals
@@ -234,7 +236,6 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     expect(updatedInv?.x_amount_total).toBeCloseTo(3210, 2);
 
     await expect(salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_state: 'posted' })).rejects.toThrow(/transition/i);
-    await salesEnv.model('x_sale_invoice').browse(invoiceId).write({ x_date: '2026-07-10' });
     await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invoiceId] });
     const [postedInv] = await salesEnv.model('x_sale_invoice').browse(invoiceId).read(['x_name', 'x_state', 'x_amount_total']);
     expect(postedInv?.x_state).toBe('posted');
@@ -278,7 +279,6 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [incOrderId!] });
     const [soRow] = await salesEnv.model('x_sale_order').browse(incOrderId!).read(['x_invoice_id']);
     const incInvId = oneId(soRow?.x_invoice_id);
-    await salesEnv.model('x_sale_invoice').browse(incInvId).write({ x_date: '2026-07-10' });
     await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [incInvId] });
 
     const [incInvLine] = await salesEnv.model('x_sale_invoice_line').searchRead(
@@ -319,7 +319,6 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     await new ServerActionService(salesEnv).run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
     const [soRow] = await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']);
     const invId = oneId(soRow?.x_invoice_id);
-    await salesEnv.model('x_sale_invoice').browse(invId).write({ x_date: '2026-07-10' });
     await new ServerActionService(salesEnv).run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [invId] });
 
     await expect(
@@ -383,7 +382,6 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
     await actions.run('th_sales.create_invoice', { model: 'x_sale_order', ids: [soId!] });
     const second = oneId((await salesEnv.model('x_sale_order').browse(soId!).read(['x_invoice_id']))[0]?.x_invoice_id);
     expect(second).not.toBe(first);
-    await salesEnv.model('x_sale_invoice').browse(second).write({ x_date: '2026-07-10' });
     await actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [second] });
     const [posted] = await salesEnv.model('x_sale_invoice').browse(second).read(['x_state', 'x_name', 'x_order_id']);
     expect(posted?.x_state).toBe('posted');
@@ -417,7 +415,6 @@ describe('th_sales V06-T2 E2E sales flow', { timeout: 60_000 }, () => {
 
     // a second invoice for the same order cannot be posted once one is posted
     const [extra] = (await su.model('x_sale_invoice').create({ x_date: '2026-07-10', x_order_id: soId, x_partner_id: partnerId, x_currency_id: thbId, x_company_id: companyId })).ids;
-    await salesEnv.model('x_sale_invoice').browse(draft).write({ x_date: '2026-07-10' });
     await actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [draft] });
     await expect(actions.run('th_sales.invoice_post', { model: 'x_sale_invoice', ids: [extra!] })).rejects.toThrow(/already posted/i);
     expect((await su.model('x_sale_invoice').browse(extra!).read(['x_state']))[0]?.x_state).toBe('draft');
