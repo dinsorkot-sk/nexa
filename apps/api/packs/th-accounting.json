@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
