@@ -474,8 +474,8 @@
           },
           {
             "name": "company_required",
-            "expression": "(x_company_num or 0) > 0",
-            "fields": ["x_company_num"],
+            "expression": "x_state == 'done' or x_state == 'cancelled' or (x_company_num or 0) > 0",
+            "fields": ["x_company_num", "x_state"],
             "message": "Activity company is required"
           }
         ]
@@ -571,6 +571,13 @@
       "update": {
         "model": "x_crm_stage",
         "domain": [["x_name", "=", "Lost"], ["x_is_won", "=", false], ["x_is_lost", "=", false]],
+        "values": { "x_is_lost": true }
+      }
+    },
+    {
+      "update": {
+        "model": "x_crm_stage",
+        "domain": [["id", "=", { "$refOptional": "stage_lost" }], ["x_is_won", "=", false], ["x_is_lost", "=", false]],
         "values": { "x_is_lost": true }
       }
     },
@@ -805,7 +812,7 @@
           "name": "Mark Lost",
           "model_name": "x_crm_lead",
           "type": "script",
-          "code": "const [lost] = env.model('x_crm_stage').search([['x_is_lost', '=', true]], { limit: 1 }); if (lost) env.model('x_crm_lead').write(records.ids, { x_stage_id: lost.id, x_probability: 0 });"
+          "code": "const [lost] = env.model('x_crm_stage').search([['x_is_lost', '=', true]], { limit: 1 }); if (!lost) raise('No CRM stage is marked as lost (Is Lost Stage); mark one before using Mark Lost'); env.model('x_crm_lead').write(records.ids, { x_stage_id: lost.id, x_probability: 0 });"
         }
       }
     },

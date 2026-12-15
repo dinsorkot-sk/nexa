@@ -76,6 +76,11 @@ export async function resolvePackValue(
       return parts.join('');
     }
     if (key === '$jsonText') return JSON.stringify(await resolve(arg, path));
+    if (key === '$refOptional') {
+      // like $ref, but false when the external id is unbound or its record is gone (for upgrade backfills)
+      if (typeof arg !== 'string' || !arg) throw new ValidationError(`${path}: $refOptional needs an external id`);
+      try { return await ref(arg, path); } catch (err) { if (err instanceof ValidationError) return false; throw err; }
+    }
     if (key === '$ref') {
       if (typeof arg !== 'string' || !arg) throw new ValidationError(`${path}: $ref needs an external id`);
       return ref(arg, path);
@@ -199,7 +204,7 @@ const step = z.union([
   z.strictObject({ view: viewStep }),
   // `target` updates one record; `domain` instead updates every matching record (archived ones included), for data
   // backfills on upgrade. A domain update that matches nothing is a no-op.
-  z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown().optional(), domain: z.array(z.unknown()).max(20).optional(), values: z.record(z.string(), z.unknown()) }) }),
+  z.strictObject({ update: z.strictObject({ model: modelName, target: z.unknown().optional(), domain: z.array(z.unknown()).min(1).max(20).optional(), values: z.record(z.string(), z.unknown()) }) }),
 ]);
 const requiredPack = z.union([
   z.string().regex(PACK_NAME),
@@ -657,6 +662,7 @@ export class PacksService {
           const e = await current();
           const outcome = await e.transaction(async (tx) => {
             if (s.update.domain) {
+              assertDomainUpdateAllowed(s.update.model, s.update.values, where);
               const domain = await resolve(tx, s.update.domain, `${where} domain`) as Domain;
               const values = await resolve(tx, s.update.values, where) as Record<string, unknown>;
               const model = tx.withContext({ activeTest: false }).model(s.update.model);
@@ -835,6 +841,10 @@ export class PacksService {
           const key = `${ns}.${r.id}`;
           if (plannedRecords.has(key)) throw new ValidationError(`Duplicate pack record '${key}'`);
           const meta = packModel(registry, r.model, where);
+          for (const field of r.adoptBy ?? []) {
+            if (!meta.fields.has(field)) throw new ValidationError(`${where}: adoptBy field '${r.model}.${field}' does not exist`);
+            if (!Object.hasOwn(r.values, field)) throw new ValidationError(`${where}: adoptBy field '${field}' must be one of the record values`);
+          }
           const keep = r.noupdate && handle.registry.models.has(r.model) && await boundRecord(env, ids, ns, r.id, r.model) !== undefined;
           if (!keep) {
             checkReplayValues(registry, meta, await resolve(r.values, where) as Record<string, unknown>);
@@ -845,6 +855,7 @@ export class PacksService {
           const meta = packModel(registry, step.update.model, where);
           if (step.update.domain) {
             if (step.update.target !== undefined) throw new ValidationError(`${where}: an update has either a target or a domain, not both`);
+            assertDomainUpdateAllowed(step.update.model, step.update.values, where);
             assertDomain(registry, step.update.model, await resolve(step.update.domain, `${where} domain`) as unknown[], where);
           } else if (typeof await resolve(step.update.target, `${where} target`) !== 'number') throw new ValidationError('Update target must resolve to a record id');
           checkReplayValues(registry, meta, await resolve(step.update.values, where) as Record<string, unknown>);
@@ -1034,6 +1045,17 @@ function canonical(value: unknown): string {
 const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /** The domain must compile against the model (field names, operators): a bad one would only fail when somebody opens the screen. */
+/**
+ * A domain `update` bulk-writes existing rows, so it is limited to custom (`x_*`) models and to disabling server
+ * actions (`ir.actions.server` with only `automation_only: true`). Security, user and code models can never be
+ * bulk-written by a pack.
+ */
+function assertDomainUpdateAllowed(model: string, values: Record<string, unknown>, where: string): void {
+  if (model.startsWith('x_')) return;
+  if (model === 'ir.actions.server' && Object.keys(values).length === 1 && values.automation_only === true) return;
+  throw new ValidationError(`${where}: a domain update may only write custom x_* models, or set automation_only: true on ir.actions.server`);
+}
+
 function assertDomain(registry: Registry, model: string, domain: unknown, where: string): void {
   const meta = packModel(registry, model, where);
   try { compileDomain(registry, meta, domain as never, []); } catch (err) {

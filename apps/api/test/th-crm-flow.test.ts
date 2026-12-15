@@ -389,7 +389,9 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
       x_company_id: companyA,
     })).ids;
 
-    // 60-L1: CRM-only user cannot write x_quotation_id directly (rule_lead_quotation_crm record rule)
+    // 60-L1: CRM-only user cannot write x_quotation_id directly (rule_lead_quotation_crm record rule).
+    // The lead has no quotation yet, so this proves write rules are also checked against the values after the write
+    // (recordset.ts checks rules again after the UPDATE), not only against the stored row.
     const [foreignOrderId] = (await salesOtherUserA.model('x_sale_order').create({
       x_partner_id: partnerId,
       x_company_id: companyA,
