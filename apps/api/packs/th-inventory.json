@@ -1,6 +1,6 @@
 {
   "name": "th_inventory",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "freshFrom": "2.1.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
@@ -8,7 +8,7 @@
   "requires": {
     "packs": [
       { "name": "th_product", "minVersion": "1.0.0" },
-      { "name": "th_accounting", "minVersion": "1.1.0" }
+      { "name": "th_accounting", "minVersion": "1.6.0" }
     ]
   },
   "params": {

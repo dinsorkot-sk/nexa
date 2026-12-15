@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.3.0",
+  "version": "1.6.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -711,6 +711,21 @@
           "hard": "x_company_id.x_fiscalyear_lock_date",
           "soft": "x_company_id.x_lock_date",
           "bypass_groups": ["th_accounting.manager", "base.group_system"]
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "field_lock_partner_vat",
+        "model": "ir.field.lock",
+        "values": {
+          "model": "res.partner",
+          "field": "vat",
+          "related_model": "x_move",
+          "related_field": "x_partner_id",
+          "domain": [["x_state", "=", "posted"], ["x_move_type", "in", ["out_invoice", "out_refund", "out_debit", "in_invoice", "in_refund"]]],
+          "bypass_groups": ["th_accounting.manager", "base.group_system"],
+          "message": "Partner Tax ID cannot be modified after a posted tax document exists"
         }
       }
     },

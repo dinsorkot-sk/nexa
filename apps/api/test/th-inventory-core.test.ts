@@ -131,7 +131,7 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     const invPack = await packs.load('th_inventory');
     await expect(
       packs.apply(depHandle, async () => depHandle.env({ uid: 1 }), invPack, { company: 1 }),
-    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.1\.0/i);
+    ).rejects.toThrow(/requires th_product >= 1\.0\.0, th_accounting >= 1\.6\.0/i);
   });
 
   it('updates quant on receipt, recomputes AVCO with last-unit rule, and blocks negative stock', async () => {
