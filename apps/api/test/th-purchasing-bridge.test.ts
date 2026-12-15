@@ -896,6 +896,6 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     // The request's own company must be one the caller may use (record rule)
     await expect(invEnv.model('x_purchase_credit_request').create({ x_picking_id: otherPick, x_company_id: otherCo }))
       .rejects.toThrow();
-    expect(await sys().model('x_purchase_bill').search([['x_company_id', '=', otherCo], ['x_bill_type', '=', 'in_refund']])).toHaveLength(0);
+    expect((await sys().model('x_purchase_bill').search([['x_company_id', '=', otherCo], ['x_bill_type', '=', 'in_refund']])).ids).toHaveLength(0);
   });
 });
