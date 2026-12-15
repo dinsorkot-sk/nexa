@@ -1,6 +1,6 @@
 {
   "name": "th_inventory",
-  "version": "2.1.0",
+  "version": "2.3.0",
   "freshFrom": "2.1.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
@@ -8,7 +8,7 @@
   "requires": {
     "packs": [
       { "name": "th_product", "minVersion": "1.0.0" },
-      { "name": "th_accounting", "minVersion": "1.1.0" }
+      { "name": "th_accounting", "minVersion": "1.6.0" }
     ]
   },
   "params": {
@@ -48,7 +48,7 @@
               "op": "set",
               "ids": [
                 { "$ref": "group_inventory_user" },
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } }
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.stock_posting"]] } }
               ]
             }
           ]
@@ -425,6 +425,12 @@
             "expression": "x_price_unit >= 0",
             "fields": ["x_price_unit"],
             "message": "Stock move unit price/cost cannot be negative."
+          },
+          {
+            "name": "x_stock_move_vat89_retention",
+            "expression": "x_state != 'done' || x_active || ((x_posted_date != null ? x_posted_date : x_date) != null && today >= date_add_months(x_posted_date != null ? x_posted_date : x_date, 60))",
+            "fields": ["x_active", "x_state", "x_posted_date", "x_date"],
+            "message": "Done stock moves cannot be archived for 5 years (RD VAT No. 89 retention)."
           }
         ]
       }
@@ -575,7 +581,7 @@
     { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_stock_move inventory manager", "model_name": "x_stock_move", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_system", "model": "ir.model.access", "values": { "name": "x_stock_move system", "model_name": "x_stock_move", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
-    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_reorder_manager", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory manager", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_reorder_system", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule system", "model_name": "x_stock_reorder_rule", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
@@ -1027,7 +1033,7 @@
           "name": "Post Inventory Adjustment GL (5120)",
           "model_name": "x_stock_picking",
           "type": "script",
-          "code": "const rows = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_picking_type', 'x_scheduled_date', 'x_company_id', 'x_state', 'x_gl_move_id', 'x_reason'] });\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_picking_type !== 'adjustment') continue;\n  const existingGl = env.model('x_move').search([['x_stock_picking_id', '=', r.id], ['x_state', '!=', 'cancel']], { limit: 1 });\n  if (existingGl.length > 0) {\n    if (!r.x_gl_move_id) env.model('x_stock_picking').write([r.id], { x_gl_move_id: existingGl[0].id });\n    continue;\n  }\n  if (r.x_gl_move_id) continue;\n  const [settings] = env.model('x_stock_settings').search([['x_company_id', '=', r.x_company_id]], { fields: ['x_inventory_account_id', 'x_adjustment_account_id', 'x_stock_journal_id'], limit: 1 });\n  let invAccId = settings && settings.x_inventory_account_id ? settings.x_inventory_account_id : false;\n  let adjAccId = settings && settings.x_adjustment_account_id ? settings.x_adjustment_account_id : false;\n  let journalId = settings && settings.x_stock_journal_id ? settings.x_stock_journal_id : false;\n  if (!invAccId) { const [a] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) invAccId = a.id; }\n  if (!adjAccId) { const [a] = env.model('x_account').search([['x_code', '=', '5120'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) adjAccId = a.id; }\n  if (!journalId) { const [j] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (j) journalId = j.id; }\n  if (!invAccId || !adjAccId || !journalId) {\n    raise('Cannot post adjustment GL: account 1130/5120 or MISC journal missing for this company. / ไม่สามารถลงบัญชีปรับปรุงสต็อกได้: ไม่พบบัญชี 1130/5120 หรือสมุดรายวัน MISC สำหรับบริษัทนี้');\n  }\n  const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['currency_id'], limit: 1 });\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!currencyId) {\n    raise('Cannot post adjustment GL: company currency is not set. / ไม่สามารถลงบัญชีปรับปรุงสต็อกได้: ยังไม่ได้ตั้งค่าสกุลเงินของบริษัท');\n  }\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.id]], { fields: ['x_name', 'x_value', 'x_location_id', 'x_location_dest_id'] });\n  const locIds = [];\n  for (const m of moves) { if (m.x_location_id) locIds.push(m.x_location_id); if (m.x_location_dest_id) locIds.push(m.x_location_dest_id); }\n  const locs = locIds.length ? env.model('x_stock_location').search([['id', 'in', locIds]], { fields: ['id', 'x_usage'] }) : [];\n  const usageById = {};\n  for (const l of locs) usageById[l.id] = l.x_usage;\n  let gain = 0;\n  let loss = 0;\n  for (const m of moves) {\n    const val = Number(m.x_value || 0);\n    if (val <= 0) continue;\n    if (usageById[m.x_location_dest_id] === 'internal' && usageById[m.x_location_id] === 'inventory') gain += val;\n    else if (usageById[m.x_location_id] === 'internal' && usageById[m.x_location_dest_id] === 'inventory') loss += val;\n  }\n  gain = Math.round(gain * 100) / 100;\n  loss = Math.round(loss * 100) / 100;\n  if (gain <= 0 && loss <= 0) continue;\n  const mids = env.model('x_move').create({\n    x_journal_id: journalId,\n    x_date: r.x_scheduled_date,\n    x_ref: (r.x_name || 'ADJ') + (r.x_reason ? ': ' + r.x_reason : ''),\n    x_currency_id: currencyId,\n    x_company_currency_id: currencyId,\n    x_company_id: r.x_company_id,\n    x_stock_picking_id: r.id\n  });\n  const moveId = mids[0];\n  if (gain > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Gain', x_debit: gain, x_credit: 0, x_amount_currency: gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: 0, x_credit: gain, x_amount_currency: -gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  if (loss > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: loss, x_credit: 0, x_amount_currency: loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Loss', x_debit: 0, x_credit: loss, x_amount_currency: -loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_stock_picking').write([r.id], { x_gl_move_id: moveId });\n}"
+          "code": "const rows = env.model('x_stock_picking').search([['id', 'in', records.ids]], { fields: ['x_name', 'x_picking_type', 'x_scheduled_date', 'x_company_id', 'x_state', 'x_gl_move_id', 'x_reason'] });\nfor (const r of rows) {\n  if (r.x_state !== 'done' || r.x_picking_type !== 'adjustment') continue;\n  const existingGl = env.model('x_move').search([['x_stock_picking_id', '=', r.id], ['x_state', '!=', 'cancel']], { limit: 1 });\n  if (existingGl.length > 0) {\n    if (!r.x_gl_move_id) env.model('x_stock_picking').write([r.id], { x_gl_move_id: existingGl[0].id });\n    continue;\n  }\n  if (r.x_gl_move_id) continue;\n  const [settings] = env.model('x_stock_settings').search([['x_company_id', '=', r.x_company_id]], { fields: ['x_inventory_account_id', 'x_adjustment_account_id', 'x_stock_journal_id'], limit: 1 });\n  let invAccId = settings && settings.x_inventory_account_id ? settings.x_inventory_account_id : false;\n  let adjAccId = settings && settings.x_adjustment_account_id ? settings.x_adjustment_account_id : false;\n  let journalId = settings && settings.x_stock_journal_id ? settings.x_stock_journal_id : false;\n  if (!invAccId) { const [a] = env.model('x_account').search([['x_code', '=', '1130'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) invAccId = a.id; }\n  if (!adjAccId) { const [a] = env.model('x_account').search([['x_code', '=', '5120'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (a) adjAccId = a.id; }\n  if (!journalId) { const [j] = env.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', r.x_company_id]], { limit: 1 }); if (j) journalId = j.id; }\n  const [comp] = env.model('res.company').search([['id', '=', r.x_company_id]], { fields: ['name', 'currency_id'], limit: 1 });\n  const compName = comp && comp.name ? comp.name : ('company #' + r.x_company_id);\n  if (!invAccId || !adjAccId || !journalId) {\n    raise('Cannot post adjustment GL: account 1130/5120 or MISC journal missing for company ' + compName + '. / ไม่สามารถลงบัญชีปรับปรุงสต็อกได้: ไม่พบบัญชี 1130/5120 หรือสมุดรายวัน MISC สำหรับบริษัท ' + compName);\n  }\n  const currencyId = comp && comp.currency_id ? comp.currency_id : false;\n  if (!currencyId) {\n    raise('Cannot post adjustment GL: company currency is not set. / ไม่สามารถลงบัญชีปรับปรุงสต็อกได้: ยังไม่ได้ตั้งค่าสกุลเงินของบริษัท');\n  }\n  const moves = env.model('x_stock_move').search([['x_picking_id', '=', r.id]], { fields: ['x_name', 'x_value', 'x_location_id', 'x_location_dest_id'] });\n  const locIds = [];\n  for (const m of moves) { if (m.x_location_id) locIds.push(m.x_location_id); if (m.x_location_dest_id) locIds.push(m.x_location_dest_id); }\n  const locs = locIds.length ? env.model('x_stock_location').search([['id', 'in', locIds]], { fields: ['id', 'x_usage'] }) : [];\n  const usageById = {};\n  for (const l of locs) usageById[l.id] = l.x_usage;\n  let gain = 0;\n  let loss = 0;\n  for (const m of moves) {\n    const val = Number(m.x_value || 0);\n    if (val <= 0) continue;\n    if (usageById[m.x_location_dest_id] === 'internal' && usageById[m.x_location_id] === 'inventory') gain += val;\n    else if (usageById[m.x_location_id] === 'internal' && usageById[m.x_location_dest_id] === 'inventory') loss += val;\n  }\n  gain = Math.round(gain * 100) / 100;\n  loss = Math.round(loss * 100) / 100;\n  if (gain <= 0 && loss <= 0) continue;\n  const mids = env.model('x_move').create({\n    x_journal_id: journalId,\n    x_date: r.x_scheduled_date,\n    x_ref: (r.x_name || 'ADJ') + (r.x_reason ? ': ' + r.x_reason : ''),\n    x_currency_id: currencyId,\n    x_company_currency_id: currencyId,\n    x_company_id: r.x_company_id,\n    x_stock_picking_id: r.id\n  });\n  const moveId = mids[0];\n  if (gain > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Gain', x_debit: gain, x_credit: 0, x_amount_currency: gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: 0, x_credit: gain, x_amount_currency: -gain, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  if (loss > 0) {\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: adjAccId, x_name: 'Inventory Adjustment (5120)', x_debit: loss, x_credit: 0, x_amount_currency: loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n    env.model('x_move_line').create({ x_move_id: moveId, x_account_id: invAccId, x_name: 'Inventory Loss', x_debit: 0, x_credit: loss, x_amount_currency: -loss, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: r.x_company_id });\n  }\n  env.model('x_move').write([moveId], { x_auto_post_inventory: true });\n  env.model('x_stock_picking').write([r.id], { x_gl_move_id: moveId });\n}"
         }
       }
     },
@@ -1041,7 +1047,21 @@
           "name": "Check RD VAT 89 Late Entry",
           "model_name": "x_stock_move",
           "type": "script",
-          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date && !m.x_late_entry_warning) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    let workDays = 0;\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n    if (workDays > 3) {\n      env.model('x_stock_move').write([m.id], { x_late_entry_warning: true });\n      env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n    }\n  }\n}"
+          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  // The flag is derived, never trusted: any write recomputes it, so a value set by hand is overwritten.\n  let workDays = 0;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n  }\n  const late = workDays > 3;\n  if (!!m.x_late_entry_warning === late) continue;\n  env.model('x_stock_move').write([m.id], { x_late_entry_warning: late });\n  if (late) env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_move_return_qty_guard",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Enforce Return Move Quantity Limit",
+          "model_name": "x_stock_move",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_origin_move_id', 'x_state'] });\nconst originIds = [];\nfor (const m of rows) {\n  if (m.x_state === 'cancel') continue;\n  const oid = idOf(m.x_origin_move_id);\n  if (oid && !originIds.includes(oid)) originIds.push(oid);\n}\nif (originIds.length) {\n  const origins = env.model('x_stock_move').search([['id', 'in', originIds]], { fields: ['id', 'x_qty'] });\n  const origQty = {};\n  for (const o of origins) origQty[o.id] = Math.abs(Number(o.x_qty || 0));\n  for (const oid of originIds) {\n    const allReturns = env.model('x_stock_move').search([['x_origin_move_id', '=', oid], ['x_state', '!=', 'cancel']], { fields: ['x_qty'] });\n    let total = 0;\n    for (const rm of allReturns) total += Math.abs(Number(rm.x_qty || 0));\n    if (total > (origQty[oid] || 0) + 0.0001) {\n      raise('Return quantity exceeds the original move quantity.');\n    }\n  }\n}"
         }
       }
     },
@@ -1092,6 +1112,8 @@
         }
       }
     },
+    {"record": {"id": "action_move_picking_link_guard", "model": "ir.actions.server", "values": {"automation_only": true, "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "type": "script", "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst moves = env.model('x_move').search([['id', 'in', records.ids]], { fields: ['id', 'x_company_id', 'x_stock_picking_id'] });\nfor (const m of moves) {\n  const pid = idOf(m.x_stock_picking_id);\n  if (!pid) continue;\n  const [p] = env.model('x_stock_picking').search([['id', '=', pid]], { fields: ['x_company_id', 'x_state'], limit: 1 });\n  if (!p) raise('Journal entry links a stock transfer that does not exist.');\n  if (idOf(p.x_company_id) !== idOf(m.x_company_id)) raise('A journal entry can only link a stock transfer of its own company.');\n  if (p.x_state !== 'done') raise('A journal entry can only link a done stock transfer.');\n}"}}},
+    {"record": {"id": "auto_move_picking_link_guard", "model": "ir.automation", "values": {"run_as": "system", "elevated_models": "[\"x_move\",\"x_stock_picking\"]", "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "trigger": "on_create_or_write", "filter_domain": {"$jsonText": [["x_stock_picking_id", "!=", false]]}, "action": "th_inventory.move_picking_link_guard"}}},
     {
       "record": {
         "id": "auto_move_done_hook",
@@ -1105,6 +1127,22 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "done"]] },
           "action": "th_inventory.move_done_hook"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "auto_move_return_qty_guard",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_move\"]",
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Guard Return Move Quantity",
+          "model_name": "x_stock_move",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_origin_move_id", "!=", false], ["x_state", "!=", "cancel"]] },
+          "action": "th_inventory.move_return_qty_guard"
         }
       }
     },

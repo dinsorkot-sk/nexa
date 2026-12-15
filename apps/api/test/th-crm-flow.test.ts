@@ -205,7 +205,9 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     });
     const [doneAct] = await crmUserA.model('x_crm_activity').browse(actId!).read(['x_state', 'x_done_date']);
     expect(doneAct?.x_state).toBe('done');
-    expect(doneAct?.x_done_date).toBeTruthy();
+    // the `set` effect evaluates the NX-Expr `today` to a date (not the literal string 'today')
+    expect(String(doneAct?.x_done_date)).toMatch(/^\d{4}-\d{2}-\d{2}/);
+    expect(String(doneAct?.x_done_date)).not.toBe('today');
 
     await expect(crmUserA.model('x_crm_activity').browse(actId!).write({ x_summary: 'Tampered' }))
       .rejects.toThrow(/lock|frozen|read-only/i);
@@ -276,6 +278,8 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     const qUser = Array.isArray(quote?.x_user_id) ? quote.x_user_id[0] : quote?.x_user_id;
     expect(qPartner).toBe(partnerId);
     expect(qCompany).toBe(companyA);
+    // x_sale_order.x_user_id is intentionally set to the clicking user (user.id) rather than
+    // the lead's salesperson because th_sales.user record rules require x_user_id == uid.
     expect(qUser).toBe(crmSalesUserA.uid);
     expect(quote?.x_note).toBe('Annual Support Contract');
 
@@ -310,15 +314,15 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
       x_company_id: companyA,
     })).ids;
 
-    // CRM-only user cannot run create_quotation button without th_sales.user
+    // CRM-only user cannot run create_quotation button without th_sales.user (friendly message)
     await expect(new ButtonService(crmUserA).execute('x_crm_lead', [leadAId!], {
       action: 'th_crm.create_quotation',
-    })).rejects.toThrow(/not allowed/i);
+    })).rejects.toThrow(/You need Sales access to create a quotation/);
 
     // Cross-company create_quotation is denied even with both CRM and Sales groups
     await expect(new ButtonService(crmSalesUserB).execute('x_crm_lead', [leadAId!], {
       action: 'th_crm.create_quotation',
-    })).rejects.toThrow(/not allowed|access|rule|denied|permission|not found/i);
+    })).rejects.toThrow(/Record rules forbid read on some 'x_crm_lead' records/);
   });
 
   it('rejects applying th_crm alone without th_sales', async () => {
@@ -359,6 +363,126 @@ describe('th_crm V06-T5 pipeline depth', { timeout: 120_000 }, () => {
     const visibleActsB = await crmUserB.model('x_crm_activity').search([['id', '=', actAId!]]);
     expect(visibleActsB.ids).toEqual([]);
     await expect(crmUserB.model('x_crm_lead').browse(oppAId!).write({ x_name: 'Cross-company edit' }))
-      .rejects.toThrow(/not allowed|access|rule|denied|permission|not found/i);
+      .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
+  });
+
+  it('enforces server-side readonly guards, x_is_lost flag, required activity company, and cascade/lock on delete', async () => {
+    // 60-L1: x_done_date cannot be set directly on create or write (transition_only)
+    await expect(crmUserA.model('x_crm_activity').create({
+      x_lead_id: (await crmUserA.model('x_crm_lead').create({
+        x_name: 'Guard Test Lead',
+        x_partner_id: partnerId,
+        x_stage_id: stageNewId,
+        x_company_id: companyA,
+      })).ids[0],
+      x_summary: 'Forged done date',
+      x_activity_type: 'call',
+      x_date_deadline: '2026-12-15',
+      x_done_date: '2026-12-01',
+      x_company_id: companyA,
+    })).rejects.toThrow(/can only be set by a transition/i);
+
+    const [leadId] = (await crmUserA.model('x_crm_lead').create({
+      x_name: 'Lifecycle & Lost Flag Lead',
+      x_partner_id: partnerId,
+      x_stage_id: stageNewId,
+      x_company_id: companyA,
+    })).ids;
+
+    // 60-L1: CRM-only user cannot write x_quotation_id directly (rule_lead_quotation_crm record rule).
+    // The lead has no quotation yet, so this proves write rules are also checked against the values after the write
+    // (recordset.ts checks rules again after the UPDATE), not only against the stored row.
+    const [foreignOrderId] = (await salesOtherUserA.model('x_sale_order').create({
+      x_partner_id: partnerId,
+      x_company_id: companyA,
+    })).ids;
+    await expect(crmUserA.model('x_crm_lead').browse(leadId!).write({ x_quotation_id: foreignOrderId }))
+      .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
+
+    // Accepted limitation (#73): the rule is record-wide, so once a lead links another user's quotation a CRM-only
+    // user cannot edit any of its fields until the engine offers a write check that runs only when x_quotation_id changes.
+    const [quotedLeadId] = (await su.model('x_crm_lead').create({
+      x_name: 'Lead quoted by another seller',
+      x_partner_id: partnerId,
+      x_stage_id: stageNewId,
+      x_user_id: false,
+      x_company_id: companyA,
+      x_quotation_id: foreignOrderId,
+    })).ids;
+    await expect(crmUserA.model('x_crm_lead').browse(quotedLeadId!).write({ x_name: 'Renamed by CRM-only user' }))
+      .rejects.toThrow(/Record rules forbid write on some 'x_crm_lead' records/);
+    await crmSalesUserA.model('x_crm_lead').browse(quotedLeadId!).write({ x_name: 'Renamed by Sales user' });
+
+    // 60-L1: valid_quotation_link rejects mismatched customer on x_quotation_id
+    const [otherPartnerId] = (await su.model('res.partner').create({ name: 'Other Customer' })).ids;
+    const [otherPartnerOrderId] = (await crmSalesUserA.model('x_sale_order').create({
+      x_partner_id: otherPartnerId,
+      x_company_id: companyA,
+    })).ids;
+    await expect(crmSalesUserA.model('x_crm_lead').browse(leadId!).write({ x_quotation_id: otherPartnerOrderId }))
+      .rejects.toThrow(/Quotation must match the lead company and customer/);
+
+    // 60-L2: Mark Lost and create_quotation match x_is_lost rather than stage name
+    const [customLostId] = (await su.model('x_crm_stage').create({
+      x_name: 'Disqualified',
+      x_sequence: 9,
+      x_is_lost: true,
+      x_fold: true,
+    })).ids;
+    const [lostLeadId] = (await crmSalesUserA.model('x_crm_lead').create({
+      x_name: 'Custom Lost Stage Lead',
+      x_partner_id: partnerId,
+      x_stage_id: customLostId,
+      x_company_id: companyA,
+    })).ids;
+    await expect(new ButtonService(crmSalesUserA).execute('x_crm_lead', [lostLeadId!], {
+      action: 'th_crm.create_quotation',
+    })).rejects.toThrow(/This operation is not allowed for record/i);
+
+    // 60-L3: x_crm_activity.x_company_id is required when explicitly cleared (company_required constraint;
+    // the field definition stays optional so upgraded tenants keep applying the pack)
+    await expect(su.model('x_crm_activity').create({
+      x_lead_id: leadId,
+      x_summary: 'No company activity',
+      x_activity_type: 'todo',
+      x_date_deadline: '2026-12-15',
+      x_user_id: false,
+      x_company_id: false,
+    })).rejects.toThrow(/Activity company is required/);
+
+    // 60-L4: deleting a lead with only planned activities cascades cleanly
+    const [plannedActId] = (await crmUserA.model('x_crm_activity').create({
+      x_lead_id: leadId,
+      x_summary: 'Planned activity to cascade',
+      x_activity_type: 'todo',
+      x_date_deadline: '2026-12-15',
+      x_company_id: companyA,
+    })).ids;
+    await crmUserA.model('x_crm_lead').browse(leadId!).unlink();
+    const remainingPlanned = await crmUserA.model('x_crm_activity').search([['id', '=', plannedActId!]]);
+    expect(remainingPlanned.ids).toEqual([]);
+
+    // 60-L4: deleting a lead with a done (locked) activity is blocked
+    const [lockedLeadId] = (await crmUserA.model('x_crm_lead').create({
+      x_name: 'Lead With Done Activity',
+      x_partner_id: partnerId,
+      x_stage_id: stageNewId,
+      x_company_id: companyA,
+    })).ids;
+    const [doneActId] = (await crmUserA.model('x_crm_activity').create({
+      x_lead_id: lockedLeadId,
+      x_summary: 'Completed call',
+      x_activity_type: 'call',
+      x_date_deadline: '2026-12-15',
+      x_company_id: companyA,
+    })).ids;
+    await expect(crmUserA.model('x_crm_activity').browse(doneActId!).write({ x_done_date: '2026-12-15' }))
+      .rejects.toThrow(/can only be changed by a transition/i);
+    await new ServerActionService(crmUserA).run('th_crm.activity_mark_done', {
+      model: 'x_crm_activity',
+      ids: [doneActId!],
+    });
+    await expect(crmUserA.model('x_crm_lead').browse(lockedLeadId!).unlink())
+      .rejects.toThrow(/locked x_crm_activity record references it/i);
   });
 });

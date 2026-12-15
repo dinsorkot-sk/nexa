@@ -77,7 +77,9 @@ tenants fresh instead of migrating.
     { "fieldGroups": { "model": "x_order", "field": "x_cost", "groups": ["my_sales.manager"] } }, // restrict an existing custom field to groups (null clears)
     { "expressions": { "model": "x_order", "onchange": { "x_partner_id": "[['x_name', x_partner_id.name]]" }, "constraints": [{ "name": "x_amount_positive", "expression": "x_amount >= 0", "fields": ["x_amount"] }] } }, // merged into this model's hooks
     { "record": { "id": "group_seller", "model": "res.groups", "values": { "name": "Seller", "code": "my_sales.seller" }, "noupdate": false, "perCompany": false } },
+    { "record": { "id": "acc_2110", "model": "x_account", "perCompany": true, "noupdate": true, "adoptBy": ["x_code", "x_company_id"], "values": { ... } } }, // adoptBy: when the external id is not bound yet, bind it to the one existing record whose listed fields equal the resolved values (several matches fail); each adoptBy field must exist on the model and be in values
     { "update": { "model": "res.company", "target": { "$param": "company" }, "values": { ... } } },
+    { "update": { "model": "x_order", "domain": [["x_company_id", "=", false]], "values": { "x_company_id": { "$param": "company" } } } }, // data backfill: every matching record (archived included); no match is a no-op. Needs at least one domain term, and only writes custom x_* models (or sets automation_only: true on ir.actions.server)
     { "menu":   { "id": "orders", "name": "Orders", "model": "x_order", "sequence": 20, "groups": ["my_sales.seller"] } },  // nx_menu row, plus a window action when model is given
     { "view":   { "id": "order_list", "model": "x_order", "type": "list", "arch": { "tag": "list", "children": [] } } }
   ]
@@ -90,6 +92,7 @@ Special values, usable anywhere inside `values` and `target`:
 |---|---|
 | `{ "$ref": "acc_2201" }` | Id of a record created by this pack. The per-company record is used first, then the global one. |
 | `{ "$ref": "module.name" }` | Id behind any external id. |
+| `{ "$refOptional": "stage_lost" }` | Like `$ref`, but `false` when the external id is unbound or its record was deleted (for upgrade backfill domains). |
 | `{ "$param": "company" }` | A parameter given when the pack is applied. |
 | `{ "$search": { "model": "...", "domain": [...] } }` | Id of the one matching record. Archived records are included; zero or several matches are an error. |
 | `{ "$jsonText": <value> }` | The value serialized as a JSON string, for text fields such as `values_json` or `domain_force`. |
