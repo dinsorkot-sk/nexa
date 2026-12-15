@@ -537,7 +537,7 @@
           "model": "x_stock_picking",
           "state_field": "x_state",
           "initial_state": "draft",
-          "transition_only": ["x_state", "x_name"],
+          "transition_only": ["x_state"],
           "locks": [
             { "states": ["done"], "writable": ["x_gl_move_id"], "unlink": false, "frozen_children": ["x_move_ids"] },
             { "states": ["cancel"], "writable": [], "unlink": false, "frozen_children": ["x_move_ids"] }
@@ -605,7 +605,6 @@
           "code": "th_inventory.wh_in",
           "prefix": "WH/IN/%(year)s/",
           "padding": 4,
-          "implementation": "no_gap",
           "use_date_range": true,
           "date_range_period": "year",
           "company_id": { "$param": "company" }
@@ -622,41 +621,6 @@
           "code": "th_inventory.wh_out",
           "prefix": "WH/OUT/%(year)s/",
           "padding": 4,
-          "implementation": "no_gap",
-          "use_date_range": true,
-          "date_range_period": "year",
-          "company_id": { "$param": "company" }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "seq_wh_int",
-        "model": "ir.sequence",
-        "perCompany": true,
-        "values": {
-          "name": "Warehouse Internal Transfers (WH/INT)",
-          "code": "th_inventory.wh_int",
-          "prefix": "WH/INT/%(year)s/",
-          "padding": 4,
-          "implementation": "no_gap",
-          "use_date_range": true,
-          "date_range_period": "year",
-          "company_id": { "$param": "company" }
-        }
-      }
-    },
-    {
-      "record": {
-        "id": "seq_wh_adj",
-        "model": "ir.sequence",
-        "perCompany": true,
-        "values": {
-          "name": "Warehouse Adjustments (WH/ADJ)",
-          "code": "th_inventory.wh_adj",
-          "prefix": "WH/ADJ/%(year)s/",
-          "padding": 4,
-          "implementation": "no_gap",
           "use_date_range": true,
           "date_range_period": "year",
           "company_id": { "$param": "company" }
@@ -730,16 +694,6 @@
           "groups": ["th_inventory.user", "th_inventory.manager", "base.group_system"],
           "checks": [
             { "expr": "x_move_ids.count() > 0", "message": "Add at least one stock move before confirming." }
-          ],
-          "effects": [
-            {
-              "type": "sequence",
-              "field": "x_name",
-              "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : (x_picking_type == 'adjustment' ? 'th_inventory.wh_adj' : 'th_inventory.wh_in'))",
-              "replace": "(x_picking_type == 'outgoing' || x_picking_type == 'return_out' || x_picking_type == 'internal' || x_picking_type == 'adjustment')",
-              "date": "x_scheduled_date",
-              "company": "x_company_id"
-            }
           ]
         }
       }
@@ -864,14 +818,6 @@
               "checks": [
                 { "expr": "line.x_product_id.x_tracking != 'serial' || balance.x_qty <= 1", "message": "Serial number already on hand in another location in this company." }
               ]
-            },
-            {
-              "type": "sequence",
-              "field": "x_name",
-              "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.wh_out' : (x_picking_type == 'internal' ? 'th_inventory.wh_int' : 'th_inventory.wh_in')",
-              "replace": "x_state == 'draft' && (x_picking_type == 'outgoing' || x_picking_type == 'return_out' || x_picking_type == 'internal' || x_picking_type == 'adjustment')",
-              "date": "x_scheduled_date",
-              "company": "x_company_id"
             },
             {
               "type": "child_set",
@@ -1004,14 +950,6 @@
               "checks": [
                 { "expr": "line.x_product_id.x_tracking != 'serial' || balance.x_qty <= 1", "message": "Serial number already on hand in another location in this company." }
               ]
-            },
-            {
-              "type": "sequence",
-              "field": "x_name",
-              "code": "'th_inventory.wh_adj'",
-              "replace": "x_state == 'draft'",
-              "date": "x_scheduled_date",
-              "company": "x_company_id"
             },
             {
               "type": "child_set",

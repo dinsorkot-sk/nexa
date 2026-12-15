@@ -415,14 +415,6 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       group_ids: [{ op: 'set', ids: [invMgrGroupId!] }],
     })).ids;
     const invManagerB = handle.env({ uid: uidMgrB!, companyIds: [companyB!] });
-    await su.model('ir.sequence').create({
-      name: 'Warehouse Adjustments B',
-      code: 'th_inventory.wh_adj',
-      prefix: 'WH/ADJ/%(year)s/',
-      padding: 4,
-      implementation: 'no_gap',
-      company_id: companyB,
-    });
     const [locStockB] = (await su.model('x_stock_location').create({
       x_name: 'WH/Stock B',
       x_usage: 'internal',
@@ -671,7 +663,7 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
     ).rejects.toThrow(/not found|access|denied|rule/i);
   });
 
-  it('enforces #67 follow-ups: stock-posting group, per-type numbering, multi-line AVCO, VAT 89 locks, return qty guard, link protection, and reorder access', async () => {
+  it('enforces #67 follow-ups: stock-posting group, multi-line AVCO, VAT 89 locks, return qty guard, link protection, and reorder access', async () => {
     // D1: invManagerA has th_accounting.stock_posting (not th_accounting.user), so cannot create/post manual JEs, payments, or bank statements
     await expect(
       invManagerA.model('x_move').create({ x_move_type: 'entry', x_company_id: companyA }),
@@ -692,7 +684,7 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       invUserA.model('x_stock_reorder_rule').browse(existingRuleId!).write({ x_min_qty: 999 }),
     ).rejects.toThrow(/access|permission|write|not allowed/i);
 
-    // L3 + L6: per-type transfer numbering (WH/IN vs WH/OUT) and multi-line, same-product running AVCO
+    // L6: multi-line, same-product running AVCO (L3 per-type numbering is deferred to #141)
     const [tmplMultiId] = (await su.model('x_product_template').create({
       x_name: 'Multi-Line AVCO Item',
       x_uom_id: uomUnitId,
@@ -737,8 +729,6 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       },
     ]);
     await new ButtonService(invUserA).execute('x_stock_picking', [multiIn!], { action: 'th_inventory.picking_validate' });
-    const [multiInRow] = await invUserA.model('x_stock_picking').browse(multiIn!).read(['x_name']);
-    expect(String(multiInRow?.x_name)).toMatch(/^WH\/IN\//);
 
     const [qMultiIn] = await invUserA.model('x_stock_quant').searchRead(
       [['x_product_id', '=', prodMultiId], ['x_location_id', '=', locStockA]],
@@ -778,8 +768,6 @@ describe('th_inventory V06-T4 T3 core inventory', { timeout: 180_000 }, () => {
       },
     ])).ids;
     await new ButtonService(invUserA).execute('x_stock_picking', [multiOut!], { action: 'th_inventory.picking_validate' });
-    const [multiOutRow] = await invUserA.model('x_stock_picking').browse(multiOut!).read(['x_name']);
-    expect(String(multiOutRow?.x_name)).toMatch(/^WH\/OUT\//);
 
     const outMoves = await invUserA.model('x_stock_move').browse([...outMoveIds]).read(['x_value', 'x_unit_cost', 'x_qty_balance']);
     expect(outMoves[0]?.x_unit_cost).toBeCloseTo(25, 4);
