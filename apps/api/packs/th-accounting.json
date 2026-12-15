@@ -1,6 +1,6 @@
 {
   "name": "th_accounting",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "freshFrom": "1.0.0",
   "title": "Thai Accounting",
   "description": "No-code Thai accounting starter pack with COA, VAT 7%, WHT, INV/CN/DN/PAY sequences, journal entries, payments, and reconciliation.",
@@ -243,6 +243,7 @@
     { "field": { "model": "x_move_line", "name": "x_is_base", "type": "boolean", "label": "Is Base", "store": true, "computeExpr": "x_role == 'base'" } },
     { "field": { "model": "x_move_line", "name": "x_is_vat", "type": "boolean", "label": "Is VAT", "store": true, "computeExpr": "x_role == 'vat'" } },
     { "field": { "model": "x_move_line", "name": "x_is_receivable", "type": "boolean", "label": "Is Receivable", "store": true, "computeExpr": "x_role == 'receivable'" } },
+    { "field": { "model": "x_move_line", "name": "x_is_counterpart", "type": "boolean", "label": "Is Receivable or Payable", "store": true, "computeExpr": "x_role == 'receivable' || x_role == 'payable'" } },
     { "field": { "model": "x_move_line", "name": "x_is_cn_other", "type": "boolean", "label": "Is Other Role", "store": true, "computeExpr": "x_role != 'base' && x_role != 'vat' && x_role != 'receivable'" } },
     { "field": { "model": "x_move_line", "name": "x_debit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Debit", "default": 0 } },
     { "field": { "model": "x_move_line", "name": "x_credit", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Credit", "default": 0 } },
@@ -306,6 +307,8 @@
     { "field": { "model": "x_move", "name": "x_total", "type": "monetary", "currencyField": "x_company_currency_id", "label": "Total Debit", "store": true, "computeExpr": "float_round(x_line_ids.sum('x_debit'), 0.01)" } },
     { "field": { "model": "x_move", "name": "x_residual", "type": "float", "label": "Amount Due", "computeExpr": "x_line_ids.filtered('x_reconcilable').sum('x_residual_currency')" } },
     { "field": { "model": "x_move", "name": "x_payment_state", "type": "char", "label": "Payment Status", "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), abs(x_amount_total), 0.01) < 0 ? 'partial' : 'not_paid'))" } },
+    { "field": { "model": "x_move", "name": "x_amount_total_posted", "type": "monetary", "currencyField": "x_currency_id", "label": "Total (posted lines)", "store": true, "computeExpr": "float_round(abs(x_line_ids.filtered('x_is_counterpart').sum('x_amount_currency')), 0.01)" } },
+    { "field": { "model": "x_move", "name": "x_payment_status", "type": "char", "label": "Payment Status", "computeExpr": "x_state != 'posted' ? 'not_paid' : (float_is_zero(x_residual, 0.01) ? 'paid' : (float_compare(abs(x_residual), x_amount_total_posted, 0.01) < 0 ? 'partial' : 'not_paid'))" } },
     { "field": { "model": "x_move", "name": "x_origin_move_id", "type": "many2one", "comodel": "x_move", "label": "Original Invoice", "ondelete": "restrict" } },
     { "field": { "model": "x_move", "name": "x_cn_reason", "type": "selection", "label": "Credit Note Reason", "selection": [["price_goods", "Goods price reduced"], ["price_service", "Service price reduced"], ["goods_return", "Goods returned"], ["service_cancel", "Service contract terminated"], ["other_dg", "Other cause set by the Director-General"]] } },
     { "field": { "model": "x_move", "name": "x_cn_reason_text", "type": "text", "label": "Credit Note Reason Detail" } },
@@ -1047,6 +1050,7 @@
           "name": "Block posting moves into a closed fiscal year",
           "model_name": "x_move",
           "trigger": "on_create_or_write",
+          "filter_pre_domain": { "$jsonText": [["x_state", "!=", "posted"]] },
           "filter_domain": { "$jsonText": [["x_state", "=", "posted"]] },
           "run_as": "system",
           "elevated_models": "[\"x_move\",\"x_fiscal_year\"]",
@@ -1652,7 +1656,7 @@
             { "tag": "field", "attrs": { "name": "x_amount_wht" } },
             { "tag": "field", "attrs": { "name": "x_amount_total" } },
             { "tag": "field", "attrs": { "name": "x_residual" } },
-            { "tag": "field", "attrs": { "name": "x_payment_state" } },
+            { "tag": "field", "attrs": { "name": "x_payment_status" } },
             { "tag": "field", "attrs": { "name": "x_state" } }
           ]
         }
@@ -1708,7 +1712,7 @@
                     { "tag": "field", "attrs": { "name": "x_amount_wht" } },
                     { "tag": "field", "attrs": { "name": "x_amount_total" } },
                     { "tag": "field", "attrs": { "name": "x_residual" } },
-                    { "tag": "field", "attrs": { "name": "x_payment_state" } }
+                    { "tag": "field", "attrs": { "name": "x_payment_status" } }
                   ]
                 }
               ]
@@ -1729,7 +1733,7 @@
             { "tag": "field", "attrs": { "name": "x_move_type", "type": "col" } },
             { "tag": "field", "attrs": { "name": "x_amount_untaxed", "type": "measure" } },
             { "tag": "field", "attrs": { "name": "x_vat_posted", "type": "measure" } },
-            { "tag": "field", "attrs": { "name": "x_amount_total", "type": "measure" } }
+            { "tag": "field", "attrs": { "name": "x_amount_total_posted", "type": "measure" } }
           ]
         }
       }
