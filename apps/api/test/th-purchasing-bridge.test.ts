@@ -805,6 +805,25 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(await note(vendorId, vendorId, carrier)).toBeGreaterThan(0);
     // documented gap: a note that names no vendor at all is not compared
     expect(await note(null, null)).toBeGreaterThan(0);
+    // #156: another liability + reconcilable + partner-required account (an employee payable) is not the AP account,
+    // so a partner on it is not taken as the vendor
+    const empPayable = (await su.model('x_account').create({
+      x_code: '2190', x_name: 'Employee Payable #156', x_type: 'liability', x_reconcile: true, x_partner_required: true, x_company_id: companyId,
+    })).ids[0]!;
+    const employee = (await su.model('res.partner').create({ name: 'Employee #156' })).ids[0]!;
+    const empNote = (apPartner: number | null) => su.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_date: '2026-07-20', x_origin_move_id: billGlId,
+      x_line_ids: [
+        noteLine('2100', apPartner, 100),
+        { op: 'create', values: { ...noteLine('2100', employee, 7).values, x_name: '2190', x_account_id: empPayable } },
+        noteLine('2110', null, -100), noteLine('1140', null, -7),
+      ],
+    }).then((r) => r.ids[0]!);
+    // the bill's vendor on the AP line is accepted despite another partner on the employee payable line
+    expect(await empNote(vendorId)).toBeGreaterThan(0);
+    // another vendor on the AP line is still refused
+    await expect(empNote(other)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
     // the bill's vendor is accepted
     const ok = await note(vendorId, vendorId);
     const [okMove] = await su.model('x_move').browse(ok).read(['x_state', 'x_origin_move_id']);
