@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { connect } from 'node:net';
 import { ButtonService, type Env, type TenantHandle } from '@nexa/engine';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EngineService } from '../src/engine/engine.service';
@@ -710,6 +711,18 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
 const pgUrl = process.env.NEXA_TEST_PG_URL ?? process.env.DATABASE_URL;
 if (!pgUrl) console.warn('[api] skipping real-Postgres concurrent credit-note test: NEXA_TEST_PG_URL / DATABASE_URL not set');
 
+/** Fails (never skips) when a server URL is configured but nothing answers on its host and port within 10 s. */
+async function assertReachable(url: string): Promise<void> {
+  const { hostname, port } = new URL(url);
+  await new Promise<void>((resolve, reject) => {
+    const socket = connect({ host: hostname || 'localhost', port: Number(port || 5432) });
+    const fail = (why: string) => { socket.destroy(); reject(new Error(`NEXA_TEST_PG_URL / DATABASE_URL is set but PostgreSQL at ${hostname}:${port || 5432} is unreachable (${why})`)); };
+    socket.setTimeout(10_000, () => fail('timeout'));
+    socket.once('error', (err) => fail(err.message));
+    socket.once('connect', () => { socket.end(); resolve(); });
+  });
+}
+
 describe.skipIf(!pgUrl)('Credit note limit concurrency on real PostgreSQL (#105)', { timeout: 120_000 }, () => {
   const TENANT = `cn105pg_${Date.now().toString(36)}`;
   let engine: EngineService;
@@ -719,6 +732,7 @@ describe.skipIf(!pgUrl)('Credit note limit concurrency on real PostgreSQL (#105)
   let accounts: Record<string, number> = {};
 
   beforeAll(async () => {
+    await assertReachable(pgUrl!);
     vi.stubEnv('NEXA_DB', 'postgres');
     vi.stubEnv('NEXA_PG_URL', pgUrl!);
     vi.stubEnv('NEXA_TENANTS', TENANT);

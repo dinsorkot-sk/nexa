@@ -41,13 +41,18 @@ jobs:
 
   postgres:
     # Runs the tests that are skipped without a real PostgreSQL server (NEXA_TEST_PG_URL).
-    # Only those files run here; the full suite stays in `checks`.
+    # Only those files run here; the full suite stays in `checks`. The engine and API real-PG suites
+    # (test/pg via their vitest.pg.config.ts) use this service through NEXA_TEST_PG_URL instead of
+    # starting embedded-postgres. The opt-in probes (backup-restore: NEXA_RUN_PG_RECOVERY, engine-load:
+    # NEXA_RUN_ENGINE_LOAD) need their own embedded clusters and stay skipped here.
     name: Real PostgreSQL tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
+    env:
+      NEXA_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -68,11 +73,24 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec nx run-many -t build -p @nexa/shared @nexa/core @nexa/engine
-      - name: Run real-PostgreSQL tests
+      - name: Raise max_connections (the suites open many tenant pools, as the embedded server does)
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do
+            docker exec ${{ job.services.postgres.id }} pg_isready -U postgres && exit 0
+            sleep 2
+          done
+          exit 1
+      - name: Run real-PostgreSQL tests (API)
         working-directory: apps/api
-        env:
-          NEXA_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: pnpm exec vitest run test/credit-note-limit-19.test.ts test/postgres.test.ts
+      - name: Run engine real-PostgreSQL suite (packages/engine/test/pg + parity)
+        working-directory: packages/engine
+        run: pnpm exec vitest run -c vitest.pg.config.ts
+      - name: Run API real-PostgreSQL suite (apps/api/test/pg)
+        working-directory: apps/api
+        run: pnpm exec vitest run -c vitest.pg.config.ts
 
   e2e:
     name: Playwright E2E
