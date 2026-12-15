@@ -181,7 +181,8 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     expect(posted?.x_state).toBe('posted');
     expect(posted?.x_name).toMatch(/^JE\//);
 
-    // Fiscal year lifecycle: open -> closed -> open, syncing res.company.x_fiscalyear_lock_date
+    // Fiscal year lifecycle: open -> closed -> open. Closing a year blocks posting into it (move_closed_fiscal_year_check);
+    // it does not change res.company.x_fiscalyear_lock_date, which stays a separate, manually set hard lock date.
     const badFy = await env.model('x_fiscal_year').create({
       x_name: 'FY Invalid', x_date_from: '2026-12-31', x_date_to: '2026-01-01', x_company_id: mainCompanyId,
     });
@@ -443,9 +444,13 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       ],
     });
     await new ButtonService(su).execute('x_move', mixedInv.ids, { action: 'th_accounting.move_post' });
-    const [mixedSaved] = await mixedInv.read(['x_amount_untaxed', 'x_vat_posted']);
+    const [mixedSaved] = await mixedInv.read(['x_amount_untaxed', 'x_vat_posted', 'x_amount_total_posted', 'x_residual', 'x_payment_status']);
     expect(mixedSaved?.x_amount_untaxed).toBeCloseTo(1500, 2);
     expect(mixedSaved?.x_vat_posted).toBeCloseTo(70, 2);
+    // the total follows the receivable line, not untaxed * x_vat_rate (1605), so an unpaid invoice is not 'partial' (#143)
+    expect(mixedSaved?.x_amount_total_posted).toBe(1570);
+    expect(mixedSaved?.x_residual).toBeCloseTo(1570, 2);
+    expect(mixedSaved?.x_payment_status).toBe('not_paid');
 
     // 4. Vendor Credit Note (in_refund) posts with its own VCN/ sequence (#122)
     const vcn = await su.model('x_move').create({
@@ -458,10 +463,11 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       ],
     });
     await new ButtonService(su).execute('x_move', vcn.ids, { action: 'th_accounting.move_post' });
-    const [vcnSaved] = await vcn.read(['x_name', 'x_state', 'x_vat_posted']);
+    const [vcnSaved] = await vcn.read(['x_name', 'x_state', 'x_vat_posted', 'x_amount_total_posted']);
     expect(vcnSaved?.x_state).toBe('posted');
     expect(vcnSaved?.x_name).toMatch(/^VCN\//);
     expect(vcnSaved?.x_vat_posted).toBeCloseTo(14, 2);
+    expect(vcnSaved?.x_amount_total_posted).toBeCloseTo(214, 2);
 
     // 5. Bank statement & line company isolation (#122)
     const [otherCoId] = (await su.model('res.company').create({ name: 'Other Co', currency_id: currencyId })).ids as [number];
