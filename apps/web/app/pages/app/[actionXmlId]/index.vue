@@ -337,7 +337,7 @@ const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => {
 
 function selectionLabel(field: string, value: unknown): string {
   const key = String(value ?? '');
-  if (field === 'x_payment_state' && ['not_paid', 'in_payment', 'partial', 'paid', 'reversed'].includes(key)) {
+  if ((field === 'x_payment_state' || field === 'x_payment_status') && ['not_paid', 'in_payment', 'partial', 'paid', 'reversed'].includes(key)) {
     return t(`staff.paymentState.${key}` as Parameters<typeof t>[0]);
   }
   const found = fieldsMeta.value[field]?.selection?.find(([k]) => k === key);
