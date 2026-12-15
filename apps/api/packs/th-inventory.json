@@ -1,6 +1,6 @@
 {
   "name": "th_inventory",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "freshFrom": "2.1.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
@@ -318,6 +318,7 @@
     },
     { "field": { "model": "x_stock_picking", "name": "x_company_id", "type": "many2one", "comodel": "res.company", "label": "Company", "defaultExpr": "company.id" } },
     { "field": { "model": "x_stock_picking", "name": "x_note", "type": "text", "label": "Notes" } },
+    { "field": { "model": "x_stock_picking", "name": "x_number", "type": "char", "label": "Transfer Number", "readonly": true } },
     { "recName": { "model": "x_stock_picking", "field": "x_name" } },
 
     { "model": { "name": "x_stock_return_request", "description": "Guarded Stock Return Requests" } },
@@ -538,6 +539,7 @@
           "state_field": "x_state",
           "initial_state": "draft",
           "transition_only": ["x_state"],
+          "engine_fields": ["x_number"],
           "locks": [
             { "states": ["done"], "writable": ["x_gl_move_id"], "unlink": false, "frozen_children": ["x_move_ids"] },
             { "states": ["cancel"], "writable": [], "unlink": false, "frozen_children": ["x_move_ids"] }
@@ -630,6 +632,134 @@
 
     {
       "record": {
+        "id": "seq_picking_in_shared",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Transfer Numbers: Receipts and Customer Returns (IN, shared fallback)",
+          "code": "th_inventory.picking_in",
+          "prefix": "IN/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_out_shared",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Transfer Numbers: Deliveries and Vendor Returns (OUT, shared fallback)",
+          "code": "th_inventory.picking_out",
+          "prefix": "OUT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_int_shared",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Transfer Numbers: Internal Transfers (INT, shared fallback)",
+          "code": "th_inventory.picking_int",
+          "prefix": "INT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_adj_shared",
+        "model": "ir.sequence",
+        "values": {
+          "name": "Transfer Numbers: Inventory Adjustments (ADJ, shared fallback)",
+          "code": "th_inventory.picking_adj",
+          "prefix": "ADJ/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_in",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Transfer Numbers: Receipts and Customer Returns (IN)",
+          "code": "th_inventory.picking_in",
+          "prefix": "IN/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_out",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Transfer Numbers: Deliveries and Vendor Returns (OUT)",
+          "code": "th_inventory.picking_out",
+          "prefix": "OUT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_int",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Transfer Numbers: Internal Transfers (INT)",
+          "code": "th_inventory.picking_int",
+          "prefix": "INT/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "seq_picking_adj",
+        "model": "ir.sequence",
+        "perCompany": true,
+        "values": {
+          "name": "Transfer Numbers: Inventory Adjustments (ADJ)",
+          "code": "th_inventory.picking_adj",
+          "prefix": "ADJ/%(year)s/",
+          "padding": 4,
+          "implementation": "no_gap",
+          "use_date_range": true,
+          "date_range_period": "year",
+          "company_id": { "$param": "company" }
+        }
+      }
+    },
+    {
+      "record": {
         "id": "loc_wh_stock",
         "model": "x_stock_location",
         "perCompany": true,
@@ -716,6 +846,12 @@
             { "expr": "x_move_ids.all('x_lot_product_ok')", "message": "Selected lot/serial belongs to a different product." }
           ],
           "effects": [
+            {
+              "type": "sequence",
+              "field": "x_number",
+              "code": "x_picking_type == 'outgoing' || x_picking_type == 'return_out' ? 'th_inventory.picking_out' : (x_picking_type == 'internal' ? 'th_inventory.picking_int' : 'th_inventory.picking_in')",
+              "company": "x_company_id || company.id"
+            },
             {
               "type": "balance",
               "from": "x_move_ids",
@@ -847,6 +983,12 @@
             { "expr": "x_move_ids.all('x_lot_product_ok')", "message": "Selected lot/serial belongs to a different product." }
           ],
           "effects": [
+            {
+              "type": "sequence",
+              "field": "x_number",
+              "code": "'th_inventory.picking_adj'",
+              "company": "x_company_id || company.id"
+            },
             {
               "type": "balance",
               "from": "x_move_ids",
@@ -1172,6 +1314,7 @@
           "tag": "list",
           "children": [
             { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_number" } },
             { "tag": "field", "attrs": { "name": "x_picking_type" } },
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_location_id" } },
@@ -1198,6 +1341,7 @@
                   "tag": "group",
                   "children": [
                     { "tag": "field", "attrs": { "name": "x_name" } },
+                    { "tag": "field", "attrs": { "name": "x_number" } },
                     { "tag": "field", "attrs": { "name": "x_picking_type" } },
                     { "tag": "field", "attrs": { "name": "x_partner_id" } },
                     { "tag": "field", "attrs": { "name": "x_scheduled_date" } },
@@ -1227,6 +1371,7 @@
           "tag": "kanban",
           "children": [
             { "tag": "field", "attrs": { "name": "x_name" } },
+            { "tag": "field", "attrs": { "name": "x_number" } },
             { "tag": "field", "attrs": { "name": "x_picking_type" } },
             { "tag": "field", "attrs": { "name": "x_partner_id" } },
             { "tag": "field", "attrs": { "name": "x_scheduled_date" } },
