@@ -39,6 +39,41 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  postgres:
+    # Runs the tests that are skipped without a real PostgreSQL server (NEXA_TEST_PG_URL).
+    # Only those files run here; the full suite stays in `checks`.
+    name: Real PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec nx run-many -t build -p @nexa/shared @nexa/core @nexa/engine
+      - name: Run real-PostgreSQL tests
+        working-directory: apps/api
+        env:
+          NEXA_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: pnpm exec vitest run test/credit-note-limit-19.test.ts test/postgres.test.ts
+
   e2e:
     name: Playwright E2E
     needs: [concept-guard, checks]
