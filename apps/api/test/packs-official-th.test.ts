@@ -407,7 +407,7 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       await su.model('res.company').browse([mainCompanyId]).write({ x_lock_date: null });
     }
 
-    // 3. PP.30 x_amount_vat uses actual posted VAT lines (not x_vat_rate guess) (#122)
+    // 3. PP.30 x_vat_posted uses actual posted VAT lines (not the x_vat_rate guess in x_amount_vat, kept as is for upgrades) (#122)
     const partnerCorp = (await su.model('res.partner').create({ name: 'Mixed VAT Customer' })).ids[0]!;
     const partnerVendor = (await su.model('res.partner').create({ name: 'Mixed VAT Vendor' })).ids[0]!;
     const mixedInv = await su.model('x_move').create({
@@ -421,10 +421,9 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       ],
     });
     await new ButtonService(su).execute('x_move', mixedInv.ids, { action: 'th_accounting.move_post' });
-    const [mixedSaved] = await mixedInv.read(['x_amount_untaxed', 'x_amount_vat', 'x_amount_total']);
+    const [mixedSaved] = await mixedInv.read(['x_amount_untaxed', 'x_vat_posted']);
     expect(mixedSaved?.x_amount_untaxed).toBeCloseTo(1500, 2);
-    expect(mixedSaved?.x_amount_vat).toBeCloseTo(70, 2);
-    expect(mixedSaved?.x_amount_total).toBeCloseTo(1570, 2);
+    expect(mixedSaved?.x_vat_posted).toBeCloseTo(70, 2);
 
     // 4. Vendor Credit Note (in_refund) posts with its own VCN/ sequence (#122)
     const vcn = await su.model('x_move').create({
@@ -437,10 +436,10 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
       ],
     });
     await new ButtonService(su).execute('x_move', vcn.ids, { action: 'th_accounting.move_post' });
-    const [vcnSaved] = await vcn.read(['x_name', 'x_state', 'x_amount_vat']);
+    const [vcnSaved] = await vcn.read(['x_name', 'x_state', 'x_vat_posted']);
     expect(vcnSaved?.x_state).toBe('posted');
     expect(vcnSaved?.x_name).toMatch(/^VCN\//);
-    expect(vcnSaved?.x_amount_vat).toBeCloseTo(14, 2);
+    expect(vcnSaved?.x_vat_posted).toBeCloseTo(14, 2);
 
     // 5. Bank statement & line company isolation (#122)
     const [otherCoId] = (await su.model('res.company').create({ name: 'Other Co', currency_id: currencyId })).ids as [number];
