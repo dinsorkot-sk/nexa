@@ -356,7 +356,7 @@ describe('ir.actions.server records', () => {
     });
     await new ButtonService(root).define({ model: 'cfga.order', action: 'cfga.svc_ghost', groups: ['base.group_system', 'cfga.no_such_group'] });
     await expect(importServiceConfigRecords(admin)).rejects.toThrow(/unknown groups: cfga\.no_such_group/);
-    expect(await admin.model('ir.button').search([['action', '=', 'cfga.svc_ghost']])).toHaveLength(0);
+    expect((await admin.model('ir.button').search([['action', '=', 'cfga.svc_ghost']])).ids).toEqual([]);
     const [ghost] = await tenant.driver.query<{ groups: string[] }>({
       text: `SELECT groups FROM nx_button WHERE model=$1 AND ref=$2`, params: ['cfga.order', 'cfga.svc_ghost'],
     });
