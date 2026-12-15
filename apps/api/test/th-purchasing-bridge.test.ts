@@ -788,15 +788,23 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
         x_amount_currency: amount, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId,
       },
     });
-    const note = (partner: number | null, linePartner: number) => su.model('x_move').create({
+    // linePartner goes on the payable line (2100); extraPartner (a carrier) on the GR/IR line
+    const note = (partner: number | null, linePartner: number | null, extraPartner: number | null = null) => su.model('x_move').create({
       x_move_type: 'in_refund', x_company_id: companyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
       x_partner_id: partner ?? undefined, x_date: '2026-07-20', x_origin_move_id: billGlId,
-      x_line_ids: [noteLine('2100', linePartner, 107), noteLine('2110', null, -100), noteLine('1140', null, -7)],
+      x_line_ids: [noteLine('2100', linePartner, 107), noteLine('2110', extraPartner, -100), noteLine('1140', null, -7)],
     }).then((r) => r.ids[0]!);
 
     // another vendor in the header, or only on the note's lines, is refused
     await expect(note(other, other)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
     await expect(note(null, other)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+    await expect(note(null, other, vendorId)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+    // the bill's vendor on the payable line is accepted even when another line names an unrelated partner
+    const carrier = (await su.model('res.partner').create({ name: 'Carrier #151' })).ids[0]!;
+    expect(await note(null, vendorId, carrier)).toBeGreaterThan(0);
+    expect(await note(vendorId, vendorId, carrier)).toBeGreaterThan(0);
+    // documented gap: a note that names no vendor at all is not compared
+    expect(await note(null, null)).toBeGreaterThan(0);
     // the bill's vendor is accepted
     const ok = await note(vendorId, vendorId);
     const [okMove] = await su.model('x_move').browse(ok).read(['x_state', 'x_origin_move_id']);
