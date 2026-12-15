@@ -708,4 +708,194 @@ describe('th_purchasing V06-T5 purchasing-to-stock bridge', { timeout: 240_000 }
     expect(bg.byCode['5110']?.x_credit).toBeCloseTo(0, 2);
     expect(bg.byCode['2100']?.x_credit).toBeCloseTo(1050, 2);
   });
+
+  it('creates and posts a vendor credit note for a full purchase return with 7% VAT (Dr 2100 / Cr 2110 + Cr 1140)', async () => {
+    const { poId, pickId } = await receiveOrder('PO-BR-VCN-FULL', 10, 500, 7);
+
+    // 1. Bill and post all 10 units (5000 + 350 VAT = 5350 AP)
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+    const [postedBill] = await buyerEnv.model('x_purchase_bill').browse(billId).read(['x_gl_move_id']);
+    const billGlId = oneId(postedBill?.x_gl_move_id);
+
+    // 2. Return all 10 units in Inventory and validate
+    await new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
+    const returns = await sys().model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id']);
+    expect(returns).toHaveLength(1);
+    const retId = Number(returns[0]!.id);
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
+
+    // 3. Create vendor credit note from the return transfer and post it
+    await new ServerActionService(invEnv).run('th_purchasing.return_create_credit', { model: 'x_stock_picking', ids: [retId] });
+    const refunds = await buyerEnv.model('x_purchase_bill').searchRead(
+      [['x_return_picking_id', '=', retId], ['x_bill_type', '=', 'in_refund']],
+      ['id', 'x_state', 'x_amount_untaxed', 'x_amount_tax', 'x_amount_total', 'x_origin_bill_id'],
+    );
+    expect(refunds).toHaveLength(1);
+    const vcnId = Number(refunds[0]!.id);
+    expect(refunds[0]!.x_state).toBe('draft');
+    expect(oneId(refunds[0]!.x_origin_bill_id)).toBe(billId);
+    expect(refunds[0]!.x_amount_untaxed).toBeCloseTo(5000, 2);
+    expect(refunds[0]!.x_amount_tax).toBeCloseTo(350, 2);
+    expect(refunds[0]!.x_amount_total).toBeCloseTo(5350, 2);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [vcnId] });
+    const [vcnDone] = await buyerEnv.model('x_purchase_bill').browse(vcnId).read(['x_state', 'x_match_status', 'x_gl_move_id']);
+    expect(vcnDone?.x_state).toBe('posted');
+    expect(vcnDone?.x_match_status).toBe('matched');
+
+    const vcnGlId = oneId(vcnDone?.x_gl_move_id);
+    expect(vcnGlId).toBeGreaterThan(0);
+    const [vcnMove] = await su.model('x_move').browse(vcnGlId).read(['x_move_type', 'x_state', 'x_origin_move_id', 'x_partner_id']);
+    expect(vcnMove?.x_move_type).toBe('in_refund');
+    expect(vcnMove?.x_state).toBe('posted');
+    expect(oneId(vcnMove?.x_origin_move_id)).toBe(billGlId);
+    expect(oneId(vcnMove?.x_partner_id)).toBe(vendorId);
+
+    const gl = await glLinesByCode(vcnGlId);
+    expect(gl.count).toBe(3);
+    expect(gl.byCode['2100']?.x_debit).toBeCloseTo(5350, 2);
+    expect(gl.byCode['2100']?.x_credit).toBeCloseTo(0, 2);
+    expect(gl.byCode['2110']?.x_credit).toBeCloseTo(5000, 2);
+    expect(gl.byCode['2110']?.x_debit).toBeCloseTo(0, 2);
+    expect(gl.byCode['1140']?.x_credit).toBeCloseTo(350, 2);
+    expect(gl.byCode['1140']?.x_debit).toBeCloseTo(0, 2);
+    expect(gl.byCode['5110']).toBeUndefined();
+  });
+
+  it('credits partial return qty with 7% VAT and reverses proportional price variance', async () => {
+    const { poId, pickId } = await receiveOrder('PO-BR-VCN-PART', 10, 100, 7);
+
+    // Bill all 10 @ 105 (variance 50, VAT 73.50, AP 1123.50)
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    const billId = oneId(poBill?.x_bill_id);
+    const [billLineId] = (await buyerEnv.model('x_purchase_bill_line').search([['x_bill_id', '=', billId]])).ids;
+    await buyerEnv.model('x_purchase_bill_line').browse(billLineId!).write({ x_price_unit: 105 });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [billId] });
+
+    // Partial return of 4 units
+    await new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
+    const [ret] = await sys().model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id']);
+    const retId = Number(ret!.id);
+    const [retMove] = await invEnv.model('x_stock_move').searchRead([['x_picking_id', '=', retId]], ['id']);
+    await invEnv.model('x_stock_move').browse(Number(retMove!.id)).write({ x_qty: 4 });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
+
+    // Buyer creates vendor credit note from PO
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_vendor_credit', { model: 'x_purchase_order', ids: [poId] });
+    const [vcn] = await buyerEnv.model('x_purchase_bill').searchRead(
+      [['x_return_picking_id', '=', retId], ['x_bill_type', '=', 'in_refund']],
+      ['id', 'x_amount_untaxed', 'x_amount_tax', 'x_amount_total'],
+    );
+    expect(vcn).toBeDefined();
+    const vcnId = Number(vcn!.id);
+    expect(vcn!.x_amount_untaxed).toBeCloseTo(420, 2);
+    expect(vcn!.x_amount_tax).toBeCloseTo(29.4, 2);
+    expect(vcn!.x_amount_total).toBeCloseTo(449.4, 2);
+
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [vcnId] });
+    const [vcnDone] = await buyerEnv.model('x_purchase_bill').browse(vcnId).read(['x_state', 'x_gl_move_id']);
+    expect(vcnDone?.x_state).toBe('posted');
+
+    const gl = await glLinesByCode(oneId(vcnDone?.x_gl_move_id));
+    expect(gl.count).toBe(4);
+    expect(gl.byCode['2100']?.x_debit).toBeCloseTo(449.4, 2);
+    expect(gl.byCode['2110']?.x_credit).toBeCloseTo(400, 2);
+    expect(gl.byCode['5110']?.x_credit).toBeCloseTo(20, 2);
+    expect(gl.byCode['1140']?.x_credit).toBeCloseTo(29.4, 2);
+  });
+
+  it('guards against duplicate credit notes, unbilled returns, and over-crediting', async () => {
+    // 1. Return without a posted vendor bill must be refused
+    const unbilled = await receiveOrder('PO-BR-VCN-UNBILLED', 3, 100, 7);
+    await new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [unbilled.pickId] });
+    const [unbilledRet] = await sys().model('x_stock_picking').searchRead([['x_origin_picking_id', '=', unbilled.pickId]], ['id']);
+    const unbilledRetId = Number(unbilledRet!.id);
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [unbilledRetId] });
+
+    await expect(new ServerActionService(invEnv).run('th_purchasing.return_create_credit', { model: 'x_stock_picking', ids: [unbilledRetId] }))
+      .rejects.toThrow(/no posted vendor bill/i);
+
+    // 2. Billed return: create credit note once, block duplicate creation & over-crediting
+    const { poId, pickId } = await receiveOrder('PO-BR-VCN-GUARD', 5, 100, 7);
+    const [poLineId] = (await buyerEnv.model('x_purchase_order_line').search([['x_order_id', '=', poId]])).ids;
+    await new ServerActionService(buyerEnv).run('th_purchasing.create_bill', { model: 'x_purchase_order', ids: [poId] });
+    const [poBill] = await buyerEnv.model('x_purchase_order').browse(poId).read(['x_bill_id']);
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [oneId(poBill?.x_bill_id)] });
+
+    await new ServerActionService(invEnv).run('th_inventory.picking_return', { model: 'x_stock_picking', ids: [pickId] });
+    const [ret] = await sys().model('x_stock_picking').searchRead([['x_origin_picking_id', '=', pickId]], ['id']);
+    const retId = Number(ret!.id);
+    const [retMove] = await invEnv.model('x_stock_move').searchRead([['x_picking_id', '=', retId]], ['id']);
+    await invEnv.model('x_stock_move').browse(Number(retMove!.id)).write({ x_qty: 2 });
+    await new ServerActionService(invEnv).run('th_inventory.picking_validate', { model: 'x_stock_picking', ids: [retId] });
+
+    await new ServerActionService(invEnv).run('th_purchasing.return_create_credit', { model: 'x_stock_picking', ids: [retId] });
+    // Second call on the same return or PO must fail
+    await expect(new ServerActionService(invEnv).run('th_purchasing.return_create_credit', { model: 'x_stock_picking', ids: [retId] }))
+      .rejects.toThrow(/already exists/i);
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.create_vendor_credit', { model: 'x_purchase_order', ids: [poId] }))
+      .rejects.toThrow(/no uncredited purchase return/i);
+
+    // Manual duplicate credit note for the same return picking must fail 3-way match / post
+    const [dupVcn] = (await buyerEnv.model('x_purchase_bill').create({
+      x_name: 'VCN-DUP-001',
+      x_bill_type: 'in_refund',
+      x_order_id: poId,
+      x_return_picking_id: retId,
+      x_partner_id: vendorId,
+      x_company_id: companyId,
+      x_line_ids: [{
+        op: 'create',
+        values: { x_order_line_id: poLineId, x_name: 'Bridge Widget', x_qty: 2, x_price_unit: 100, x_tax_rate: 7, x_company_id: companyId },
+      }],
+    })).ids;
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [dupVcn!] }))
+      .rejects.toThrow(/already exists/i);
+    await su.model('x_purchase_bill').browse(dupVcn!).unlink();
+
+    // Over-crediting qty on the valid draft credit note (3 > 2 returned) must fail
+    const [validVcn] = await buyerEnv.model('x_purchase_bill').searchRead(
+      [['x_return_picking_id', '=', retId], ['x_bill_type', '=', 'in_refund'], ['x_state', '=', 'draft']],
+      ['id'],
+    );
+    const vcnId = Number(validVcn!.id);
+    const [vcnLineId] = (await buyerEnv.model('x_purchase_bill_line').search([['x_bill_id', '=', vcnId]])).ids;
+    await buyerEnv.model('x_purchase_bill_line').browse(vcnLineId!).write({ x_qty: 3 });
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [vcnId] }))
+      .rejects.toThrow(/exceeds returned qty/i);
+
+    // Over-crediting price (150 > 100 billed) must fail
+    await buyerEnv.model('x_purchase_bill_line').browse(vcnLineId!).write({ x_qty: 2, x_price_unit: 150 });
+    await expect(new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [vcnId] }))
+      .rejects.toThrow(/exceeds billed unit price/i);
+
+    // Restoring valid qty and price allows posting
+    await buyerEnv.model('x_purchase_bill_line').browse(vcnLineId!).write({ x_qty: 2, x_price_unit: 100 });
+    await new ServerActionService(buyerEnv).run('th_purchasing.bill_post', { model: 'x_purchase_bill', ids: [vcnId] });
+    const [vcnDone] = await buyerEnv.model('x_purchase_bill').browse(vcnId).read(['x_state']);
+    expect(vcnDone?.x_state).toBe('posted');
+  });
+
+  it('rejects a vendor credit request whose return transfer belongs to another company', async () => {
+    const [otherCo] = (await su.model('res.company').create({ name: 'VCN Other Company' })).ids as [number];
+    const [srcLoc] = (await sys().model('x_stock_location').create({ x_name: 'Other WH', x_usage: 'internal', x_company_id: otherCo })).ids as [number];
+    const [dstLoc] = (await sys().model('x_stock_location').create({ x_name: 'Other Vendors', x_usage: 'supplier', x_company_id: otherCo })).ids as [number];
+    const [otherPick] = (await sys().model('x_stock_picking').create({
+      x_name: 'RET/OTHER-CO',
+      x_location_id: srcLoc,
+      x_location_dest_id: dstLoc,
+      x_picking_type: 'return_out',
+      x_company_id: otherCo,
+    })).ids as [number];
+    await expect(invEnv.model('x_purchase_credit_request').create({ x_picking_id: otherPick, x_company_id: companyId }))
+      .rejects.toThrow(/different company/i);
+    // The request's own company must be one the caller may use (record rule)
+    await expect(invEnv.model('x_purchase_credit_request').create({ x_picking_id: otherPick, x_company_id: otherCo }))
+      .rejects.toThrow();
+    expect((await sys().model('x_purchase_bill').search([['x_company_id', '=', otherCo], ['x_bill_type', '=', 'in_refund']])).ids).toHaveLength(0);
+  });
 });

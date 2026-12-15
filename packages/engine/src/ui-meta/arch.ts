@@ -107,19 +107,25 @@ export function applyPatches(arch: ViewNode, patches: readonly ViewPatch[], sour
   return root;
 }
 
-/** Remove nodes the user may not see: `attrs.groups` (list of codes) and fields in `hiddenFields`. */
-export function filterArch(node: ViewNode, can: (groups: string[]) => boolean, hiddenFields: ReadonlySet<string>): ViewNode | null {
+/** Remove nodes the user may not see: `attrs.groups` (list of codes), fields in `hiddenFields`, and optional custom node predicates. */
+export function filterArch(
+  node: ViewNode,
+  can: (groups: string[]) => boolean,
+  hiddenFields: ReadonlySet<string>,
+  hiddenNode?: (node: ViewNode) => boolean,
+): ViewNode | null {
   const g = node.attrs?.groups;
   // fail closed: a malformed groups value hides the node instead of showing it to everyone
   if (g !== undefined && (!Array.isArray(g) || (g.length && !can(g as string[])))) return null;
   if (node.tag === 'field' && hiddenFields.has(String(node.attrs?.name))) return null;
+  if (hiddenNode?.(node)) return null;
   const out: ViewNode = { tag: node.tag };
   if (node.attrs) {
     const attrs = { ...node.attrs };
     delete attrs.groups;
     out.attrs = attrs;
   }
-  if (node.children) out.children = node.children.map((c) => filterArch(c, can, hiddenFields)).filter((c): c is ViewNode => !!c);
+  if (node.children) out.children = node.children.map((c) => filterArch(c, can, hiddenFields, hiddenNode)).filter((c): c is ViewNode => !!c);
   return out;
 }
 
