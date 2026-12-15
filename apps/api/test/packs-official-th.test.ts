@@ -181,14 +181,40 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
     expect(posted?.x_state).toBe('posted');
     expect(posted?.x_name).toMatch(/^JE\//);
 
-    // Fiscal year lifecycle: open -> closed -> open
+    // Fiscal year lifecycle: open -> closed -> open, syncing res.company.x_fiscalyear_lock_date
+    const badFy = await env.model('x_fiscal_year').create({
+      x_name: 'FY Invalid', x_date_from: '2026-12-31', x_date_to: '2026-01-01', x_company_id: mainCompanyId,
+    });
+    await expect(new ButtonService(env).execute('x_fiscal_year', badFy.ids, { action: 'th_accounting.fiscal_year_close' }))
+      .rejects.toThrow(/end date/i);
+
     const fy = await env.model('x_fiscal_year').create({
       x_name: 'FY 2026', x_date_from: '2026-01-01', x_date_to: '2026-12-31', x_company_id: mainCompanyId,
     });
     await new ButtonService(env).execute('x_fiscal_year', fy.ids, { action: 'th_accounting.fiscal_year_close' });
     expect((await fy.read(['x_state']))[0]?.x_state).toBe('closed');
+
+    // Closing FY 2026 blocks posting within 2026
+    const bankAcc = accounts.find((a) => a.x_code === '1110')!;
+    const blockedByFy = await env.model('x_move').create({
+      x_move_type: 'entry',
+      x_company_id: mainCompanyId,
+      x_currency_id: currencyId,
+      x_company_currency_id: currencyId,
+      x_journal_id: miscJournal.id,
+      x_date: '2026-08-01',
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'Closed FY bank', x_account_id: bankAcc.id, x_debit: 50, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 50 } },
+        { op: 'create', values: { x_name: 'Closed FY cash', x_account_id: cashAcc.id, x_debit: 0, x_credit: 50, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -50 } },
+      ],
+    });
+    await expect(new ButtonService(env).execute('x_move', blockedByFy.ids, { action: 'th_accounting.move_post' }))
+      .rejects.toThrow(/closed.*locked/i);
+
     await new ButtonService(env).execute('x_fiscal_year', fy.ids, { action: 'th_accounting.fiscal_year_reopen' });
     expect((await fy.read(['x_state']))[0]?.x_state).toBe('open');
+    await new ButtonService(env).execute('x_move', blockedByFy.ids, { action: 'th_accounting.move_post' });
+    expect((await blockedByFy.read(['x_state']))[0]?.x_state).toBe('posted');
   });
 
   it('produces Trial Balance, P&L, Balance Sheet, VAT (PP.30), and WHT (PND.3/53) via readGroup', async () => {
@@ -311,9 +337,18 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
 
     const lines = await env.model('x_bank_statement_line').searchRead([['x_statement_id', '=', stmt.ids[0]]], ['id', 'x_is_reconciled']);
     expect(lines).toHaveLength(2);
-    await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).write({ x_is_reconciled: true });
-    const [updated] = await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).read(['x_is_reconciled']);
+    const [postedMoveLine] = await env.model('x_move_line').searchRead(
+      [['x_state', '=', 'posted'], ['x_company_id', '=', mainCompanyId]],
+      ['id'],
+      { limit: 1 },
+    );
+    await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).write({
+      x_is_reconciled: true,
+      x_move_line_id: postedMoveLine!.id,
+    });
+    const [updated] = await env.model('x_bank_statement_line').browse([lines[0]!.id as number]).read(['x_is_reconciled', 'x_move_line_id']);
     expect(updated?.x_is_reconciled).toBe(true);
+    expect(updated?.x_move_line_id).toBe(postedMoveLine!.id);
 
     // Company integrity: statement line must match statement's company
     const otherCompanyId = (await env.model('res.company').create({ name: 'Other Co.' })).ids[0]!;
@@ -336,6 +371,106 @@ describe('Official Thai starter packs', { timeout: 120_000 }, () => {
 
     await expect(stmt.write({ x_name: 'TAMPERED' })).rejects.toThrow();
     await expect(env.model('x_bank_statement_line').browse([lines[1]!.id as number]).write({ x_is_reconciled: true })).rejects.toThrow();
+  });
+
+  it('exposes accounting form fields, enforces soft lock by role, computes PP.30 from VAT lines, posts in_refund with VCN/, and isolates bank statements (#121, #122)', async () => {
+    const su = handle.env({ uid: 1 });
+    const [company] = await su.model('res.company').browse([mainCompanyId]).read(['currency_id']);
+    const currencyId = company!.currency_id as number;
+    const { ButtonService } = await import('@nexa/engine');
+
+    // 1. Form views expose x_journal_id, x_wht_form, x_wht_rate, and lock dates (#121)
+    const views = await handle.driver.query<{ xml_id: string; arch: unknown }>({
+      text: 'SELECT xml_id, arch FROM nx_view WHERE xml_id = ANY($1)',
+      params: [['pack_th_accounting.view_move_form', 'pack_th_accounting.view_payment_form', 'pack_th_accounting.view_company_lock_dates_form']],
+    });
+    const moveForm = JSON.stringify(views.find((v) => v.xml_id === 'pack_th_accounting.view_move_form')?.arch);
+    const paymentForm = JSON.stringify(views.find((v) => v.xml_id === 'pack_th_accounting.view_payment_form')?.arch);
+    const lockForm = JSON.stringify(views.find((v) => v.xml_id === 'pack_th_accounting.view_company_lock_dates_form')?.arch);
+    expect(moveForm).toContain('x_journal_id');
+    expect(paymentForm).toContain('x_journal_id');
+    expect(paymentForm).toContain('x_wht_form');
+    expect(paymentForm).toContain('x_wht_rate');
+    expect(lockForm).toContain('x_lock_date');
+    expect(lockForm).toContain('x_fiscalyear_lock_date');
+
+    // 2. Soft lock (x_lock_date): blocks th_accounting.user, bypassed by th_accounting.manager (#122)
+    const [accUserGroup] = (await su.model('res.groups').search([['code', '=', 'th_accounting.user']], { limit: 1 })).ids;
+    const [accMgrGroup] = (await su.model('res.groups').search([['code', '=', 'th_accounting.manager']], { limit: 1 })).ids;
+    const [accUserId] = (await su.model('res.users').create({
+      name: 'Acc User', login: `accuser-${Date.now()}@test`, company_id: mainCompanyId, company_ids: [mainCompanyId], group_ids: [accUserGroup!],
+    })).ids as [number];
+    const [accMgrId] = (await su.model('res.users').create({
+      name: 'Acc Manager', login: `accmgr-${Date.now()}@test`, company_id: mainCompanyId, company_ids: [mainCompanyId], group_ids: [accMgrGroup!],
+    })).ids as [number];
+
+    const accounts = await su.model('x_account').searchRead([['x_company_id', '=', mainCompanyId]], ['x_code']);
+    const acc = (code: string) => accounts.find((a) => a.x_code === code)!.id as number;
+    const [miscJournal] = await su.model('x_journal').searchRead([['x_code', '=', 'MISC'], ['x_company_id', '=', mainCompanyId]], ['id']);
+
+    await su.model('res.company').browse([mainCompanyId]).write({ x_lock_date: '2026-07-20' });
+    try {
+      const userEnv = handle.env({ uid: accUserId, companyIds: [mainCompanyId] });
+      const mgrEnv = handle.env({ uid: accMgrId, companyIds: [mainCompanyId] });
+      const softMove = await userEnv.model('x_move').create({
+        x_move_type: 'entry', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+        x_journal_id: miscJournal!.id, x_date: '2026-07-18',
+        x_line_ids: [
+          { op: 'create', values: { x_name: 'Soft exp', x_account_id: acc('5200'), x_debit: 100, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 100 } },
+          { op: 'create', values: { x_name: 'Soft cash', x_account_id: acc('1100'), x_debit: 0, x_credit: 100, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -100 } },
+        ],
+      });
+      await expect(new ButtonService(userEnv).execute('x_move', softMove.ids, { action: 'th_accounting.move_post' }))
+        .rejects.toThrow(/lock/i);
+
+      await new ButtonService(mgrEnv).execute('x_move', softMove.ids, { action: 'th_accounting.move_post' });
+      expect((await softMove.read(['x_state']))[0]?.x_state).toBe('posted');
+    } finally {
+      await su.model('res.company').browse([mainCompanyId]).write({ x_lock_date: null });
+    }
+
+    // 3. PP.30 x_vat_posted uses actual posted VAT lines (not the x_vat_rate guess in x_amount_vat, kept as is for upgrades) (#122)
+    const partnerCorp = (await su.model('res.partner').create({ name: 'Mixed VAT Customer' })).ids[0]!;
+    const partnerVendor = (await su.model('res.partner').create({ name: 'Mixed VAT Vendor' })).ids[0]!;
+    const mixedInv = await su.model('x_move').create({
+      x_move_type: 'out_invoice', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerCorp, x_date: '2026-07-22', x_vat_rate: 7,
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'AR', x_account_id: acc('1120'), x_partner_id: partnerCorp, x_role: 'receivable', x_debit: 1570, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 1570 } },
+        { op: 'create', values: { x_name: 'Taxable Service', x_account_id: acc('4100'), x_role: 'base', x_debit: 0, x_credit: 1000, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -1000 } },
+        { op: 'create', values: { x_name: 'Exempt Service', x_account_id: acc('4100'), x_role: 'base', x_debit: 0, x_credit: 500, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -500 } },
+        { op: 'create', values: { x_name: 'Output VAT 7%', x_account_id: acc('2150'), x_role: 'vat', x_debit: 0, x_credit: 70, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -70 } },
+      ],
+    });
+    await new ButtonService(su).execute('x_move', mixedInv.ids, { action: 'th_accounting.move_post' });
+    const [mixedSaved] = await mixedInv.read(['x_amount_untaxed', 'x_vat_posted']);
+    expect(mixedSaved?.x_amount_untaxed).toBeCloseTo(1500, 2);
+    expect(mixedSaved?.x_vat_posted).toBeCloseTo(70, 2);
+
+    // 4. Vendor Credit Note (in_refund) posts with its own VCN/ sequence (#122)
+    const vcn = await su.model('x_move').create({
+      x_move_type: 'in_refund', x_company_id: mainCompanyId, x_currency_id: currencyId, x_company_currency_id: currencyId,
+      x_partner_id: partnerVendor, x_date: '2026-07-23', x_vat_rate: 7,
+      x_line_ids: [
+        { op: 'create', values: { x_name: 'AP Refund', x_account_id: acc('2100'), x_partner_id: partnerVendor, x_role: 'payable', x_debit: 214, x_credit: 0, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: 214 } },
+        { op: 'create', values: { x_name: 'Expense Return', x_account_id: acc('5200'), x_role: 'base', x_debit: 0, x_credit: 200, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -200 } },
+        { op: 'create', values: { x_name: 'Input VAT Reversal', x_account_id: acc('1140'), x_role: 'vat', x_debit: 0, x_credit: 14, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: mainCompanyId, x_amount_currency: -14 } },
+      ],
+    });
+    await new ButtonService(su).execute('x_move', vcn.ids, { action: 'th_accounting.move_post' });
+    const [vcnSaved] = await vcn.read(['x_name', 'x_state', 'x_vat_posted']);
+    expect(vcnSaved?.x_state).toBe('posted');
+    expect(vcnSaved?.x_name).toMatch(/^VCN\//);
+    expect(vcnSaved?.x_vat_posted).toBeCloseTo(14, 2);
+
+    // 5. Bank statement & line company isolation (#122)
+    const [otherCoId] = (await su.model('res.company').create({ name: 'Other Co', currency_id: currencyId })).ids as [number];
+    const [otherUid] = (await su.model('res.users').create({
+      name: 'Other Co User', login: `otherco-${Date.now()}@test`, company_id: otherCoId, company_ids: [otherCoId], group_ids: [accUserGroup!],
+    })).ids as [number];
+    const otherEnv = handle.env({ uid: otherUid, companyIds: [otherCoId] });
+    expect((await otherEnv.model('x_bank_statement').search([['x_company_id', '=', mainCompanyId]])).ids).toHaveLength(0);
+    expect((await otherEnv.model('x_bank_statement_line').search([['x_company_id', '=', mainCompanyId]])).ids).toHaveLength(0);
   });
 
   it('supports products, variants, pricelists, UoM, and per-line taxes in th_sales (V06-T1)', async () => {
