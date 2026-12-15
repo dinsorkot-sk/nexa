@@ -141,13 +141,40 @@ describe('th_sales unique invoice number x_number (#141)', { timeout: 300_000 },
     expect((await read([nextYear]))[0]!.x_number).toBe('SINV/2027/0001');
   });
 
+  it('refuses posting an undated invoice', async () => {
+    const undated = await invoice(await order(), { x_date: false });
+    await expect(run('th_sales.invoice_post', [undated])).rejects.toThrow('Set the invoice date before posting. / กรุณาระบุวันที่ใบแจ้งหนี้ก่อนผ่านรายการ');
+    expect((await read([undated]))[0]).toMatchObject({ x_state: 'draft', x_number: null });
+  });
+
+  it('rolls back the number of the first invoice when a later invoice of the same post fails', async () => {
+    // the transition handles records one by one: the first one draws SINV/2026/0005, then the second fails its checks
+    const good = await invoice(await order());
+    const bad = await invoice(await order(), { x_date: false });
+    await expect(run('th_sales.invoice_post', [good, bad])).rejects.toThrow(/Set the invoice date before posting/);
+    expect((await read([good, bad])).map((r) => [r.x_state, r.x_number])).toEqual([['draft', null], ['draft', null]]);
+    // the drawn number was rolled back with the transaction: the next post gets it, no gap
+    await run('th_sales.invoice_post', [good]);
+    expect((await read([good]))[0]!.x_number).toBe('SINV/2026/0005');
+  });
+
+  it('does not copy x_number when an invoice is duplicated', async () => {
+    const [copy] = (await env.model('x_sale_invoice').browse([legacy.draft0!]).copy()).ids;
+    const [row] = await read([copy!]);
+    expect(row).toMatchObject({ x_state: 'draft', x_number: null });
+    expect((await read([legacy.draft0!]))[0]!.x_number).toBe('SINV/2026/0001');
+  });
+
   it('keeps x_number unique and maintained by the engine only', async () => {
     const draft = legacy.draft4!;
     // users cannot set the number: it is an engine field of the invoice lifecycle
-    await expect(env.model('x_sale_invoice').browse([draft]).write({ x_number: 'SINV/2026/0001' })).rejects.toThrow(/maintained by the engine/);
-    await expect(invoice(await order(), { x_number: 'SINV/2026/9999' })).rejects.toThrow(/maintained by the engine|engine/i);
+    await expect(env.model('x_sale_invoice').browse([draft]).write({ x_number: 'SINV/2026/0001' })).rejects.toThrow(`x_sale_invoice(${draft}): field 'x_number' is maintained by the engine`);
+    await expect(invoice(await order(), { x_number: 'SINV/2026/9999' })).rejects.toThrow("x_sale_invoice: field 'x_number' is maintained by the engine");
     // the unique index refuses a duplicate even below the ORM
-    await expect(handle.driver.query({ text: `UPDATE x_sale_invoice SET x_number = 'SINV/2026/0001' WHERE id = $1`, params: [draft] })).rejects.toThrow(/unique|duplicate|in use/i);
+    // run in its own transaction so the failed statement is rolled back cleanly on real Postgres too
+    await expect(handle.driver.transaction((tx) => tx.query({ text: `UPDATE x_sale_invoice SET x_number = 'SINV/2026/0001' WHERE id = $1`, params: [draft] })))
+      .rejects.toThrow(/unique|duplicate|in use/i);
+    expect((await read([draft]))[0]!.x_number).toBeNull();
     const numbers = (await env.model('x_sale_invoice').searchRead([['x_number', '!=', false]], ['x_number'])).map((r) => r.x_number);
     expect(new Set(numbers).size).toBe(numbers.length);
   });

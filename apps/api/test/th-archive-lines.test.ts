@@ -240,6 +240,7 @@ describe('archived records and existing documents (#52)', { timeout: 120_000 }, 
     expect(invoiceId).toBeGreaterThan(0);
     const [invLine] = await su().model('x_sale_invoice_line').searchRead([['x_invoice_id', '=', invoiceId]], ['x_product_id', 'x_qty', 'x_price_unit', 'x_tax_rate']);
     expect(invLine).toMatchObject({ x_qty: 3, x_price_unit: 200, x_tax_rate: 7 });
+    await su().model('x_sale_invoice').browse(invoiceId).write({ x_date: '2026-07-10' });
     await run(salesEnv, 'th_sales.invoice_post', 'x_sale_invoice', [invoiceId]);
     const [posted] = await su().model('x_sale_invoice').browse(invoiceId).read(['x_state', 'x_amount_total']);
     expect(posted).toMatchObject({ x_state: 'posted' });

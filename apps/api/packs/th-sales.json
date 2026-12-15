@@ -3029,7 +3029,8 @@
           "already": "skip",
           "checks": [
             { "expr": "x_order_id.x_state != 'cancel'", "message": "Cannot post the invoice: the sales order is cancelled. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: ใบสั่งขายถูกยกเลิกแล้ว" },
-            { "expr": "not x_order_id.x_has_posted_invoice", "message": "Cannot post the invoice: another invoice of this sales order is already posted. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: มีใบแจ้งหนี้อื่นของใบสั่งขายนี้ผ่านรายการแล้ว" }
+            { "expr": "not x_order_id.x_has_posted_invoice", "message": "Cannot post the invoice: another invoice of this sales order is already posted. / ไม่สามารถผ่านรายการใบแจ้งหนี้ได้: มีใบแจ้งหนี้อื่นของใบสั่งขายนี้ผ่านรายการแล้ว" },
+            { "expr": "x_date != null", "message": "Set the invoice date before posting. / กรุณาระบุวันที่ใบแจ้งหนี้ก่อนผ่านรายการ" }
           ],
           "effects": [
             {
