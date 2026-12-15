@@ -912,6 +912,8 @@ export interface ButtonDef {
   guard?: string;
   /** Lock target records before executing the button to prevent FK lock-upgrade deadlocks. */
   lockRecords?: boolean;
+  /** Group codes allowed to run this button (empty/omitted = any user with record read access). */
+  groups?: readonly string[];
 }
 export interface ButtonCall { action?: string; method?: string; args?: unknown[]; expectedLinkId?: number }
 
@@ -944,9 +946,12 @@ export class ButtonService {
     });
   }
 
-  /** Enforce stored Studio groups without taking a client-supplied view or group list. */
+  /** Enforce stored Studio and button groups without taking a client-supplied view or group list. */
   async checkViewAccess(model: string, call: Pick<ButtonCall, 'action' | 'method'>): Promise<void> {
-    await this.checkStudioGroups(knownModel(this.env, model), buttonTarget(call));
+    const meta = knownModel(this.env, model);
+    const target = buttonTarget(call);
+    await this.checkStudioGroups(meta, target);
+    await this.checkButtonGroups(meta.name, target);
   }
 
   /** A cached result still requires current record visibility and Studio button access. */
@@ -994,6 +999,25 @@ export class ButtonService {
     }
   }
 
+  private async checkButtonGroups(model: string, target: ButtonTarget, preloadedGroups?: readonly string[]): Promise<void> {
+    const env = this.env as EnvImpl;
+    if (env.su) return;
+    let allowed = preloadedGroups;
+    if (allowed === undefined) {
+      await ensureServiceTables(env);
+      const [row] = await tenantDriver(env).query<{ groups: string[] }>({
+        text: `SELECT groups FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`,
+        params: [model, target.kind, target.ref],
+      });
+      allowed = row?.groups;
+    }
+    if (!allowed?.length) return;
+    const { groups } = await userSecurity(env);
+    if (!allowed.some((group) => groups.has(group))) {
+      throw new AccessError(`Button '${target.ref}' on '${model}' is restricted to its configured groups`);
+    }
+  }
+
   async define(def: ButtonDef): Promise<void> {
     // serialize with removeServerActionDefinitions: the referenced action cannot vanish before our row is stored
     await this.env.transaction(async () => { await lockActionReferences(this.env); await this.defineLocked(def); });
@@ -1009,11 +1033,12 @@ export class ButtonService {
       if (!action) throw new ValidationError(`Unknown server action '${ref}'`);
       if (action.model !== def.model) throw new ValidationError(`Server action '${ref}' does not apply to '${def.model}'`);
     }
+    const groups = normalizeButtonGroups(def.groups);
     await ensureServiceTables(this.env);
     await tenantDriver(this.env).query({
-      text: `INSERT INTO nx_button(model,kind,ref,guard,lock_records) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(model,kind,ref) DO UPDATE SET guard=EXCLUDED.guard, lock_records=EXCLUDED.lock_records`,
-      params: [def.model, kind, ref, def.guard ?? null, Boolean(def.lockRecords)],
+      text: `INSERT INTO nx_button(model,kind,ref,guard,lock_records,groups) VALUES($1,$2,$3,$4,$5,$6)
+        ON CONFLICT(model,kind,ref) DO UPDATE SET guard=EXCLUDED.guard, lock_records=EXCLUDED.lock_records, groups=EXCLUDED.groups`,
+      params: [def.model, kind, ref, def.guard ?? null, Boolean(def.lockRecords), groups],
     });
   }
 
@@ -1030,10 +1055,11 @@ export class ButtonService {
       await this.checkRecordRead(model, ids);
       await this.checkStudioGroups(meta, { kind, ref });
       await ensureServiceTables(env);
-      const [button] = await tenantDriver(env).query<{ guard: string | null; lock_records: boolean }>({
-        text: `SELECT guard, lock_records FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
+      const [button] = await tenantDriver(env).query<{ guard: string | null; lock_records: boolean; groups: string[] }>({
+        text: `SELECT guard, lock_records, groups FROM nx_button WHERE model=$1 AND kind=$2 AND ref=$3`, params: [model, kind, ref],
       });
       if (kind === 'action' && !button) throw new AccessError(`Action '${ref}' is not a button of '${model}'`);
+      await this.checkButtonGroups(model, { kind, ref }, button?.groups ?? []);
       await checkButtonGuard(env, model, ids, button?.guard);
       if (button?.lock_records) {
         await records.browse(ids).lock();
@@ -1111,6 +1137,14 @@ function viewButtonTarget(meta: ResolvedModel, attrs: NonNullable<ViewNode['attr
   }
   if (type === 'object' && !isMethod) throw new ValidationError(`Unknown Studio button method '${name}' on '${meta.name}'`);
   return { kind: type !== 'action' && isMethod ? 'object' : 'action', ref: name };
+}
+
+function normalizeButtonGroups(groups?: readonly string[]): string[] {
+  if (groups === undefined) return [];
+  if (!Array.isArray(groups) || !groups.every((g): g is string => typeof g === 'string' && !!g.trim())) {
+    throw new ValidationError('Button groups must be a list of group codes');
+  }
+  return [...new Set(groups.map((g) => g.trim()))].sort();
 }
 
 function buttonTarget(call: { action?: string; method?: string }): ButtonTarget {

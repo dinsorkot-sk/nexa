@@ -112,13 +112,35 @@ export function resolveArch(
   return arch;
 }
 
+async function hiddenButtons(e: EnvImpl, model: string, can: (g: readonly string[]) => boolean): Promise<Set<string>> {
+  if (e.su) return new Set();
+  const [table] = await e.db.query<{ ok: boolean }>({ text: `SELECT to_regclass('nx_button') IS NOT NULL AS ok`, params: [] });
+  if (!table?.ok) return new Set();
+  const rows = await e.db.query<{ kind: 'action' | 'object'; ref: string; groups: string[] }>({
+    text: `SELECT kind, ref, groups FROM nx_button WHERE model = $1 AND cardinality(groups) > 0`,
+    params: [model],
+  });
+  return new Set(rows.filter((r) => !can(r.groups)).map((r) => `${r.kind}:${r.ref}`));
+}
+
 async function finish(
   e: EnvImpl, meta: ResolvedModel, type: ViewType, xmlId: string | null, raw: ViewNode,
   can: (g: readonly string[]) => boolean,
 ): Promise<ResolvedView> {
   const hidden = await hiddenFields(e, meta.name);
+  const blockedButtons = await hiddenButtons(e, meta.name, can);
+  const hiddenButton = (node: ViewNode): boolean => {
+    if (node.tag !== 'button' || !blockedButtons.size) return false;
+    const name = node.attrs?.name;
+    if (typeof name !== 'string' || !name.trim()) return false;
+    const btnType = node.attrs?.type;
+    if (btnType === 'action' || btnType === 'object') return blockedButtons.has(`${btnType}:${name}`);
+    const methods = meta.def.methods;
+    const isMethod = !!methods && Object.hasOwn(methods, name) && typeof methods[name] === 'function';
+    return blockedButtons.has(`${isMethod ? 'object' : 'action'}:${name}`);
+  };
   const bindings = viewBindings(type, raw, meta, `View for '${meta.name}'`);
-  const visible = filterArch(raw, (g) => can(g), hidden);
+  const visible = filterArch(raw, (g) => can(g), hidden, hiddenButton);
   if (bindings.length && (!visible || bindings.some((name) => hidden.has(name)))) {
     throw new AccessError(`The '${type}' view is unavailable for '${meta.name}'`);
   }

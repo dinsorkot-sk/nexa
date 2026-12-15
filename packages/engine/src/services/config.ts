@@ -430,13 +430,17 @@ export async function checkServerActionRecords(records: Recordset): Promise<void
 
 /** Validates ir.button records through ButtonService.define (admin-only) and stores the button. */
 export async function checkButtonRecords(records: Recordset): Promise<void> {
-  const env = records.env;
+  const env = records.env as EnvImpl;
+  const rel = env.registry.get('ir.button').fields.get('group_ids')!;
   const rows = await tenantDriver(env).query<{
-    model_name: string; action: string | null; method: string | null; guard: string | null; lock_records: boolean | null; dup: boolean;
+    model_name: string; action: string | null; method: string | null; guard: string | null; lock_records: boolean | null; dup: boolean; groups: string[];
   }>({
     text: `SELECT b.model_name, b.action, b.method, b.guard, b.lock_records,
         EXISTS (SELECT 1 FROM ir_button o WHERE o.id <> b.id AND o.model_name = b.model_name
-          AND o.action IS NOT DISTINCT FROM b.action AND o.method IS NOT DISTINCT FROM b.method) AS dup
+          AND o.action IS NOT DISTINCT FROM b.action AND o.method IS NOT DISTINCT FROM b.method) AS dup,
+        COALESCE((SELECT array_agg(g.code ORDER BY g.code) FROM "${rel.relationTable}" x
+          JOIN res_groups g ON g.id = x."${rel.column2}"
+          WHERE x."${rel.column1}" = b.id), ARRAY[]::text[]) AS groups
       FROM ir_button b WHERE b.id = ANY($1) ORDER BY b.id`,
     params: [[...records.ids]],
   });
@@ -448,6 +452,7 @@ export async function checkButtonRecords(records: Recordset): Promise<void> {
       ...(row.method ? { method: row.method } : {}),
       ...(row.guard !== null && row.guard.trim() !== '' ? { guard: row.guard } : {}),
       ...(row.lock_records ? { lockRecords: true } : {}),
+      ...(row.groups.length ? { groups: row.groups } : {}),
     });
   }
 }
@@ -561,14 +566,29 @@ export async function importServiceConfigRecords(env: Env): Promise<number> {
     }
   }
   if (registered(env, 'ir.button')) {
-    const buttons = await db.query<{ model: string; kind: 'action' | 'object'; ref: string; guard: string | null; lock_records: boolean }>({
-      text: `SELECT model, kind, ref, guard, lock_records FROM nx_button b WHERE NOT EXISTS (SELECT 1 FROM ir_button r WHERE r.model_name = b.model
+    const buttons = await db.query<{ model: string; kind: 'action' | 'object'; ref: string; guard: string | null; lock_records: boolean; groups: string[] }>({
+      text: `SELECT model, kind, ref, guard, lock_records, groups FROM nx_button b WHERE NOT EXISTS (SELECT 1 FROM ir_button r WHERE r.model_name = b.model
         AND (CASE WHEN b.kind = 'action' THEN r.action ELSE r.method END) = b.ref) ORDER BY id`, params: [],
     });
     for (const button of buttons) {
+      // Resolve group codes as superuser: the caller may lack read access on res.groups. Never import a
+      // narrowed set — the ir.button constraint re-defines nx_button from group_ids, so a partial match
+      // would silently widen (or fully open) a restricted button.
+      let groupIds: number[] = [];
+      if (button.groups?.length) {
+        const found = await env.sudo().withContext({ activeTest: false }).model('res.groups')
+          .searchRead([['code', 'in', button.groups]], ['code']);
+        const codes = new Set(found.map((g) => g.code as string));
+        const missing = button.groups.filter((code) => !codes.has(code));
+        if (missing.length) {
+          throw new ValidationError(`Button '${button.model}.${button.ref}' refers to unknown groups: ${missing.join(', ')}`);
+        }
+        groupIds = found.map((g) => g.id as number);
+      }
       await env.model('ir.button').create({
         name: button.ref, model_name: button.model, guard: button.guard, lock_records: button.lock_records,
         ...(button.kind === 'action' ? { action: button.ref } : { method: button.ref }),
+        ...(groupIds.length ? { group_ids: groupIds } : {}),
       });
       created += 1;
     }
