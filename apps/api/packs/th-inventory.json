@@ -1,6 +1,6 @@
 {
   "name": "th_inventory",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "freshFrom": "2.1.0",
   "title": "Thailand Inventory",
   "description": "Thai SME inventory management: AVCO valuation, negative-stock blocking, lots/serials, adjustments (GL 5120), returns, reorder rules, and RD VAT No. 89 move ledger.",
@@ -8,7 +8,7 @@
   "requires": {
     "packs": [
       { "name": "th_product", "minVersion": "1.0.0" },
-      { "name": "th_accounting", "minVersion": "1.1.0" }
+      { "name": "th_accounting", "minVersion": "1.6.0" }
     ]
   },
   "params": {
@@ -48,7 +48,7 @@
               "op": "set",
               "ids": [
                 { "$ref": "group_inventory_user" },
-                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.user"]] } }
+                { "$search": { "model": "res.groups", "domain": [["code", "=", "th_accounting.stock_posting"]] } }
               ]
             }
           ]
@@ -425,6 +425,12 @@
             "expression": "x_price_unit >= 0",
             "fields": ["x_price_unit"],
             "message": "Stock move unit price/cost cannot be negative."
+          },
+          {
+            "name": "x_stock_move_vat89_retention",
+            "expression": "x_state != 'done' || x_active || ((x_posted_date != null ? x_posted_date : x_date) != null && today >= date_add_months(x_posted_date != null ? x_posted_date : x_date, 60))",
+            "fields": ["x_active", "x_state", "x_posted_date", "x_date"],
+            "message": "Done stock moves cannot be archived for 5 years (RD VAT No. 89 retention)."
           }
         ]
       }
@@ -575,7 +581,7 @@
     { "record": { "id": "access_move_manager", "model": "ir.model.access", "values": { "name": "x_stock_move inventory manager", "model_name": "x_stock_move", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_move_system", "model": "ir.model.access", "values": { "name": "x_stock_move system", "model_name": "x_stock_move", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
-    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": true, "perm_create": false, "perm_unlink": false } } },
+    { "record": { "id": "access_reorder_user", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory user", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_user" }, "perm_read": true, "perm_write": false, "perm_create": false, "perm_unlink": false } } },
     { "record": { "id": "access_reorder_manager", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule inventory manager", "model_name": "x_stock_reorder_rule", "group_id": { "$ref": "group_inventory_manager" }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
     { "record": { "id": "access_reorder_system", "model": "ir.model.access", "values": { "name": "x_stock_reorder_rule system", "model_name": "x_stock_reorder_rule", "group_id": { "$search": { "model": "res.groups", "domain": [["code", "=", "base.group_system"]] } }, "perm_read": true, "perm_write": true, "perm_create": true, "perm_unlink": true } } },
 
@@ -1041,7 +1047,21 @@
           "name": "Check RD VAT 89 Late Entry",
           "model_name": "x_stock_move",
           "type": "script",
-          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date && !m.x_late_entry_warning) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    let workDays = 0;\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n    if (workDays > 3) {\n      env.model('x_stock_move').write([m.id], { x_late_entry_warning: true });\n      env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n    }\n  }\n}"
+          "code": "const rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_date', 'x_posted_date', 'x_late_entry_warning', 'x_state'] });\nfor (const m of rows) {\n  if (m.x_state !== 'done') continue;\n  // The flag is derived, never trusted: any write recomputes it, so a value set by hand is overwritten.\n  let workDays = 0;\n  if (m.x_date && m.x_posted_date && m.x_posted_date > m.x_date) {\n    const start = new Date(m.x_date + 'T00:00:00Z');\n    const end = new Date(m.x_posted_date + 'T00:00:00Z');\n    for (let d = new Date(start.getTime() + 86400000); d <= end; d = new Date(d.getTime() + 86400000)) {\n      const day = d.getUTCDay();\n      if (day !== 0 && day !== 6) workDays++;\n    }\n  }\n  const late = workDays > 3;\n  if (!!m.x_late_entry_warning === late) continue;\n  env.model('x_stock_move').write([m.id], { x_late_entry_warning: late });\n  if (late) env.message_post('x_stock_move', m.id, 'RD VAT No. 89 warning: posted ' + workDays + ' working days after move date (' + m.x_date + ').');\n}"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_move_return_qty_guard",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Enforce Return Move Quantity Limit",
+          "model_name": "x_stock_move",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst rows = env.model('x_stock_move').search([['id', 'in', records.ids]], { fields: ['x_origin_move_id', 'x_state'] });\nconst originIds = [];\nfor (const m of rows) {\n  if (m.x_state === 'cancel') continue;\n  const oid = idOf(m.x_origin_move_id);\n  if (oid && !originIds.includes(oid)) originIds.push(oid);\n}\nif (originIds.length) {\n  const origins = env.model('x_stock_move').search([['id', 'in', originIds]], { fields: ['id', 'x_qty'] });\n  const origQty = {};\n  for (const o of origins) origQty[o.id] = Math.abs(Number(o.x_qty || 0));\n  for (const oid of originIds) {\n    const allReturns = env.model('x_stock_move').search([['x_origin_move_id', '=', oid], ['x_state', '!=', 'cancel']], { fields: ['x_qty'] });\n    let total = 0;\n    for (const rm of allReturns) total += Math.abs(Number(rm.x_qty || 0));\n    if (total > (origQty[oid] || 0) + 0.0001) {\n      raise('Return quantity exceeds the original move quantity.');\n    }\n  }\n}"
         }
       }
     },
@@ -1092,6 +1112,8 @@
         }
       }
     },
+    {"record": {"id": "action_move_picking_link_guard", "model": "ir.actions.server", "values": {"automation_only": true, "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "type": "script", "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst moves = env.model('x_move').search([['id', 'in', records.ids]], { fields: ['id', 'x_company_id', 'x_stock_picking_id'] });\nfor (const m of moves) {\n  const pid = idOf(m.x_stock_picking_id);\n  if (!pid) continue;\n  const [p] = env.model('x_stock_picking').search([['id', '=', pid]], { fields: ['x_company_id', 'x_state'], limit: 1 });\n  if (!p) raise('Journal entry links a stock transfer that does not exist.');\n  if (idOf(p.x_company_id) !== idOf(m.x_company_id)) raise('A journal entry can only link a stock transfer of its own company.');\n  if (p.x_state !== 'done') raise('A journal entry can only link a done stock transfer.');\n}"}}},
+    {"record": {"id": "auto_move_picking_link_guard", "model": "ir.automation", "values": {"run_as": "system", "elevated_models": "[\"x_move\",\"x_stock_picking\"]", "key": "th_inventory.move_picking_link_guard", "name": "Guard Journal Entry Stock Transfer Link", "model_name": "x_move", "trigger": "on_create_or_write", "filter_domain": {"$jsonText": [["x_stock_picking_id", "!=", false]]}, "action": "th_inventory.move_picking_link_guard"}}},
     {
       "record": {
         "id": "auto_move_done_hook",
@@ -1105,6 +1127,22 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "done"]] },
           "action": "th_inventory.move_done_hook"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "auto_move_return_qty_guard",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_stock_move\"]",
+          "key": "th_inventory.move_return_qty_guard",
+          "name": "Guard Return Move Quantity",
+          "model_name": "x_stock_move",
+          "trigger": "on_create_or_write",
+          "filter_domain": { "$jsonText": [["x_origin_move_id", "!=", false], ["x_state", "!=", "cancel"]] },
+          "action": "th_inventory.move_return_qty_guard"
         }
       }
     },
