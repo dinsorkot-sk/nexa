@@ -1,5 +1,18 @@
 <script setup lang="ts">
-import { CalendarDate, DateFormatter, getLocalTimeZone, parseDate } from '@internationalized/date';
+import {
+  CalendarDate,
+  DateFormatter,
+  Time,
+  type ZonedDateTime,
+  getLocalTimeZone,
+  parseAbsoluteToLocal,
+  parseDate,
+  toCalendarDate,
+  toCalendarDateTime,
+  toTime,
+  toZoned,
+  today,
+} from '@internationalized/date';
 
 export interface FieldMeta {
   type: string;
@@ -190,12 +203,47 @@ const dateLabel = computed(() => {
   return new DateFormatter(locale.value, { dateStyle: 'medium' }).format(value.toDate(getLocalTimeZone()));
 });
 
-const datetimeValue = computed({
-  get: () => {
-    if (typeof props.modelValue !== 'string' || !props.modelValue) return '';
-    return props.modelValue.slice(0, 16);
+// Datetimes are stored as UTC ISO strings and edited in the browser's local time zone.
+const datetimeOpen = ref(false);
+
+const zonedValue = computed<ZonedDateTime | undefined>(() => {
+  if (typeof props.modelValue !== 'string' || !props.modelValue) return undefined;
+  try {
+    const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(props.modelValue) ? props.modelValue : `${props.modelValue}Z`;
+    return parseAbsoluteToLocal(iso.replace(' ', 'T'));
+  } catch {
+    return undefined;
+  }
+});
+
+function emitZoned(date: CalendarDate, time: Time): void {
+  const zoned = toZoned(toCalendarDateTime(date, time), getLocalTimeZone());
+  emitValue(zoned.toDate().toISOString());
+}
+
+const datetimeDate = computed<CalendarDate | undefined>({
+  get: () => (zonedValue.value ? toCalendarDate(zonedValue.value) : undefined),
+  set: (val: CalendarDate | undefined) => {
+    if (!val) {
+      emitValue(null);
+      return;
+    }
+    emitZoned(val, zonedValue.value ? toTime(zonedValue.value) : new Time(0, 0));
   },
-  set: (val: string) => emitValue(val ? `${val}:00Z` : null),
+});
+
+const datetimeTime = computed<Time | undefined>({
+  get: () => (zonedValue.value ? toTime(zonedValue.value) : undefined),
+  set: (val: Time | undefined) => {
+    const date = datetimeDate.value ?? today(getLocalTimeZone());
+    emitZoned(date, val ?? new Time(0, 0));
+  },
+});
+
+const datetimeLabel = computed(() => {
+  const value = zonedValue.value;
+  if (!value) return '';
+  return new DateFormatter(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(value.toDate());
 });
 
 const selectionValue = computed({
@@ -272,13 +320,44 @@ const numberStep = computed(() => {
       />
     </div>
 
-    <UInput
-      v-else-if="fieldMeta.type === 'datetime'"
-      v-model="datetimeValue"
-      type="datetime-local"
-      :disabled="isReadonly"
-      class="w-full"
-    />
+    <div v-else-if="fieldMeta.type === 'datetime'" class="flex w-full items-center gap-1">
+      <UPopover v-model:open="datetimeOpen" :disabled="isReadonly" class="flex-1">
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-calendar-clock"
+          :disabled="isReadonly"
+          class="w-full justify-start"
+          :class="datetimeLabel ? '' : 'text-dimmed'"
+          :aria-label="labelText"
+        >
+          {{ datetimeLabel || '—' }}
+        </UButton>
+        <template #content>
+          <div class="flex flex-col gap-2 p-2">
+            <UCalendar v-model="datetimeDate" />
+            <div class="flex items-center gap-2">
+              <UInputTime v-model="datetimeTime" :hour-cycle="24" class="flex-1" />
+              <UButton
+                color="neutral"
+                variant="soft"
+                icon="i-lucide-check"
+                :aria-label="`Done ${labelText}`"
+                @click="datetimeOpen = false"
+              />
+            </div>
+          </div>
+        </template>
+      </UPopover>
+      <UButton
+        v-if="zonedValue && !isReadonly && !fieldMeta.required"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-x"
+        :aria-label="`Clear ${labelText}`"
+        @click="datetimeDate = undefined"
+      />
+    </div>
 
     <USelect
       v-else-if="fieldMeta.type === 'selection'"
