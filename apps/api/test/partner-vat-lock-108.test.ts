@@ -88,11 +88,11 @@ describe('Issue #108 conditional res.partner.vat lock', { timeout: 300_000 }, ()
     // Sales user can create a partner with a VAT ID and edit it before any posted tax document
     const [partnerId] = (await sellerEnv.model('res.partner').create({
       name: 'Customer 108',
-      vat: '0105550001111',
+      vat: '0105550001119',
       company_id: companyId,
     })).ids as [number];
 
-    await sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550002222' });
+    await sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550002221' });
 
     // A draft tax document does not lock partner.vat
     const [invId] = (await accountingEnv.model('x_move').create({
@@ -112,7 +112,7 @@ describe('Issue #108 conditional res.partner.vat lock', { timeout: 300_000 }, ()
       ],
     })).ids as [number];
 
-    await sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550003333' });
+    await sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550003332' });
 
     // A posted non-tax journal entry ('entry') also does not lock partner.vat
     const [jeId] = (await su.model('x_move').create({
@@ -134,18 +134,18 @@ describe('Issue #108 conditional res.partner.vat lock', { timeout: 300_000 }, ()
 
     // Once a posted tax document (out_invoice) exists, sales and accounting users cannot change vat
     await bs.execute('x_move', [invId], { action: 'th_accounting.move_post' });
-    await expect(sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550005555' }))
+    await expect(sellerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550005556' }))
       .rejects.toThrow(FieldLockError);
-    await expect(accountingEnv.model('res.partner').browse(partnerId).write({ vat: '0105550005555' }))
+    await expect(accountingEnv.model('res.partner').browse(partnerId).write({ vat: '0105550005556' }))
       .rejects.toThrow(FieldLockError);
 
     // Other fields and no-op saves repeating the same vat still succeed
     await sellerEnv.model('res.partner').browse(partnerId).write({ phone: '02-123-4567', vat: '0105550004444' });
 
     // Accounting manager and system admin can override if needed
-    await accountingManagerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550006666' });
-    await adminEnv.model('res.partner').browse(partnerId).write({ vat: '0105550007777' });
+    await accountingManagerEnv.model('res.partner').browse(partnerId).write({ vat: '0105550006668' });
+    await adminEnv.model('res.partner').browse(partnerId).write({ vat: '0105550007770' });
     const [row] = await adminEnv.model('res.partner').browse(partnerId).read(['vat', 'phone']);
-    expect(row).toMatchObject({ vat: '0105550007777', phone: '02-123-4567' });
+    expect(row).toMatchObject({ vat: '0105550007770', phone: '02-123-4567' });
   });
 });
