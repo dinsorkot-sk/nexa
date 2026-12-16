@@ -377,6 +377,9 @@ test.describe('Staff Flow (#17) — Thai UI, Full Flow & Role States', () => {
 
     // 1. Sales Order -> Confirm (with confirmation modal) -> Create Invoice
     await expect(page.getByRole('heading', { name: 'SO-2026-0001' })).toBeVisible();
+    // Form fields must render (regression: unresolved record components left the form empty).
+    await expect(page.getByText('เลขที่เอกสาร', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('ยอดรวม', { exact: true }).first()).toBeVisible();
 
     const confirmBtn = page.getByRole('button', { name: 'ยืนยันคำสั่งขาย' });
     await expect(confirmBtn).toBeEnabled();
