@@ -216,10 +216,21 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     const inv = await invoice(p, 1000, 70);
     const cn = await draftNote(inv, p, 1000, 70);
     await post('x_move', [cn], 'th_accounting.move_post');
-    await expect(post('x_move', [cn], 'th_accounting.move_cancel')).rejects.toThrow(/This operation is not allowed for record \d+ in its current state/);
+    await expect(post('x_move', [cn], 'th_accounting.move_cancel')).rejects.toThrow(/CN-POSTED-LOCKED/);
+    // delete is refused by the engine lifecycle guard, which runs before any pack rule (see thai-tax-checklist, AC-17)
     await expect(quiet(env.model('x_move').browse([cn]).unlink())).rejects.toThrow(/cannot be deleted: a locked x_move_line record references it/);
     expect(await state(cn)).toBe('posted');
     await expect(draftNote(inv, p, 1, 0.07)).rejects.toThrow(/CN-FULLY-CREDITED/);
+  });
+
+  it('reports the first failing check in the documented order: origin before amount before limit (#155)', async () => {
+    const p = await partner();
+    const other = await partner();
+    const inv = await invoice(p, 1000, 70);
+    // wrong customer and over the limit: the structural check wins
+    await expect(draftNote(inv, other, 5000, 350)).rejects.toThrow(/CN-ORIGIN-MISMATCH/);
+    // negative amount and over the limit: CN-AMOUNT wins over CN-LIMIT-*
+    await expect(draftNote(inv, p, -5000, 0)).rejects.toThrow(/CN-AMOUNT/);
   });
 
   it('rolls the whole post back when the limit is broken at post time: still draft, number not consumed (AC-18)', async () => {
