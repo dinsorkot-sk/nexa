@@ -736,8 +736,10 @@ export class RecordsetImpl implements Recordset {
       const adminCount = await beginAdminStateChange(this.env.db, this.env.registry, this.model, [], true);
       await checkRecordRules(this.env, this.model, this.ids, 'unlink');
       if (this.hasParentPath()) await this.lockHierarchy();
-      await recordGuards()?.beforeUnlink(this.env, this.model, this.ids);
+      // ADR 0007: on_unlink automations run before the record guards so pack rules can refuse with their own
+      // message; a guard refusal afterwards still rolls back anything they did.
       await recordHooks()?.beforeUnlink(this.env, this.model, this.ids);
+      await recordGuards()?.beforeUnlink(this.env, this.model, this.ids);
       await assertGroupsUnreferenced(this.env.db, this.env.registry, this.model, this.ids);
       const periodDependents = await checkPeriodDeleteEffects(this.env, this.model, this.ids);
       const { todo, deleted } = await cascadeAffected(this.env, this.model, this.ids);
