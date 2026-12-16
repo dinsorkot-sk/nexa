@@ -63,3 +63,46 @@ Checked on: 2026-12-12, at rd.go.th. Statute pages shown with their "page update
 - Q10. Reconcile s.82/10(1) "price stated too high" with ruling 0702/4334, which refused "wrong price" as a cause. Which wording of the reason list is safe to ship?
 - Q11. Which events can be accepted as "other cause set by the Director-General" (Announcement No. 82) and which should be listed in the reason selection?
 - Q12. Credit note against an abbreviated tax invoice: allowed, and what buyer data is required?
+
+## AI review record (issue #21) — AI review, not a licensed tax advisor sign-off
+
+**This is an AI review requested by the product owner in place of a human expert. It is not a sign-off by a licensed Thai tax advisor or auditor and is not legal advice.** Reviewed 2026-12-16 against the statute text published on rd.go.th (read in full, verbatim Thai) and the code on `main` (`apps/api/packs/th-accounting.json` 1.11.0, `th-product.json`, `th-sales.json`, `th-purchasing.json`, tests under `apps/api/test`).
+
+Sources read:
+
+- Revenue Code ss.80-82/18: https://www.rd.go.th/5206.html (page updated 30-10-2023)
+- Revenue Code ss.85-86/14: https://www.rd.go.th/5208.html (page updated 16-09-2025)
+
+### Section-number corrections
+
+| Where | Draft said | Correct reading (verbatim source) |
+|---|---|---|
+| TC-12 | "credit note is treated as a tax invoice for numbering and record rules (s.86/4 paragraph 2)" | s.86/10 last paragraph applies **s.86/4 paragraph 2**, which is the rule that items are in **Thai language and Thai baht** (foreign language/currency only with Director-General approval), and deems the credit note a tax invoice. Sequential numbering comes from **s.86/4(4)** (and s.86/10(5) for the original invoice number), not from paragraph 2. |
+| VAT rate | "VAT 7%" (no section) | s.80 sets **10%**; the rate is reduced to 7% by Royal Decree under s.80 paragraph 2 (latest decree linked on the page: No. 724 B.E. 2564; the reduction is renewed periodically, so the 7% value must stay data, not code). |
+| Debit note | "s.82/9" only | Debit note **content** is s.86/9; s.82/9 is the tax effect (output VAT in the month the debit note is issued). |
+| Tax invoice per branch | not cited | s.86 paragraph 3: tax invoices are issued **per place of business (branch)** unless the Director-General decides otherwise. |
+| Net VAT | not cited | s.82/3: output tax minus input tax per tax month. |
+
+### Item results
+
+| ID | Item | Result | Evidence |
+|---|---|---|---|
+| R-1 | VAT rate 7% | **Pass** | s.80 + Royal Decree (5206.html). Rate is data: `x_tax` seeds `VAT 7% (Sales)` / 0% export / exempt in `th-product.json`; `x_move.x_vat_rate` default 7 in `th-accounting.json`. |
+| R-2 | Tax invoice continuous numbering (s.86/4(4)) | **Pass** | `ir.sequence` INV/CN/DN/BILL/VCN/JE all `implementation: no_gap`, `perCompany` (`th-accounting.json`); `th-inventory-numbering.test.ts`, `credit-note-limit-19.test.ts`. |
+| R-3 | Numbering per branch (s.86 para 3) | **Fix → #162** | Sequences are per company only; there is no branch / place-of-business on company, partner or move. |
+| R-4 | Seller and buyer 13-digit tax ID and head office / branch code (s.86/4(2),(3); buyer tax ID/branch for VAT-registered buyers is from DG announcements, not re-read here) | **Fix → #162** | `res.partner.vat` is free char (`packages/engine/src/base/partner.ts`), no 13-digit/checksum check, no branch field. Locked after a posted document (`field_lock_partner_vat`, `partner-vat-lock-108.test.ts`) = Pass for immutability. |
+| R-5 | Required tax invoice fields printed (s.86/4(1)-(8), word "ใบกำกับภาษี") | **Fix → #162** | No tax invoice / ใบลดหนี้ / ใบเพิ่มหนี้ print layout in the packs. |
+| R-6 | Thai language, THB amounts (s.86/4 para 2) | **N-A for v1, #162** | Foreign-currency invoices exist (`x_currency_id`); THB VAT conversion is open as Q7. |
+| TC-1 | CN VAT reduces output tax in month issued (s.82/10) | **Pass** | Verbatim text confirmed. CN VAT is posted on the CN date. |
+| TC-2 | CN reasons (s.82/10(1)-(4)) | **Pass** | Verbatim list matches; selection `x_cn_reason` = price_goods / price_service / goods_return / service_cancel / other_dg + `x_cn_reason_text` (required before posting). Announcement No. 82 is linked at https://www.rd.go.th/3380.html; its content is not encoded (other_dg is free text). |
+| TC-3 | CN content (s.86/10(1)-(7)) | **Partial** | Data held (origin invoice, values, reason); print layout missing (R-5). "Total CNs ≤ invoice" is not express text — confirmed as a product control (TC-10). |
+| TC-4 | Issue in event month or next month (s.86/10 para 1) | **Fix → #162** | Verbatim confirmed; no warning exists (known limit 2). |
+| TC-5 | Extra fields from DG announcements | **Follow-up #162** | Part of R-4/R-5. |
+| TC-6..TC-9 | RD rulings | **N-A (not statute)** | Rulings are not re-verified here; they do not change any implemented rule. |
+| TC-10 | Total CNs ≤ invoice | **Pass (as control)** | Not an express statutory limit; s.86/10(5) frames the CN as a difference against the original value, so the limit is a sound control. `[CN-LIMIT-*]`, `credit-note-limit-19.test.ts`. |
+| TC-11 | No payment-state condition | **Pass** | s.82/10 has no payment condition (verbatim). |
+| TC-12 | CN is deemed a tax invoice | **Pass, with section fix** | See corrections table. Posted CN cannot be cancelled/deleted (lifecycle). |
+| DN-1 | Debit note (s.86/9, s.82/9): original invoice, reason, increase-only | **Fix → #162** | `out_debit` type and `DN/` no-gap sequence exist, but no rule requires an original invoice or a reason on a debit note (the origin/reason rules cover `out_refund` only). |
+| WHT | Withholding tax | **N-A** | Out of v1 scope. |
+
+Open questions Q1-Q12 above: Q1 answered (no express limit; product limit kept as control); Q9 kept (dating a note before its invoice is refused; no statute allows it). The rest stay open for a licensed advisor before production use.
