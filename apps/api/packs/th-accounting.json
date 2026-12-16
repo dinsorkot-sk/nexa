@@ -824,13 +824,38 @@
     },
     {
       "record": {
+        "id": "action_move_cancel_check",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.move_cancel_check",
+          "name": "A posted credit note cannot be cancelled (AC-17)",
+          "model_name": "x_move",
+          "type": "script",
+          "code": "(function () {\n  // AC-17 (#155): a posted credit note is a tax document; it is never cancelled. Checked before the engine state guard so the user gets a CN code.\n  var posted = env.model('x_move').search([['id', 'in', records.ids], ['x_move_type', 'in', ['out_refund', 'in_refund']], ['x_state', '=', 'posted']], { limit: 1 });\n  if (posted.length) raise('[CN-POSTED-LOCKED] A posted credit note cannot be cancelled or deleted. Issue a new invoice or debit note to correct it. / ใบลดหนี้ที่ผ่านรายการแล้วไม่สามารถยกเลิกหรือลบได้ กรุณาออกใบกำกับภาษีหรือใบเพิ่มหนี้ใหม่เพื่อแก้ไข');\n  return null;\n})();"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_move_cancel_transition",
+        "model": "ir.actions.server",
+        "values": {
+          "key": "th_accounting.move_cancel_transition",
+          "model_name": "x_move",
+          "type": "transition",
+          "transition": "cancel"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_move_cancel",
         "model": "ir.actions.server",
         "values": {
           "key": "th_accounting.move_cancel",
           "model_name": "x_move",
-          "type": "transition",
-          "transition": "cancel"
+          "type": "multi",
+          "child_keys": "th_accounting.move_cancel_check,th_accounting.move_cancel_transition"
         }
       }
     },
@@ -1205,7 +1230,7 @@
         "values": {
           "model_name": "x_move",
           "action": "th_accounting.move_cancel",
-          "guard": "x_state == 'draft'"
+          "guard": "x_state == 'draft' || (x_state == 'posted' && (x_move_type == 'out_refund' || x_move_type == 'in_refund'))"
         }
       }
     },
