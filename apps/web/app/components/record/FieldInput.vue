@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CalendarDate, DateFormatter, getLocalTimeZone, parseDate } from '@internationalized/date';
+
 export interface FieldMeta {
   type: string;
   string?: string;
@@ -164,12 +166,28 @@ const boolValue = computed({
   set: (val: boolean) => emitValue(val),
 });
 
-const dateValue = computed({
+const { locale } = useI18n();
+const dateOpen = ref(false);
+
+const calendarValue = computed<CalendarDate | undefined>({
   get: () => {
-    if (typeof props.modelValue !== 'string' || !props.modelValue) return '';
-    return props.modelValue.slice(0, 10);
+    if (typeof props.modelValue !== 'string' || !props.modelValue) return undefined;
+    try {
+      return parseDate(props.modelValue.slice(0, 10));
+    } catch {
+      return undefined;
+    }
   },
-  set: (val: string) => emitValue(val || null),
+  set: (val: CalendarDate | undefined) => {
+    emitValue(val ? val.toString() : null);
+    dateOpen.value = false;
+  },
+});
+
+const dateLabel = computed(() => {
+  const value = calendarValue.value;
+  if (!value) return '';
+  return new DateFormatter(locale.value, { dateStyle: 'medium' }).format(value.toDate(getLocalTimeZone()));
 });
 
 const datetimeValue = computed({
@@ -227,13 +245,32 @@ const numberStep = computed(() => {
       :disabled="isReadonly"
     />
 
-    <UInput
-      v-else-if="fieldMeta.type === 'date'"
-      v-model="dateValue"
-      type="date"
-      :disabled="isReadonly"
-      class="w-full"
-    />
+    <div v-else-if="fieldMeta.type === 'date'" class="flex w-full items-center gap-1">
+      <UPopover v-model:open="dateOpen" :disabled="isReadonly" class="flex-1">
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-calendar"
+          :disabled="isReadonly"
+          class="w-full justify-start"
+          :class="dateLabel ? '' : 'text-dimmed'"
+          :aria-label="labelText"
+        >
+          {{ dateLabel || '—' }}
+        </UButton>
+        <template #content>
+          <UCalendar v-model="calendarValue" class="p-2" />
+        </template>
+      </UPopover>
+      <UButton
+        v-if="calendarValue && !isReadonly && !fieldMeta.required"
+        color="neutral"
+        variant="ghost"
+        icon="i-lucide-x"
+        :aria-label="`Clear ${labelText}`"
+        @click="calendarValue = undefined"
+      />
+    </div>
 
     <UInput
       v-else-if="fieldMeta.type === 'datetime'"
