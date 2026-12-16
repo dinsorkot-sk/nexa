@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActivitiesPanel from './ActivitiesPanel.vue';
+import AttachmentsPanel from './AttachmentsPanel.vue';
 interface MailMessageRow {
   id: number;
   body: string | null;
