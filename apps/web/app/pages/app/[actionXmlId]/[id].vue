@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { FieldMeta } from '~/components/record/FieldInput.vue';
 import type { One2ManyCommand } from '~/components/record/One2ManyTable.vue';
+import FieldInput from '~/components/record/FieldInput.vue';
+import One2ManyTable from '~/components/record/One2ManyTable.vue';
+import ChatterPanel from '~/components/record/ChatterPanel.vue';
 
 definePageMeta({
   layout: 'app',

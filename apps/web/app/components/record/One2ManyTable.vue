@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui';
 import type { FieldMeta } from './FieldInput.vue';
+import FieldInput from './FieldInput.vue';
 
 export type One2ManyCommand =
   | { op: 'create'; values: Record<string, unknown> }
