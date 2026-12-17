@@ -50,3 +50,8 @@ export async function pressButtonExpectError(page: Page, action: string): Promis
   await expect(err).toBeVisible();
   return (await err.innerText()).trim();
 }
+
+/** Wait until the Vue app is mounted on the server-rendered page (input typed before hydration can be lost). */
+export async function waitForHydration(page: Page): Promise<void> {
+  await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as { __vue_app__?: unknown } | null)?.__vue_app__));
+}

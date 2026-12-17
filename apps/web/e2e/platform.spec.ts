@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { NexaApi, NexaApiError, PASSWORD, apiLogin, uid, useSession, type Workspace } from './helpers/api';
 import { erpSeed, loadErpState, type ErpState } from './helpers/erp';
-import { trackConsoleErrors } from './helpers/ui';
+import { trackConsoleErrors, waitForHydration } from './helpers/ui';
 
 let st: ErpState;
 test.beforeAll(() => {
@@ -66,6 +66,7 @@ test.describe('Studio', () => {
   test('Copilot วางแผนแอปจากข้อความ (AI Planner -> Generate Plan)', async ({ page }) => {
     await useSession(page, ws.token);
     await page.goto('/studio/copilot');
+    await waitForHydration(page);
     await page.getByPlaceholder(/Create x_expense/).fill('Create x_expense with name, partner, date, amount, state');
     await page.getByRole('button', { name: 'Generate Plan' }).click();
     await expect(page.getByText('x_expense').first()).toBeVisible();
@@ -120,10 +121,14 @@ test.describe('ผู้ดูแลระบบ (admin)', () => {
     const ws = st.plain;
     await useSession(page, ws.token);
     await page.goto('/settings/security');
+    await waitForHydration(page);
     const name = `integration-${uid()}`;
     await page.getByLabel('Key name').fill(name);
     await page.getByLabel('Current password').last().fill(PASSWORD);
+    await expect(page.getByLabel('Key name')).toHaveValue(name);
+    const created = page.waitForResponse((r) => r.url().endsWith('/auth/api-keys') && r.request().method() === 'POST');
     await page.getByRole('button', { name: 'Create API key' }).click();
+    expect((await created).status()).toBe(200);
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     const key = (await dialog.locator('input, code, pre').first().evaluate((el) => (el as HTMLInputElement).value || el.textContent || '')).trim();
