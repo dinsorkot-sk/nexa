@@ -26,8 +26,10 @@ const ADDED_FIELDS = new Set([
   'x_cn_base_total', 'x_cn_vat_total', 'x_cn_recv_total', 'x_cn_other_lines', 'x_cn_base_lines',
   'x_is_vat', 'x_is_receivable', 'x_is_cn_other', 'x_is_recv_debit', 'x_cn_recv_debits',
   'x_vat_posted', // 1.7.0 (#122), depends on x_is_vat
+  'x_amount_vat_thb', 'x_amount_vat_fc', 'x_amount_total_thb', // 1.12.0 (#162), depend on x_is_vat
 ]);
-const isAddedRecord = (id: string | undefined) => Boolean(id && /^(action|automation)_credit_note_/.test(id));
+// 1.12.0 (#162) reports and note rules read the credit note fields
+const isAddedRecord = (id: string | undefined) => Boolean(id && (/^(action|automation)_(credit_note_|note_rules$)/.test(id) || /^report_(tax_invoice|credit_note|debit_note)$/.test(id)));
 
 function dropFields(node: Node): Node {
   const children = node.children?.filter((c) => !(c.tag === 'field' && c.attrs?.name && ADDED_FIELDS.has(c.attrs.name))).map(dropFields);
