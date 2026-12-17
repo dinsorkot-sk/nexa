@@ -1,6 +1,6 @@
 {
   "name": "th_sales",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "freshFrom": "1.5.0",
   "title": "Thailand Sales",
   "description": "Quotations, sales orders, order lines, stored totals, sequences, role-based access, and the sales delivery bridge to inventory (AVCO) and COGS GL.",
@@ -10,7 +10,7 @@
   "requires": {
     "packs": [
       { "name": "th_product", "minVersion": "1.1.0" },
-      { "name": "th_accounting", "minVersion": "1.9.0" },
+      { "name": "th_accounting", "minVersion": "1.13.0" },
       { "name": "th_inventory", "minVersion": "2.1.0" }
     ]
   },
@@ -3001,7 +3001,16 @@
           "locks": [
             {
               "states": [
-                "posted",
+                "posted"
+              ],
+              "writable": ["x_move_id"],
+              "unlink": false,
+              "frozen_children": [
+                "x_line_ids"
+              ]
+            },
+            {
+              "states": [
                 "cancel"
               ],
               "writable": [],
@@ -3417,6 +3426,49 @@
           "trigger": "on_write",
           "filter_domain": { "$jsonText": [["x_state", "=", "done"], ["x_gl_move_id", "=", false]] },
           "action": "th_sales.delivery_post"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "action_invoice_ledger_post",
+        "model": "ir.actions.server",
+        "values": {
+          "automation_only": true,
+          "key": "th_sales.invoice_ledger_post",
+          "name": "Post Invoice: Tax Invoice Entry (AR, Revenue, Output VAT)",
+          "model_name": "x_sale_invoice",
+          "type": "script",
+          "code": "const idOf = (v) => (Array.isArray(v) ? v[0] : v);\nconst cents = (n) => Math.round(Number(n || 0) * 100) / 100;\nconst today = new Date().toISOString().slice(0, 10);\nconst invs = env.model('x_sale_invoice').search([['id', 'in', records.ids]], { fields: ['id', 'x_name', 'x_state', 'x_move_id', 'x_partner_id', 'x_date', 'x_company_id', 'x_currency_id', 'x_amount_untaxed', 'x_amount_tax'] });\nfor (const inv of invs) {\n  if (inv.x_state !== 'posted' || idOf(inv.x_move_id)) continue;\n  const companyId = idOf(inv.x_company_id);\n  const ref = 'SINV #' + inv.id + ' ' + inv.x_name;\n  const [existing] = env.model('x_move').search([['x_ref', '=', ref], ['x_company_id', '=', companyId], ['x_move_type', '=', 'out_invoice']], { fields: ['id'], limit: 1 });\n  if (existing) { env.model('x_sale_invoice').write([inv.id], { x_move_id: existing.id }); continue; }\n  const [comp] = env.model('res.company').search([['id', '=', companyId]], { fields: ['name', 'currency_id'], limit: 1 });\n  const compName = comp && comp.name ? comp.name : ('company #' + companyId);\n  const currencyId = comp && comp.currency_id ? idOf(comp.currency_id) : false;\n  if (idOf(inv.x_currency_id) && idOf(inv.x_currency_id) !== currencyId) raise('Cannot post the tax invoice entry: the invoice currency differs from the company currency of ' + compName + '; record it in Accounting. / ไม่สามารถลงบัญชีใบกำกับภาษีได้: สกุลเงินของใบแจ้งหนี้ไม่ตรงกับสกุลเงินของบริษัท ' + compName + ' กรุณาบันทึกในระบบบัญชี');\n  const [acAr] = env.model('x_account').search([['x_code', '=', '1120'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acRev] = env.model('x_account').search([['x_code', '=', '4100'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [acVat] = env.model('x_account').search([['x_code', '=', '2150'], ['x_company_id', '=', companyId]], { limit: 1 });\n  const [jr] = env.model('x_journal').search([['x_code', '=', 'SAL'], ['x_company_id', '=', companyId]], { limit: 1 });\n  if (!acAr || !acRev || !acVat || !jr || !currencyId) raise('Cannot post the tax invoice entry: accounts 1120/4100/2150, SAL journal or company currency is missing for company ' + compName + '. / ไม่สามารถลงบัญชีใบกำกับภาษีได้: ไม่พบบัญชี 1120/4100/2150 สมุดรายวัน SAL หรือสกุลเงินของบริษัท ' + compName);\n  const untaxed = cents(inv.x_amount_untaxed);\n  const vat = cents(inv.x_amount_tax);\n  const total = cents(untaxed + vat);\n  if (total <= 0) continue;\n  const partnerId = idOf(inv.x_partner_id);\n  const rate = untaxed > 0 ? Math.round((vat / untaxed) * 10000) / 100 : 0;\n  const moveId = env.model('x_move').create({ x_move_type: 'out_invoice', x_journal_id: jr.id, x_partner_id: partnerId, x_date: inv.x_date || today, x_ref: ref, x_vat_rate: rate, x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId })[0];\n  const addLine = (acc, role, debit, credit, name, withPartner) => {\n    if (debit <= 0 && credit <= 0) return;\n    const vals = { x_move_id: moveId, x_account_id: acc.id, x_role: role, x_name: name, x_debit: debit, x_credit: credit, x_amount_currency: cents(debit - credit), x_currency_id: currencyId, x_company_currency_id: currencyId, x_company_id: companyId };\n    if (withPartner && partnerId) vals.x_partner_id = partnerId;\n    env.model('x_move_line').create(vals);\n  };\n  addLine(acAr, 'receivable', total, 0, 'Accounts receivable ' + inv.x_name, true);\n  addLine(acRev, 'base', 0, untaxed, 'Sales revenue ' + inv.x_name, false);\n  addLine(acVat, 'vat', 0, vat, 'Output VAT ' + inv.x_name, false);\n  env.model('x_move').write([moveId], { x_auto_post: true });\n  env.model('x_sale_invoice').write([inv.id], { x_move_id: moveId });\n}\n"
+        }
+      }
+    },
+    {
+      "record": {
+        "id": "automation_invoice_ledger_post",
+        "model": "ir.automation",
+        "values": {
+          "run_as": "system",
+          "elevated_models": "[\"x_sale_invoice\", \"x_move\", \"x_move_line\", \"x_account\", \"x_journal\"]",
+          "key": "th_sales.invoice_ledger_post",
+          "name": "Create and post the tax invoice entry when a sales invoice is posted",
+          "model_name": "x_sale_invoice",
+          "trigger": "on_write",
+          "filter_domain": {
+            "$jsonText": [
+              [
+                "x_state",
+                "=",
+                "posted"
+              ],
+              [
+                "x_move_id",
+                "=",
+                false
+              ]
+            ]
+          },
+          "action": "th_sales.invoice_ledger_post"
         }
       }
     },

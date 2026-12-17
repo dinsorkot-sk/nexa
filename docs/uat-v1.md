@@ -28,14 +28,16 @@
 ## Staff flow walked (real PostgreSQL, `test/pg/uat-sales-accounting-23.test.ts`)
 
 Users: a **sales** user (`th_sales.user`) and an **accountant** (`th_accounting.manager`). Packs: th_accounting
-1.12.0, th_product, th_inventory, th_sales.
+1.13.0, th_product, th_inventory, th_sales 1.14.0.
 
 1. Sales: quotation QT-UAT-001 (2 × 1,000 + VAT 7% = 2,140) → confirm → delivery validated → sale invoice
-   `INV/QT-UAT-001` posted (2,140). **Finding F1** below.
-2. Accountant: head-office tax invoice `INV/0001` (VAT 140); branch 00001 tax invoices `INV/00001/0001`,
+   `INV/QT-UAT-001` posted (2,140); since #168 posting it creates and posts the tax invoice entry `INV/0001`
+   (Dr AR 1120 2,140 / Cr revenue 4100 2,000 / Cr output VAT 2150 140) and links it as `x_move_id`.
+2. Accountant: branch 00001 tax invoices `INV/00001/0001`,
    `INV/00001/0002` (separate per-branch sequence, #162).
-3. Accountant: customer payment document posted; receipt entry reconciled against the invoice receivable →
-   invoice `x_payment_status = paid`. **Finding F2** below.
+3. Accountant: customer payment document posted; since #168 this creates and posts its journal entry
+   (`x_entry_id`: Dr bank 1110 / Cr AR 1120), which is reconciled against the invoice receivable → tax invoice and
+   sale invoice `x_payment_status = paid`.
 4. Accountant: credit note `CN/0001` (reason required, CN-NO-REASON enforced); deleting the posted credit note
    is refused (CN-POSTED-LOCKED, #163).
 5. Accountant: debit note `DN/0001` with origin invoice and s.82/9 reason (#162).
@@ -48,9 +50,11 @@ Users: a **sales** user (`th_sales.user`) and an **accountant** (`th_accounting.
 
 | # | Severity | Finding | Action |
 |---|---|---|---|
-| F1 | Blocking for staff use of sales screens for tax invoices | `th_sales.invoice_post` creates no `x_move`: no tax invoice number, VAT or receivable; posted sale invoice is locked so it cannot be linked afterwards | #168 |
-| F2 | High | `th_accounting.payment_post` creates no journal entry (`x_move_id` empty); receipts must be booked as entries | #168 |
+| F1 | Blocking for staff use of sales screens for tax invoices | `th_sales.invoice_post` creates no `x_move`: no tax invoice number, VAT or receivable; posted sale invoice is locked so it cannot be linked afterwards | Fixed in #168 (th_sales 1.14.0) |
+| F2 | High | `th_accounting.payment_post` creates no journal entry (`x_move_id` empty); receipts must be booked as entries | Fixed in #168 (th_accounting 1.13.0, entry in `x_payment.x_entry_id`) |
 | F3 | Low | A fresh tenant has THB inactive (EUR/USD active); admin must activate THB before setting the company currency | noted (setup step) |
 
-Workaround until #168: accountants issue tax invoices, notes and receipts in Accounting directly; that path is
-fully verified above.
+Upgrade note (#168): only invoices and payments posted after the upgrade get an entry automatically. Invoices and
+payments posted before it are not back-filled (an accountant may already have booked them by hand, and a back-fill
+would double-count); a Settings administrator can link an existing entry to a posted sale invoice (`x_move_id`
+stays writable for `base.group_system` after posting).
