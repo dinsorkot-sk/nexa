@@ -39,6 +39,10 @@ const models: ModelDef[] = [
     order_id: { type: 'many2one', comodel: 'el.order' }, company_id: { type: 'many2one', comodel: 'res.company' },
   } },
   { name: 'el.secret', origin: 'module', fields: { name: { type: 'char' } } },
+  // ADR 0007: a lifecycle-locked model whose delete a pack rule answers first
+  { name: 'el.lock', origin: 'module', fields: {
+    name: { type: 'char' }, state: { type: 'selection', selection: [['draft', 'Draft'], ['done', 'Done']], default: 'draft' },
+  } },
 ];
 
 let mgr: PgliteTenantManager;
@@ -75,6 +79,7 @@ beforeAll(async () => {
   await writeModuleSecurity(tenant.driver, 'el', [
     { model: 'el.order', group: 'el.user', perms: all },
     { model: 'el.doc', group: 'el.user', perms: all },
+    { model: 'el.lock', group: 'el.user', perms: all },
   ], [
     { name: 'el ledger companies', model: 'el.ledger', groups: [], perms: all, domain: [['company_id', 'in', { $ctx: 'company_ids' }]] },
     // records named HIDDEN are invisible to alice (PR #74 L1: a locked write must fail on the rule, not the lock)
@@ -203,6 +208,23 @@ describe('automation elevation (run_as system)', () => {
 
     await expect(actions.run('el.bridge_noids', { model: 'el.order', ids: [id] })).rejects.toThrow(ValidationError);
     await expect(actions.run('el.bridge_noids', { model: 'el.order', ids: [id] })).rejects.toThrow(/explicitly/);
+  });
+
+  it('runs on_unlink rules before the lifecycle guard so a rule can refuse with its own message (ADR 0007)', async () => {
+    const [done, other] = (await root.model('el.lock').create([{ name: 'L1', state: 'done' }, { name: 'L2', state: 'done' }])).ids as [number, number];
+    await root.model('ir.lifecycle').create({
+      model: 'el.lock', state_field: 'state', initial_state: 'draft', locks: [{ states: ['done'], writable: [], unlink: false }],
+    });
+    // without a rule the generic lifecycle refusal answers
+    await expect(alice.model('el.lock').browse(done).unlink()).rejects.toThrow(/cannot be deleted in state 'done'/);
+    await new ServerActionService(root).define({ key: 'el.coded_unlink', model: 'el.lock', type: 'script', code: `raise('[CODE-X] coded refusal')` });
+    await new AutomationRuleService(root).define({
+      key: 'el.coded_unlink', model: 'el.lock', trigger: 'on_unlink', filter: [['name', '=', 'L1']], action: 'el.coded_unlink',
+    });
+    await expect(alice.model('el.lock').browse(done).unlink()).rejects.toThrow(/\[CODE-X\]/);
+    // rows the rule does not match still get the guard's refusal
+    await expect(alice.model('el.lock').browse(other).unlink()).rejects.toThrow(/cannot be deleted in state 'done'/);
+    expect(await root.model('el.lock').searchCount([['id', 'in', [done, other]]])).toBe(2);
   });
 
   it('validates elevation when the rule is defined', async () => {

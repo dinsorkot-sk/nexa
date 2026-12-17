@@ -917,6 +917,20 @@
     },
     {
       "record": {
+        "id": "automation_credit_note_posted_unlink",
+        "model": "ir.automation",
+        "values": {
+          "key": "th_accounting.credit_note_posted_unlink",
+          "name": "Refuse deleting a posted credit note (AC-17, #163)",
+          "model_name": "x_move",
+          "trigger": "on_unlink",
+          "filter_domain": { "$jsonText": [["x_move_type", "in", ["out_refund", "in_refund"]], ["x_state", "=", "posted"]] },
+          "action": "th_accounting.move_cancel_check"
+        }
+      }
+    },
+    {
+      "record": {
         "id": "action_credit_note_origin_required",
         "model": "ir.actions.server",
         "values": {"automation_only": true, "key": "th_accounting.credit_note_origin_required", "name": "A new credit note must reference its original invoice", "model_name": "x_move", "type": "script", "code": "(function () {\n  var bare = env.model('x_move').search([['id', 'in', records.ids], ['x_move_type', '=', 'out_refund']], { fields: ['x_origin_move_id'] })\n    .filter(function (m) { var o = m.x_origin_move_id; return !(Array.isArray(o) ? o[0] : (o && typeof o === 'object' ? o.id : o)); });\n  if (bare.length) raise('[CN-NO-ORIGIN] A credit note must reference a posted original tax invoice. / ใบลดหนี้ต้องอ้างอิงใบกำกับภาษีเดิมที่ผ่านรายการแล้ว');\n  return null;\n})();"}

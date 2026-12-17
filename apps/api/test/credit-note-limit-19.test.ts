@@ -217,8 +217,10 @@ describe('Credit note limit (issue #19)', { timeout: 120_000 }, () => {
     const cn = await draftNote(inv, p, 1000, 70);
     await post('x_move', [cn], 'th_accounting.move_post');
     await expect(post('x_move', [cn], 'th_accounting.move_cancel')).rejects.toThrow(/CN-POSTED-LOCKED/);
-    // delete is refused by the engine lifecycle guard, which runs before any pack rule (see thai-tax-checklist, AC-17)
-    await expect(quiet(env.model('x_move').browse([cn]).unlink())).rejects.toThrow(/cannot be deleted: a locked x_move_line record references it/);
+    // delete: the pack on_unlink automation runs before the engine lifecycle guard (ADR 0007, #163)
+    await expect(quiet(env.model('x_move').browse([cn]).unlink())).rejects.toThrow(/CN-POSTED-LOCKED/);
+    // a posted invoice (not a credit note) still gets the engine's generic refusal
+    await expect(quiet(env.model('x_move').browse([inv]).unlink())).rejects.toThrow(/cannot be deleted/);
     expect(await state(cn)).toBe('posted');
     await expect(draftNote(inv, p, 1, 0.07)).rejects.toThrow(/CN-FULLY-CREDITED/);
   });
