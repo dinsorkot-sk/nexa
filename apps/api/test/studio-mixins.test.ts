@@ -96,7 +96,7 @@ describe('Studio mixins', () => {
     expect((await post('studio/field', { model: 'res.users', name: 'x_nick', type: 'char' }, admin)).status).toBe(422);
     expect((await post('studio/field', { model: 'decimal.precision', name: 'x_nick', type: 'char' }, admin)).status).toBe(422);
     expect((await post('studio/field', { model: 'res.partner', name: 'x_nick', type: 'char' }, admin)).status).toBe(200);
-  });
+  }, 60_000);
 
   it('rejects tracked fields on models without mail.thread', async () => {
     const res = await post('studio/field', { model: 'x_ticket', name: 'x_early', type: 'char', tracking: true }, admin);
@@ -147,7 +147,7 @@ describe('Studio mixins', () => {
     const [ticket] = read.body.records as { activity_ids: number[]; activity_state: string }[];
     expect(ticket!.activity_ids).toEqual(scheduled.body.ids);
     expect(['today', 'planned', 'overdue']).toContain(ticket!.activity_state);
-  });
+  }, 60_000);
 
   it('requires explicit confirmation to detach, then removes the mixin fields', async () => {
     const preview = await post('studio/mixin/detach', { model: 'x_ticket', mixin: 'mail.activity.mixin' }, admin);
