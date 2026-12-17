@@ -110,6 +110,8 @@ jobs:
       - run: pnpm --filter @nexa/web exec playwright install --with-deps chromium
       # report PDFs (tax invoice / credit / debit note) are rendered by the API's own Playwright Chromium
       - run: pnpm --filter @nexa/api exec playwright install chromium
+      # Ubuntu 24.04 blocks unprivileged user namespaces (AppArmor); the API launches Chromium with its sandbox on
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm build
       - name: Start API
         working-directory: apps/api
