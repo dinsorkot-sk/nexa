@@ -116,19 +116,31 @@ const today = new Date().toISOString().slice(0, 10);
     expect(inv!.x_state).toBe('posted');
     expect(inv!.x_name).toMatch(/^INV\//);
     expect(Number(inv!.x_amount_total)).toBeCloseTo(2140, 2);
-    // UAT finding (issue filed): posting a th_sales invoice does not create the th_accounting tax invoice entry.
-    expect(inv!.x_move_id).toBeFalsy();
+    // #168: posting the sales invoice creates and posts the th_accounting tax invoice entry (AR / revenue / output VAT)
+    invMoveId = oneId(inv!.x_move_id);
+    expect(invMoveId).toBeTruthy();
     console.info('[UAT23] sale invoice', JSON.stringify(inv));
   });
 
-  it('accountant: issues the tax invoice entry for the sale and links it', async () => {
-    invMoveId = await doc('out_invoice', 2000, {});
-    // the posted sale invoice is locked, so its x_move_id cannot be linked afterwards either (same finding)
-    await expect(quiet(su.model('x_sale_invoice').browse(saleInvoiceId).write({ x_move_id: invMoveId }))).rejects.toThrow(/locked/);
-    const move = await readMove(invMoveId, ['x_state', 'x_name', 'x_amount_vat']);
+  it('the posted sales invoice carries a posted tax invoice entry with INV number, VAT and receivable', async () => {
+    const move = await readMove(invMoveId, ['x_state', 'x_name', 'x_move_type', 'x_partner_id', 'x_amount_vat', 'x_amount_untaxed']);
     expect(move.x_state).toBe('posted');
+    expect(move.x_move_type).toBe('out_invoice');
     expect(move.x_name).toMatch(/^INV/);
+    expect(oneId(move.x_partner_id)).toBe(partnerId);
+    expect(Number(move.x_amount_untaxed)).toBeCloseTo(2000, 2);
     expect(Math.abs(Number(move.x_amount_vat))).toBeCloseTo(140, 2);
+    const lines = await su.model('x_move_line').searchRead([['x_move_id', '=', invMoveId]], ['x_account_id', 'x_role', 'x_debit', 'x_credit', 'x_partner_id']);
+    const byRole = Object.fromEntries(lines.map((l) => [l.x_role as string, l]));
+    expect(oneId(byRole.receivable!.x_account_id)).toBe(acc['1120']);
+    expect(Number(byRole.receivable!.x_debit)).toBeCloseTo(2140, 2);
+    expect(oneId(byRole.receivable!.x_partner_id)).toBe(partnerId);
+    expect(oneId(byRole.vat!.x_account_id)).toBe(acc['2150']);
+    expect(Number(byRole.vat!.x_credit)).toBeCloseTo(140, 2);
+    expect(Number(byRole.base!.x_credit)).toBeCloseTo(2000, 2);
+    // the link stays locked for staff: x_move_id is written by the system automation only
+    await expect(quiet(sales.model('x_sale_invoice').browse(saleInvoiceId).write({ x_move_id: false }))).rejects.toThrow();
+    expect((await su.model('x_sale_invoice').browse(saleInvoiceId).read(['x_payment_status']))[0]!.x_payment_status).toBe('not_paid');
     console.info('[UAT23] head-office tax invoice', move.x_name);
   });
 
@@ -148,23 +160,22 @@ const today = new Date().toISOString().slice(0, 10);
       x_date: today, x_amount: 2140, x_bank_account_id: acc['1110'], x_receivable_id: acc['1120'],
     })).ids[0]!;
     await new ButtonService(acct).execute('x_payment', [pay], { action: 'th_accounting.payment_post' });
-    const [p] = await su.model('x_payment').browse(pay).read(['x_state', 'x_move_id']);
+    const [p] = await su.model('x_payment').browse(pay).read(['x_state', 'x_entry_id']);
     expect(p!.x_state).toBe('posted');
     console.info('[UAT23] payment document', JSON.stringify(p));
-    // the cash receipt entry (Dr bank / Cr receivable) is posted and matched against the invoice receivable
-    const rcpt = (await acct.model('x_move').create({
-      x_move_type: 'entry', x_company_id: companyId, x_currency_id: thb, x_company_currency_id: thb, x_date: today,
-      x_journal_id: (await su.model('x_journal').search([['x_code', '=', 'MISC'], ['x_company_id', '=', companyId]], { limit: 1 })).ids[0],
-      x_line_ids: [['Bank', '1110', null, 2140], ['AR', '1120', 'receivable', -2140]].map(([n, a, r, amt]) => ({ op: 'create', values: {
-        x_name: n, x_account_id: acc[a as string], ...(r ? { x_role: r, x_partner_id: partnerId } : {}),
-        x_debit: Math.max(amt as number, 0), x_credit: Math.max(-(amt as number), 0), x_amount_currency: amt,
-        x_currency_id: thb, x_company_currency_id: thb, x_company_id: companyId,
-      } })),
-    })).ids[0]!;
-    await new ButtonService(acct).execute('x_move', [rcpt], { action: 'th_accounting.move_post' });
+    // #168: posting the payment creates and posts its journal entry (Dr bank / Cr receivable), matched against the invoice
+    const rcpt = oneId(p!.x_entry_id);
+    expect(rcpt).toBeTruthy();
+    const entry = await readMove(rcpt, ['x_state', 'x_name', 'x_move_type']);
+    expect(entry.x_state).toBe('posted');
+    expect(entry.x_move_type).toBe('entry');
+    const pl = await su.model('x_move_line').searchRead([['x_move_id', '=', rcpt]], ['x_account_id', 'x_debit', 'x_credit']);
+    expect(pl.find((l) => oneId(l.x_account_id) === acc['1110'])!.x_debit).toBeCloseTo(2140, 2);
+    expect(pl.find((l) => oneId(l.x_account_id) === acc['1120'])!.x_credit).toBeCloseTo(2140, 2);
     const recv = async (move: number) => (await su.model('x_move_line').search([['x_move_id', '=', move], ['x_role', '=', 'receivable']])).ids[0]!;
     await new ButtonService(acct).execute('x_move_line', [await recv(invMoveId), await recv(rcpt)], { action: 'th_accounting.reconcile' });
     expect((await readMove(invMoveId, ['x_payment_status'])).x_payment_status).toBe('paid');
+    expect((await su.model('x_sale_invoice').browse(saleInvoiceId).read(['x_payment_status']))[0]!.x_payment_status).toBe('paid');
   });
 
   it('accountant: credit note on the invoice; posted credit notes cannot be deleted (#163)', async () => {

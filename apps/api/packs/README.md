@@ -48,6 +48,15 @@ version older than that (or applied the pack before versions were recorded) is r
 guards `th_sales` (and `th_inventory` / `th_purchasing`), not `th_product`; applying `th_product` on
 an old 1.1/1.2 dev tenant duplicates the UoM/tax seeds, so **recreate dev tenants** when upgrading.
 
+Ledger posting (#168, th_accounting 1.13.0, th_sales 1.14.0): posting a sale invoice creates and posts its
+`out_invoice` tax invoice entry (AR 1120 / revenue 4100 / output VAT 2150, journal SAL) and links it as
+`x_sale_invoice.x_move_id`; posting a payment creates and posts its bank entry (bank / receivable or payable, WHT
+1150 or 2160) in `x_payment.x_entry_id`. Both run as system automations and post through `th_accounting.move_post`
+(`x_move.x_auto_post`). Upgrading is in place, but documents posted before the upgrade are **not** back-filled
+(an accountant may have booked them by hand); a Settings administrator can link an existing entry to a posted
+sale invoice. Only company-currency invoices and payments are posted automatically; others are refused with a
+message to book them in Accounting.
+
 Tenants created with the removed pre-generic-engine business modules (`uom`, `product`, `account_core`,
 `sales_core`) are **unsupported** for migration to starter packs: their models are not loaded at
 startup and `POST /api/packs/<name>/apply` refuses them with "create a new tenant". Recreate those
