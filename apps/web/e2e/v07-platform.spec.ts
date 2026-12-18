@@ -90,6 +90,10 @@ test.describe('v0.7 Platform Features: Report Designer, Automation Studio, Integ
     await waitForHydration(page);
 
     await expect(page.getByRole('heading', { name: 'Report & Print Designer' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Loading report templates...')).toHaveCount(0, { timeout: 15_000 });
+    await expect(
+      page.getByRole('heading', { name: 'No report templates yet' }).or(page.locator('table')),
+    ).toBeVisible({ timeout: 15_000 });
 
     // Open Create Editor
     await page.getByTestId('new-report-btn').click();
