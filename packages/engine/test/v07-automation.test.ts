@@ -35,7 +35,6 @@ let tenantB: TenantHandle;
 let rootA: Env;
 let adminA: Env;
 let aliceA: Env;
-let rootB: Env;
 let adminB: Env;
 
 async function setupTenant(handle: TenantHandle): Promise<{ root: Env; admin: Env; alice: Env }> {
@@ -73,7 +72,7 @@ beforeAll(async () => {
   tenantA = await mgr.open('v07-auto-a');
   tenantB = await mgr.open('v07-auto-b');
   ({ root: rootA, admin: adminA, alice: aliceA } = await setupTenant(tenantA));
-  ({ root: rootB, admin: adminB } = await setupTenant(tenantB));
+  ({ admin: adminB } = await setupTenant(tenantB));
 }, 60_000);
 
 afterAll(() => mgr.closeAll());
