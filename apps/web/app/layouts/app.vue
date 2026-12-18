@@ -219,8 +219,8 @@ const workspaceNavItems = computed<NavigationMenuItem[]>(() => {
       label: t('appShell.workspace'),
       type: 'label',
     },
-    posItem,
     ...mapped,
+    posItem,
   ];
 });
 
